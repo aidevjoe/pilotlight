@@ -556,6 +556,23 @@ describe("@pilot/web console app", () => {
                 createdAt: 1,
                 updatedAt: 1,
               },
+              {
+                scriptId: "demo.secondary",
+                name: "Secondary Demo",
+                version: "1.0.0",
+                runtime: "L2-subprocess",
+                sourceCode: "",
+                manifest: {
+                  scriptId: "demo.secondary",
+                  name: "Secondary Demo",
+                  version: "1.0.0",
+                  entry: "index.ts",
+                  permissions: ["device.read"],
+                },
+                enabled: true,
+                createdAt: 1,
+                updatedAt: 1,
+              },
             ],
           }),
           { status: 200 },
@@ -763,8 +780,8 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("Targets (1/1)");
     expect(container.querySelector('button[aria-label="Uninstall Parameterized Demo"]')).toBeNull();
 
-    const directRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Run now"),
+    const directRunBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === "Run now",
     );
     expect(directRunBtn).toBeDefined();
     await act(async () => {
@@ -816,7 +833,7 @@ describe("@pilot/web console app", () => {
       saveSchedBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("New Schedule");
+    expect(container.textContent).toContain("Add Schedule");
     expect(container.textContent).toContain("Script Tasks (1)");
 
     // 4. Market overwrite confirmation dialog when installing same script ID from local source
@@ -1152,7 +1169,9 @@ describe("@pilot/web console app", () => {
     expect(container.querySelector(".pl-device-stage-col")).toBeTruthy();
     expect(container.querySelector(".pl-device-logs-col")).toBeTruthy();
     expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("Devices (2)");
-    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("Add");
+    expect(
+      container.querySelector('.pl-device-list-card button[aria-label="Add device"]'),
+    ).toBeTruthy();
     expect(container.querySelector(".pl-stage-header")).toBeTruthy();
     expect(container.querySelector(".pl-console-bar")).toBeTruthy();
     expect(container.querySelector(".pl-device-running-bar")?.textContent).toContain(
@@ -1731,6 +1750,24 @@ describe("@pilot/web console app", () => {
                 platforms: ["headless"],
                 triggerMode: "cooldown",
                 targetDevices: boundTargets,
+                enabled: true,
+                createdAt: 1,
+                updatedAt: 1,
+              },
+              {
+                scriptId: "headless.secondary",
+                name: "Secondary Headless Task",
+                version: "1.0.0",
+                sourceCode: "",
+                manifest: {
+                  id: "headless.secondary",
+                  name: "Secondary Headless Task",
+                  version: "1.0.0",
+                  entry: "index.ts",
+                  permissions: ["http.outbound"],
+                },
+                platforms: ["headless"],
+                triggerMode: "standard",
                 enabled: true,
                 createdAt: 1,
                 updatedAt: 1,

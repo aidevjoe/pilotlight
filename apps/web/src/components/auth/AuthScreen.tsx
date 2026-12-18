@@ -1,7 +1,5 @@
 import {
   AlertCircle,
-  Check,
-  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -16,7 +14,7 @@ import { formatApiError } from "../../lib/api/errors.js";
 import { useAuth } from "../../lib/auth-context.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button } from "../ui/index.js";
+import { Button, CopyButton } from "../ui/index.js";
 
 function formatLockoutText(
   resetAt: number,
@@ -58,18 +56,6 @@ export function AuthScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
   const [showResetHelp, setShowResetHelp] = useState(false);
-  const [resetCmdCopied, setResetCmdCopied] = useState(false);
-
-  const handleCopyResetCmd = () => {
-    void navigator.clipboard
-      ?.writeText(RESET_PASSWORD_CMD)
-      .then(() => {
-        setResetCmdCopied(true);
-        pushToast(t("common.copied"), { tone: "success" });
-        window.setTimeout(() => setResetCmdCopied(false), 1400);
-      })
-      .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }));
-  };
 
   const isLocked = lockedUntil !== null && lockedUntil > nowMs;
 
@@ -289,15 +275,14 @@ export function AuthScreen() {
                 <span className="muted">{t("auth.forgotHintPrefix")}</span>
                 <div className="pl-auth-reset-cmd">
                   <code className="mono">{RESET_PASSWORD_CMD}</code>
-                  <button
-                    type="button"
-                    className="pl-diag-copy-btn"
-                    title={t("common.copy")}
-                    aria-label={t("common.copy")}
-                    onClick={handleCopyResetCmd}
-                  >
-                    {resetCmdCopied ? <Check size={12} /> : <Copy size={12} />}
-                  </button>
+                  <CopyButton
+                    value={RESET_PASSWORD_CMD}
+                    variant="ghost"
+                    iconSize={12}
+                    className="pl-id-meta-copy"
+                    onCopied={() => pushToast(t("common.copied"), { tone: "success" })}
+                    onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                  />
                 </div>
               </>
             )}

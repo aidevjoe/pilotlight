@@ -1,7 +1,17 @@
-import { Check, Copy, ExternalLink, RefreshCw, RotateCw } from "lucide-react";
+import {
+  Box,
+  Cpu,
+  Database,
+  ExternalLink,
+  Layers,
+  RefreshCw,
+  RotateCw,
+  Scale,
+  ShieldCheck,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { SegmentedControl } from "../../components/settings/SettingsControls.js";
-import { Badge, Button, Card } from "../../components/ui/index.js";
+import { SegmentedControl, ToggleSwitch } from "../../components/settings/SettingsControls.js";
+import { Badge, Button, Card, CopyButton } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { APP_VERSION } from "../../lib/version.js";
@@ -97,6 +107,8 @@ export function AboutSection() {
     pushToast,
     status,
     isHeadlessMode,
+    autoCheckUpdates,
+    setAutoCheckUpdates,
     ignoredUpdateVersion,
     setIgnoredUpdateVersion,
     updateInfo,
@@ -105,7 +117,6 @@ export function AboutSection() {
   } = useAppStore();
   const { t, formatDateTime } = useI18n();
   const [dockerUpgradeMode, setDockerUpgradeMode] = useState<"compose" | "cli">("compose");
-  const [cmdCopied, setCmdCopied] = useState(false);
   const standalonePwa = isStandalonePwa();
 
   const handleManualUpdateCheck = async () => {
@@ -141,100 +152,323 @@ export function AboutSection() {
     updateInfo?.latestVersion && ignoredUpdateVersion === updateInfo.latestVersion,
   );
 
+  const deployLabel =
+    updateInfo?.deployMode === "docker"
+      ? t("settings.about.deployDocker")
+      : t("settings.about.deploySource");
+  const modeLabel = isHeadlessMode
+    ? t("settings.about.modeHeadless")
+    : t("settings.about.modeFull");
+  const assetsOk = status?.assets?.allValid === true;
+  const assetsOptional = status?.assets?.required === false && !assetsOk;
+
+  const renderStatusBadge = () => {
+    if (!updateInfo) {
+      return <Badge tone="neutral">{t("settings.about.statusIdle")}</Badge>;
+    }
+    if (updateInfo.status === "update_available" && updateInfo.latestVersion) {
+      return (
+        <Badge tone="amber">
+          {t("settings.about.statusUpdateAvailable", {
+            version: updateInfo.latestVersion,
+          })}
+        </Badge>
+      );
+    }
+    if (updateInfo.status === "up_to_date") {
+      return <Badge tone="success">{t("settings.about.statusUpToDate")}</Badge>;
+    }
+    if (updateInfo.status === "no_release") {
+      return <Badge tone="neutral">{t("settings.about.statusNoRelease")}</Badge>;
+    }
+    if (updateInfo.status === "offline") {
+      return <Badge tone="warn">{t("settings.about.statusOffline")}</Badge>;
+    }
+    return <Badge tone="danger">{t("settings.about.statusError")}</Badge>;
+  };
+
   return (
-    <>
-      <Card title={t("settings.about.projectCard")}>
-        <div className="pl-about-hero">
+    <Card className="pl-about-card">
+      <div className="pl-about-header">
+        <div className="pl-about-hero pl-min-w-0">
           <img src="/logo.svg" alt="Pilotlight Logo" className="pl-about-logo" />
           <div className="pl-flex-col pl-gap-1-5 pl-min-w-0">
-            <div className="pl-row pl-gap-2">
-              <strong className="pl-text-md">Pilotlight</strong>
+            <div className="pl-row pl-gap-2 pl-flex-wrap">
+              <strong className="pl-about-brand">Pilotlight</strong>
               <Badge tone="amber">
                 <span className="mono">v{currentVersion}</span>
               </Badge>
-              {isHeadlessMode && <Badge tone="info">{t("settings.about.modeHeadless")}</Badge>}
-              <Badge tone="neutral">{projectLicense}</Badge>
+              {renderStatusBadge()}
             </div>
-            <p className="pl-help-text pl-text-sm">{t("settings.about.desc")}</p>
+            <p className="pl-help-text pl-text-sm pl-m-0">{t("settings.about.desc")}</p>
           </div>
         </div>
 
-        <div className="pl-row pl-gap-2">
+        <div className="pl-about-header-actions">
+          {standalonePwa && (
+            <Button size="sm" onClick={() => window.location.reload()}>
+              <RotateCw size={13} /> {t("settings.about.reloadApp")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={updateChecking}
+            onClick={() => void handleManualUpdateCheck()}
+          >
+            <RefreshCw size={13} className={updateChecking ? "pl-spin" : undefined} />
+            {updateChecking ? t("settings.about.checking") : t("settings.about.checkNow")}
+          </Button>
+        </div>
+      </div>
+
+      <div className="pl-about-meta-grid">
+        <div className="pl-about-meta-cell">
+          <span className="pl-about-meta-label">
+            <Layers size={12} aria-hidden="true" />
+            {t("settings.about.metaMode")}
+          </span>
+          <span className="pl-about-meta-value">{modeLabel}</span>
+        </div>
+        <div className="pl-about-meta-cell">
+          <span className="pl-about-meta-label">
+            <Box size={12} aria-hidden="true" />
+            {t("settings.about.metaDeploy")}
+          </span>
+          <span className="pl-about-meta-value">{deployLabel}</span>
+        </div>
+        <div className="pl-about-meta-cell">
+          <span className="pl-about-meta-label">
+            <Cpu size={12} aria-hidden="true" />
+            {t("settings.about.metaRuntime")}
+          </span>
+          <span className="pl-about-meta-value mono">
+            {status?.node ? `Node ${status.node}` : "Node.js"}
+          </span>
+        </div>
+        <div className="pl-about-meta-cell">
+          <span className="pl-about-meta-label">
+            <Scale size={12} aria-hidden="true" />
+            {t("settings.about.metaLicense")}
+          </span>
+          <span className="pl-about-meta-value">{projectLicense}</span>
+        </div>
+      </div>
+
+      {status && (
+        <div className="pl-about-path-row">
+          <div className="pl-about-assets-inline">
+            <span className="pl-about-meta-label">
+              <ShieldCheck size={12} aria-hidden="true" />
+              {t("settings.about.metaAssets")}
+            </span>
+            <span
+              className="pl-about-assets-value"
+              data-tone={assetsOk ? "ok" : assetsOptional ? undefined : "warn"}
+            >
+              {assetsOk
+                ? t("settings.about.assetsValid")
+                : assetsOptional
+                  ? t("settings.about.assetsOptional")
+                  : t("settings.about.assetsMissing")}
+            </span>
+          </div>
+          {status.dbPath && (
+            <>
+              <span className="pl-about-path-sep" aria-hidden="true" />
+              <span className="pl-about-meta-label">
+                <Database size={12} aria-hidden="true" />
+                {t("settings.about.metaDataPath")}
+              </span>
+              <code className="mono pl-about-path-code" title={status.dbPath}>
+                {status.dbPath}
+              </code>
+              <CopyButton
+                value={status.dbPath}
+                variant="ghost"
+                iconSize={12}
+                label={t("settings.about.copyDataPath")}
+                onCopied={() =>
+                  pushToast(t("settings.about.dataPathCopied"), {
+                    tone: "success",
+                  })
+                }
+                onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {updateInfo?.rateLimitResetAt && (
+        <p className="pl-help-text pl-text-xs pl-m-0 pl-about-rate-limit-hint">
+          {t("settings.about.rateLimitResetHint", {
+            time: formatDateTime(updateInfo.rateLimitResetAt),
+          })}
+        </p>
+      )}
+
+      {updateInfo?.hasUpdate && updateInfo.latestVersion && (
+        <div className="pl-update-banner">
+          <div className="pl-between pl-gap-2 pl-flex-wrap">
+            <div className="pl-row pl-gap-2 pl-flex-wrap">
+              <strong className="pl-text-base">
+                {t("settings.about.newVersionHeading", {
+                  latest: updateInfo.latestVersion,
+                  current: updateInfo.currentVersion,
+                })}
+              </strong>
+              {updateInfo.publishedAt && (
+                <span className="muted tabular pl-text-xs">
+                  {t("settings.about.publishedAt", {
+                    time: formatDateTime(updateInfo.publishedAt),
+                  })}
+                </span>
+              )}
+            </div>
+            <div className="pl-row pl-gap-1-5">
+              <a
+                className="pl-btn pl-btn-sm pl-about-link-btn"
+                href={updateInfo.releaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink size={12} /> {t("settings.about.viewRelease")}
+              </a>
+              {isCurrentLatestIgnored ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setIgnoredUpdateVersion("");
+                    pushToast(t("settings.about.restoredToast"), { tone: "info" });
+                  }}
+                >
+                  {t("settings.about.restoreVersion")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const latest = updateInfo.latestVersion;
+                    if (!latest) return;
+                    setIgnoredUpdateVersion(latest);
+                    pushToast(t("settings.about.ignoredToast", { version: latest }), {
+                      tone: "info",
+                    });
+                  }}
+                >
+                  {t("settings.about.ignoreVersion")}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {updateInfo.releaseNotes && <ReleaseNotesMarkdown notes={updateInfo.releaseNotes} />}
+
+          {(() => {
+            const displayedUpgradeCommand =
+              updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli"
+                ? isHeadlessMode
+                  ? DOCKER_CLI_HEADLESS_UPGRADE_COMMAND
+                  : DOCKER_CLI_UPGRADE_COMMAND
+                : updateInfo.upgradeCommand;
+            return (
+              <div className="pl-flex-col pl-gap-1-5">
+                <div className="pl-between pl-gap-2 pl-flex-wrap">
+                  <div className="pl-row pl-gap-1-5">
+                    <span className="secondary pl-text-xs pl-font-medium">
+                      {t("settings.about.upgradeCommand")}
+                    </span>
+                    {updateInfo.deployMode !== "docker" && (
+                      <Badge tone="neutral">{t("settings.about.deploySource")}</Badge>
+                    )}
+                    {isCurrentLatestIgnored && (
+                      <Badge tone="neutral">
+                        {t("settings.about.ignoredVersion", {
+                          version: updateInfo.latestVersion,
+                        })}
+                      </Badge>
+                    )}
+                  </div>
+                  {updateInfo.deployMode === "docker" && (
+                    <SegmentedControl<"compose" | "cli">
+                      ariaLabel={t("settings.about.deployModeAria")}
+                      value={dockerUpgradeMode}
+                      onChange={setDockerUpgradeMode}
+                      options={[
+                        {
+                          value: "compose",
+                          label: t("settings.about.deployDockerCompose"),
+                        },
+                        {
+                          value: "cli",
+                          label: t("settings.about.deployDockerCli"),
+                        },
+                      ]}
+                    />
+                  )}
+                </div>
+                <div className="pl-update-cmd">
+                  <code className="mono pl-update-cmd-code">{displayedUpgradeCommand}</code>
+                  <CopyButton
+                    value={displayedUpgradeCommand}
+                    variant="ghost"
+                    iconSize={13}
+                    label={t("settings.about.copyCommand")}
+                    onCopied={() =>
+                      pushToast(t("settings.about.commandCopied"), {
+                        tone: "success",
+                      })
+                    }
+                    onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                  />
+                </div>
+                {updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli" && (
+                  <p className="pl-help-text pl-m-0">{t("settings.about.dockerCliCaveat")}</p>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      <div className="pl-about-footer">
+        <div className="pl-about-links">
           <a
-            className="pl-btn pl-btn-sm"
+            className="pl-about-text-link"
             href={repoUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textDecoration: "none" }}
           >
-            <ExternalLink size={13} /> {t("settings.about.repoBtn")}
+            <ExternalLink size={12} /> {t("settings.about.repoBtn")}
           </a>
+          <span className="pl-about-meta-sep" aria-hidden="true">
+            ·
+          </span>
           <a
-            className="pl-btn pl-btn-sm"
+            className="pl-about-text-link"
             href={releasesUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textDecoration: "none" }}
           >
-            <ExternalLink size={13} /> {t("settings.about.releasesBtn")}
+            <ExternalLink size={12} /> {t("settings.about.releasesBtn")}
           </a>
+          <span className="pl-about-meta-sep" aria-hidden="true">
+            ·
+          </span>
           <a
-            className="pl-btn pl-btn-sm"
+            className="pl-about-text-link"
             href={issuesUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textDecoration: "none" }}
           >
-            <ExternalLink size={13} /> {t("settings.about.issuesBtn")}
+            <ExternalLink size={12} /> {t("settings.about.issuesBtn")}
           </a>
         </div>
-      </Card>
 
-      <Card
-        title={t("settings.about.updateCard")}
-        action={
-          <div className="pl-row pl-gap-1-5">
-            {standalonePwa && (
-              <Button size="sm" onClick={() => window.location.reload()}>
-                <RotateCw size={13} /> {t("settings.about.reloadApp")}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={updateChecking}
-              onClick={() => void handleManualUpdateCheck()}
-            >
-              <RefreshCw size={13} />{" "}
-              {updateChecking ? t("settings.about.checking") : t("settings.about.checkNow")}
-            </Button>
-          </div>
-        }
-      >
-        <div className="pl-between pl-gap-2-5">
-          <div className="pl-row pl-gap-2">
-            <span className="secondary pl-text-sm">{t("settings.about.currentVersion")}</span>
-            <code className="mono pl-text-sm pl-font-semibold">v{currentVersion}</code>
-            {updateInfo ? (
-              updateInfo.status === "update_available" && updateInfo.latestVersion ? (
-                <Badge tone="amber">
-                  {t("settings.about.statusUpdateAvailable", {
-                    version: updateInfo.latestVersion,
-                  })}
-                </Badge>
-              ) : updateInfo.status === "up_to_date" ? (
-                <Badge tone="success">{t("settings.about.statusUpToDate")}</Badge>
-              ) : updateInfo.status === "no_release" ? (
-                <Badge tone="neutral">{t("settings.about.statusNoRelease")}</Badge>
-              ) : updateInfo.status === "offline" ? (
-                <Badge tone="warn">{t("settings.about.statusOffline")}</Badge>
-              ) : (
-                <Badge tone="danger">{t("settings.about.statusError")}</Badge>
-              )
-            ) : (
-              <Badge tone="neutral">{t("settings.about.statusIdle")}</Badge>
-            )}
-          </div>
+        <div className="pl-about-update-meta" title={t("settings.about.autoCheckDesc")}>
           <span className="muted tabular pl-text-xs">
             {updateInfo?.checkedAt
               ? t("settings.about.lastChecked", {
@@ -242,151 +476,19 @@ export function AboutSection() {
                 })
               : t("settings.about.neverChecked")}
           </span>
-        </div>
-
-        {updateInfo?.hasUpdate && updateInfo.latestVersion && (
-          <div className="pl-update-banner">
-            <div className="pl-between pl-gap-2">
-              <div className="pl-row pl-gap-2">
-                <strong className="pl-text-base">
-                  {t("settings.about.newVersionHeading", {
-                    latest: updateInfo.latestVersion,
-                    current: updateInfo.currentVersion,
-                  })}
-                </strong>
-                {updateInfo.publishedAt && (
-                  <span className="muted tabular pl-text-xs">
-                    {t("settings.about.publishedAt", {
-                      time: formatDateTime(updateInfo.publishedAt),
-                    })}
-                  </span>
-                )}
-              </div>
-              <div className="pl-row pl-gap-1-5">
-                <a
-                  className="pl-btn pl-btn-sm"
-                  href={updateInfo.releaseUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ textDecoration: "none" }}
-                >
-                  <ExternalLink size={12} /> {t("settings.about.viewRelease")}
-                </a>
-                {isCurrentLatestIgnored ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setIgnoredUpdateVersion("");
-                      pushToast(t("settings.about.restoredToast"), { tone: "info" });
-                    }}
-                  >
-                    {t("settings.about.restoreVersion")}
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      const latest = updateInfo.latestVersion;
-                      if (!latest) return;
-                      setIgnoredUpdateVersion(latest);
-                      pushToast(t("settings.about.ignoredToast", { version: latest }), {
-                        tone: "info",
-                      });
-                    }}
-                  >
-                    {t("settings.about.ignoreVersion")}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {updateInfo.releaseNotes && <ReleaseNotesMarkdown notes={updateInfo.releaseNotes} />}
-
-            {(() => {
-              const displayedUpgradeCommand =
-                updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli"
-                  ? isHeadlessMode
-                    ? DOCKER_CLI_HEADLESS_UPGRADE_COMMAND
-                    : DOCKER_CLI_UPGRADE_COMMAND
-                  : updateInfo.upgradeCommand;
-              return (
-                <div className="pl-flex-col pl-gap-1-5">
-                  <div className="pl-between pl-gap-2 pl-flex-wrap">
-                    <div className="pl-row pl-gap-1-5">
-                      <span className="secondary pl-text-xs pl-font-medium">
-                        {t("settings.about.upgradeCommand")}
-                      </span>
-                      {updateInfo.deployMode !== "docker" && (
-                        <Badge tone="neutral">{t("settings.about.deploySource")}</Badge>
-                      )}
-                      {isCurrentLatestIgnored && (
-                        <Badge tone="neutral">
-                          {t("settings.about.ignoredVersion", {
-                            version: updateInfo.latestVersion,
-                          })}
-                        </Badge>
-                      )}
-                    </div>
-                    {updateInfo.deployMode === "docker" && (
-                      <SegmentedControl<"compose" | "cli">
-                        ariaLabel={t("settings.about.deployModeAria")}
-                        value={dockerUpgradeMode}
-                        onChange={setDockerUpgradeMode}
-                        options={[
-                          {
-                            value: "compose",
-                            label: t("settings.about.deployDockerCompose"),
-                          },
-                          {
-                            value: "cli",
-                            label: t("settings.about.deployDockerCli"),
-                          },
-                        ]}
-                      />
-                    )}
-                  </div>
-                  <div className="pl-update-cmd">
-                    <code
-                      className="mono"
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        overflowX: "auto",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {displayedUpgradeCommand}
-                    </code>
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        void navigator.clipboard
-                          ?.writeText(displayedUpgradeCommand)
-                          .then(() => {
-                            setCmdCopied(true);
-                            pushToast(t("settings.about.commandCopied"), {
-                              tone: "success",
-                            });
-                            window.setTimeout(() => setCmdCopied(false), 1400);
-                          })
-                          .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
-                      }
-                    >
-                      {cmdCopied ? <Check size={12} /> : <Copy size={12} />}{" "}
-                      {t("settings.about.copyCommand")}
-                    </Button>
-                  </div>
-                  {updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli" && (
-                    <p className="pl-help-text pl-m-0">{t("settings.about.dockerCliCaveat")}</p>
-                  )}
-                </div>
-              );
-            })()}
+          <span className="pl-about-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <div className="pl-about-toggle-inline">
+            <span className="pl-about-update-pref-title">{t("settings.about.autoCheckTitle")}</span>
+            <ToggleSwitch
+              ariaLabel={t("settings.about.autoCheckTitle")}
+              checked={autoCheckUpdates}
+              onChange={setAutoCheckUpdates}
+            />
           </div>
-        )}
-      </Card>
-    </>
+        </div>
+      </div>
+    </Card>
   );
 }

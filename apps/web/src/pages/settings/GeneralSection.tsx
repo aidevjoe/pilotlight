@@ -23,8 +23,6 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
     setAutoOpenMonitor,
     showScriptOverlay,
     setShowScriptOverlay,
-    autoCheckUpdates,
-    setAutoCheckUpdates,
     isHeadlessMode,
     navigate,
   } = useAppStore();
@@ -108,18 +106,6 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
               }
             />
           )}
-          <SettingRow
-            title={t("settings.about.autoCheckTitle")}
-            description={t("settings.about.autoCheckDesc")}
-            badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
-            control={
-              <ToggleSwitch
-                ariaLabel={t("settings.about.autoCheckTitle")}
-                checked={autoCheckUpdates}
-                onChange={setAutoCheckUpdates}
-              />
-            }
-          />
         </div>
       </Card>
 
@@ -136,8 +122,7 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
                   <input
                     type="url"
                     aria-label={t("settings.general.publicBaseUrlTitle")}
-                    className="pl-input mono"
-                    style={{ width: 280, maxWidth: "100%" }}
+                    className="pl-input mono pl-setting-control-input"
                     placeholder={t("settings.general.publicBaseUrlPlaceholder")}
                     value={config.console.publicBaseUrl ?? ""}
                     onChange={(e) =>

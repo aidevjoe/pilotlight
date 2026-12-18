@@ -1,5 +1,13 @@
 import type { AppConfigView } from "@pilot/contracts";
-import { AlertTriangle, Check, CheckCircle2, Copy, RefreshCw, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  PlugZap,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, CollapsibleSection, SecretInput } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
@@ -300,10 +308,11 @@ export function RecognitionSection({
           <div className="pl-row pl-gap-3 pl-flex-wrap">
             <Button
               variant="primary"
+              loading={ocrTesting}
               onClick={() => void runOcrConnectionTest()}
               disabled={ocrTesting || !config.ocr.api.url.trim()}
             >
-              <RefreshCw size={13} className={ocrTesting ? "pl-spin" : undefined} />
+              {!ocrTesting && <PlugZap size={13} />}
               {ocrTesting ? t("settings.ocr.testing") : t("settings.ocr.testConn")}
             </Button>
             <span className="pl-help-text">{t("settings.ocr.testHint")}</span>

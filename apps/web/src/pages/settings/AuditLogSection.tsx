@@ -18,10 +18,7 @@ import {
   FileJson,
   FileSpreadsheet,
   Lock,
-  RefreshCw,
   RotateCcw,
-  Search,
-  X,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,6 +27,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  SearchInput,
   SegmentedControl,
   Skeleton,
 } from "../../components/ui/index.js";
@@ -90,6 +88,30 @@ const OUTCOME_LABEL_KEY: Record<AuditOutcome, StaticMessageKey> = {
   failure: "settings.audit.outcome.failure",
   denied: "settings.audit.outcome.denied",
 };
+
+const BUILTIN_ACTOR_LABEL_KEY: Record<string, StaticMessageKey> = {
+  "Auth Disabled": "settings.audit.actorLabel.authDisabled",
+  Local: "settings.audit.actorLabel.local",
+  System: "settings.audit.actorLabel.system",
+  "API Token": "settings.audit.actorLabel.apiToken",
+  "Snippet Eval": "settings.audit.actorLabel.snippetEval",
+  "AI Service": "settings.audit.actorLabel.aiService",
+  anonymous: "settings.audit.actorLabel.anonymous",
+  unknown: "settings.audit.actorLabel.unknown",
+};
+
+function localizeActorLabel(raw: string, t: (key: StaticMessageKey) => string): string {
+  const directKey = BUILTIN_ACTOR_LABEL_KEY[raw];
+  if (directKey) return t(directKey);
+  if (raw.startsWith("Script · ")) {
+    return `${t("settings.audit.actorLabel.scriptPrefix")} · ${raw.slice("Script · ".length)}`;
+  }
+  if (raw.startsWith("MCP · ")) {
+    const inner = raw.slice("MCP · ".length);
+    return `MCP · ${localizeActorLabel(inner, t)}`;
+  }
+  return raw;
+}
 
 function formatDateOnly(ts: number, locale: Locale): string {
   const date = new Date(ts);
@@ -362,29 +384,7 @@ export function AuditLogSection() {
           </div>
         </Card>
         <Card className="pl-kpi-card">
-          <div className="pl-between pl-gap-1-5">
-            <span className="muted pl-text-xs">{t("settings.audit.statFailures24h")}</span>
-            {stats.failures24h > 0 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: "var(--text-2xs)" }}
-                onClick={() => {
-                  if (outcome === "anomaly" && timeRange === "24h") {
-                    setOutcome("");
-                  } else {
-                    setTimeRange("24h");
-                    setOutcome("anomaly");
-                    setOffset(0);
-                  }
-                }}
-              >
-                {outcome === "anomaly" && timeRange === "24h"
-                  ? t("common.clear")
-                  : t("settings.audit.filterAnomalies")}
-              </Button>
-            )}
-          </div>
+          <div className="muted pl-text-xs">{t("settings.audit.statFailures24h")}</div>
           <div
             className="mono tabular"
             style={{
@@ -420,14 +420,7 @@ export function AuditLogSection() {
                 <RotateCcw size={12} /> {t("settings.audit.resetFilters")}
               </Button>
             )}
-            <Button
-              size="sm"
-              disabled={refreshing || loading}
-              onClick={() => void loadLogs({ silent: true })}
-            >
-              <RefreshCw size={12} className={refreshing ? "pl-spin" : undefined} />{" "}
-              {t("common.refresh")}
-            </Button>
+
             <div className="pl-audit-export-wrap" ref={exportMenuRef}>
               <Button
                 size="sm"
@@ -468,27 +461,14 @@ export function AuditLogSection() {
       >
         {/* 统一 34px 高度的筛选工具栏 */}
         <div className="pl-audit-toolbar">
-          <div className="pl-audit-search-wrap">
-            <Search size={14} aria-hidden="true" className="pl-audit-search-icon" />
-            <input
-              type="text"
-              className="pl-input pl-audit-search-input"
-              placeholder={t("settings.audit.searchPlaceholder")}
-              aria-label={t("settings.audit.searchPlaceholder")}
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-            {searchInput && (
-              <button
-                type="button"
-                className="pl-audit-search-clear"
-                aria-label={t("common.clear")}
-                onClick={() => setSearchInput("")}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            size="sm"
+            className="pl-audit-search-wrap"
+            placeholder={t("settings.audit.searchPlaceholder")}
+            ariaLabel={t("settings.audit.searchPlaceholder")}
+            value={searchInput}
+            onChange={setSearchInput}
+          />
 
           <select
             className="pl-select pl-audit-select"
@@ -691,8 +671,11 @@ export function AuditLogSection() {
                           </td>
                           <td>
                             <div className="pl-audit-actor">
-                              <span className="pl-audit-actor-name" title={entry.actorLabel}>
-                                {entry.actorLabel}
+                              <span
+                                className="pl-audit-actor-name"
+                                title={localizeActorLabel(entry.actorLabel, t)}
+                              >
+                                {localizeActorLabel(entry.actorLabel, t)}
                               </span>
                               <span className="pl-audit-actor-role">
                                 {t(ACTOR_LABEL_KEY[entry.actorType])}
@@ -890,7 +873,7 @@ export function AuditLogSection() {
                         <span className="pl-mobile-card-meta pl-mt-1">
                           <span className="mono tabular">{formatDateTime(entry.ts)}</span>
                           <span>·</span>
-                          <span>{entry.actorLabel}</span>
+                          <span>{localizeActorLabel(entry.actorLabel, t)}</span>
                         </span>
                       </span>
                       <Badge

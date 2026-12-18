@@ -217,3 +217,92 @@ export function formatRemaining(
   const hours = (mins / 60).toFixed(1);
   return t("schedules.remaining.hour", { hours, time: timeStr });
 }
+
+export type ScheduleStepSegment =
+  { kind: "group"; groupTitle: string; items: string[] } | { kind: "single"; label: string };
+
+/**
+ * 将连续属于同一脚本套件（`pkg:*`）的子任务归并前缀，避免卡片行内重复展示套件名。
+ */
+export function groupScheduleSteps(
+  steps: string[],
+  targetOptionMap: ReadonlyMap<string, ScriptTargetOption>,
+  targetLabelMap?: ReadonlyMap<string, string>,
+): ScheduleStepSegment[] {
+  const segments: ScheduleStepSegment[] = [];
+  let i = 0;
+  while (i < steps.length) {
+    const stepId = steps[i] ?? "";
+    const opt = targetOptionMap.get(stepId);
+    if (opt?.groupKey.startsWith("pkg:")) {
+      const groupKey = opt.groupKey;
+      const items: string[] = [opt.shortLabel];
+      let j = i + 1;
+      while (j < steps.length) {
+        const nextOpt = targetOptionMap.get(steps[j] ?? "");
+        if (nextOpt?.groupKey === groupKey) {
+          items.push(nextOpt.shortLabel);
+          j += 1;
+        } else {
+          break;
+        }
+      }
+      if (items.length >= 2) {
+        segments.push({ kind: "group", groupTitle: opt.groupTitle, items });
+      } else {
+        segments.push({ kind: "single", label: opt.label });
+      }
+      i = j;
+    } else {
+      segments.push({
+        kind: "single",
+        label: opt?.label ?? targetLabelMap?.get(stepId) ?? stepId,
+      });
+      i += 1;
+    }
+  }
+  return segments;
+}
+
+/**
+ * 将下次触发时间戳格式化为精简可读形式（1 小时内显示相对分钟，今/明日显示「今天/明天 HH:mm」，同年省略年份）。
+ */
+export function formatCompactNextFire(
+  nextFireAt: number,
+  t: TranslateFn,
+  nowMs = Date.now(),
+): string {
+  const diffMs = nextFireAt - nowMs;
+  if (diffMs <= 60_000) {
+    return t("schedules.nextFireSoon");
+  }
+  const target = new Date(nextFireAt);
+  const now = new Date(nowMs);
+  const hh = String(target.getHours()).padStart(2, "0");
+  const mm = String(target.getMinutes()).padStart(2, "0");
+  const timeStr = `${hh}:${mm}`;
+
+  const startOfNow = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((startOfTarget - startOfNow) / 86_400_000);
+
+  if (dayDiff === 0) {
+    if (diffMs < 60 * 60_000) {
+      return t("schedules.nextFireInMin", { mins: Math.max(1, Math.round(diffMs / 60_000)) });
+    }
+    return t("schedules.nextFireToday", { time: timeStr });
+  }
+  if (dayDiff === 1) {
+    return t("schedules.nextFireTomorrow", { time: timeStr });
+  }
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  const day = String(target.getDate()).padStart(2, "0");
+  if (target.getFullYear() === now.getFullYear()) {
+    return `${month}/${day} ${timeStr}`;
+  }
+  return `${target.getFullYear()}/${month}/${day} ${timeStr}`;
+}

@@ -1,16 +1,7 @@
 import type { DevicePlatform, TargetKind } from "@pilot/contracts";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  GripVertical,
-  Search,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, GripVertical, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge } from "../../components/ui/index.js";
+import { Badge, SearchInput } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { isTargetOptionCompatible, type ScriptTargetOption } from "./helpers.js";
@@ -35,10 +26,18 @@ export function ScheduleScriptPicker({
   const { t } = useI18n();
   const [scriptSearch, setScriptSearch] = useState("");
   const [scriptAppFilter, setScriptAppFilter] = useState("");
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [groupCollapseOverrides, setGroupCollapseOverrides] = useState<Record<string, boolean>>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(
     null,
+  );
+
+  const compatibleTotal = useMemo(
+    () =>
+      availableTargetOptions.filter((opt) =>
+        isTargetOptionCompatible(opt, targetKind, selectedDevicePlatforms),
+      ).length,
+    [availableTargetOptions, selectedDevicePlatforms, targetKind],
   );
 
   const appFilterOptions = useMemo(() => {
@@ -55,7 +54,13 @@ export function ScheduleScriptPicker({
     const needle = scriptSearch.trim().toLowerCase();
     const groups = new Map<
       string,
-      { groupKey: string; groupTitle: string; appLabel: string; items: ScriptTargetOption[] }
+      {
+        groupKey: string;
+        groupTitle: string;
+        appLabel: string;
+        items: ScriptTargetOption[];
+        compatibleCount: number;
+      }
     >();
     for (const opt of availableTargetOptions) {
       if (scriptAppFilter && opt.appKey !== scriptAppFilter) continue;
@@ -71,21 +76,37 @@ export function ScheduleScriptPicker({
           groupTitle: opt.groupTitle,
           appLabel: opt.appLabel,
           items: [],
+          compatibleCount: 0,
         };
         groups.set(opt.groupKey, g);
       }
       g.items.push(opt);
+      if (isTargetOptionCompatible(opt, targetKind, selectedDevicePlatforms)) {
+        g.compatibleCount += 1;
+      }
     }
-    return Array.from(groups.values());
-  }, [availableTargetOptions, scriptAppFilter, scriptSearch]);
-
-  const toggleGroupCollapse = (groupKey: string) => {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(groupKey)) next.delete(groupKey);
-      else next.add(groupKey);
-      return next;
+    // 兼容当前目标的分组优先置顶，不兼容分组沉底并按组内兼容项在前排序
+    const list = Array.from(groups.values());
+    for (const g of list) {
+      g.items.sort((a, b) => {
+        const aOk = isTargetOptionCompatible(a, targetKind, selectedDevicePlatforms) ? 0 : 1;
+        const bOk = isTargetOptionCompatible(b, targetKind, selectedDevicePlatforms) ? 0 : 1;
+        return aOk - bOk;
+      });
+    }
+    list.sort((a, b) => {
+      const aHas = a.compatibleCount > 0 ? 0 : 1;
+      const bHas = b.compatibleCount > 0 ? 0 : 1;
+      return aHas - bHas;
     });
+    return list;
+  }, [availableTargetOptions, scriptAppFilter, scriptSearch, selectedDevicePlatforms, targetKind]);
+
+  const toggleGroupCollapse = (groupKey: string, currentCollapsed: boolean) => {
+    setGroupCollapseOverrides((prev) => ({
+      ...prev,
+      [groupKey]: !currentCollapsed,
+    }));
   };
 
   const toggleStep = (stepId: string) => {
@@ -145,32 +166,19 @@ export function ScheduleScriptPicker({
             <div className="pl-schedule-picker-head">
               <span className="pl-text-sm pl-font-semibold">
                 {t("schedules.pickerLibraryTitle", {
-                  count: availableTargetOptions.length,
+                  count: compatibleTotal,
                 })}
               </span>
             </div>
             <div className="pl-schedule-picker-toolbar">
-              <div className="pl-relative pl-flex-1 pl-min-w-0">
-                <Search
-                  size={13}
-                  className="muted"
-                  style={{
-                    position: "absolute",
-                    left: 8,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    pointerEvents: "none",
-                  }}
-                />
-                <input
-                  className="pl-input"
-                  style={{ paddingLeft: 26 }}
-                  aria-label={t("schedules.pickerSearchPlaceholder")}
-                  value={scriptSearch}
-                  onChange={(e) => setScriptSearch(e.target.value)}
-                  placeholder={t("schedules.pickerSearchPlaceholder")}
-                />
-              </div>
+              <SearchInput
+                size="xs"
+                className="pl-flex-1 pl-min-w-0"
+                ariaLabel={t("schedules.pickerSearchPlaceholder")}
+                placeholder={t("schedules.pickerSearchPlaceholder")}
+                value={scriptSearch}
+                onChange={setScriptSearch}
+              />
               {appFilterOptions.length > 1 && (
                 <select
                   className="pl-select"
@@ -198,24 +206,30 @@ export function ScheduleScriptPicker({
                 </div>
               ) : (
                 groupedScriptOptions.map((group) => {
-                  const collapsed = collapsedGroups.has(group.groupKey);
                   const selectedCount = group.items.filter((i) => steps.includes(i.id)).length;
                   const compatibleItems = group.items.filter((i) =>
                     isTargetOptionCompatible(i, targetKind, selectedDevicePlatforms),
                   );
+                  const defaultCollapsed =
+                    compatibleItems.length === 0 && selectedCount === 0 && !scriptSearch.trim();
+                  const collapsed = groupCollapseOverrides[group.groupKey] ?? defaultCollapsed;
                   const allCompatibleSelected =
                     compatibleItems.length > 0 &&
                     compatibleItems.every((i) => steps.includes(i.id));
                   const showClearGroup =
                     allCompatibleSelected || (compatibleItems.length === 0 && selectedCount > 0);
                   return (
-                    <div key={group.groupKey} className="pl-schedule-group">
+                    <div
+                      key={group.groupKey}
+                      className="pl-schedule-group"
+                      data-incompatible={compatibleItems.length === 0 ? "true" : undefined}
+                    >
                       <div className="pl-schedule-group-head">
                         <button
                           type="button"
                           className="pl-schedule-group-toggle"
                           aria-expanded={!collapsed}
-                          onClick={() => toggleGroupCollapse(group.groupKey)}
+                          onClick={() => toggleGroupCollapse(group.groupKey, collapsed)}
                         >
                           {collapsed ? (
                             <ChevronRight size={13} style={{ flexShrink: 0 }} />
@@ -378,32 +392,6 @@ export function ScheduleScriptPicker({
                           <div className="muted truncate pl-text-2xs">{opt.groupTitle}</div>
                         )}
                       </div>
-                      {steps.length > 1 && (
-                        <div className="pl-row" style={{ gap: 2 }}>
-                          <button
-                            type="button"
-                            className="pl-sortable-chip-remove"
-                            disabled={idx === 0}
-                            aria-label={t("schedules.pickerMoveUpAria", {
-                              label: opt?.shortLabel ?? stepId,
-                            })}
-                            onClick={() => reorderStep(idx, idx - 1)}
-                          >
-                            <ArrowUp size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="pl-sortable-chip-remove"
-                            disabled={idx === steps.length - 1}
-                            aria-label={t("schedules.pickerMoveDownAria", {
-                              label: opt?.shortLabel ?? stepId,
-                            })}
-                            onClick={() => reorderStep(idx, idx + 1)}
-                          >
-                            <ArrowDown size={12} />
-                          </button>
-                        </div>
-                      )}
                       <button
                         type="button"
                         className="pl-sortable-chip-remove"

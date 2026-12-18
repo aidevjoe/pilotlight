@@ -91,6 +91,23 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
       charging: true,
       updatedAt: Date.now(),
     });
+    vi.spyOn(api, "getScreenState").mockResolvedValue({
+      supported: true,
+      deviceId: "dev-1",
+      isAwake: true,
+      awake: true,
+      screenOn: true,
+      locked: false,
+    });
+    vi.spyOn(api, "getSwiptState").mockResolvedValue({
+      supported: true,
+      deviceId: "dev-1",
+      screenOn: true,
+      locked: false,
+      isAwake: true,
+      manualLocked: false,
+      updatedAt: Date.now(),
+    });
   });
 
   afterEach(async () => {
@@ -487,6 +504,88 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     });
     expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("Follower B");
     expect(container.querySelector(".pl-wall-slaves-pane")?.textContent).toContain("Master A");
+  });
+
+  it("shows soft sleeping overlay for idle asleep devices and hides it while awake or busy", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
+    const createObjectURL = vi.fn(() => "blob:mock-sleep-frame");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        blob: async () => new Blob(["img"], { type: "image/webp" }),
+      } as unknown as Response),
+    );
+    vi.spyOn(api, "getScreenState").mockImplementation(async (deviceId) => ({
+      supported: true,
+      deviceId,
+      isAwake: deviceId === "android:oled-off",
+      awake: deviceId === "android:oled-off",
+      screenOn: false,
+      locked: deviceId === "android:asleep",
+    }));
+
+    const asleepDev = makeDevice({ deviceId: "android:asleep", name: "Asleep Phone" });
+    const oledOffDev = makeDevice({ deviceId: "android:oled-off", name: "OLED Off Phone" });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[asleepDev, oledOffDev]}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const overlays = container.querySelectorAll(".pl-wall-sleep-overlay");
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0]?.textContent).toContain("Device sleeping");
+    expect(overlays[0]?.textContent).toContain("Click to open & wake");
+
+    // Running a task suppresses the sleeping overlay
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[asleepDev, oledOffDev]}
+            activeRuns={[
+              {
+                runId: "run-wake-1",
+                targetKind: "device",
+                targetId: "android:asleep",
+                runKind: "script",
+                label: "Active Task",
+                startedAt: Date.now(),
+                dryRun: false,
+              },
+            ]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.querySelectorAll(".pl-wall-sleep-overlay")).toHaveLength(0);
   });
 });
 

@@ -278,8 +278,8 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
         );
       });
 
-      const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("New"),
+      const newBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Create helper module file"]',
       );
       await act(async () => {
         newBtn?.click();

@@ -1,6 +1,6 @@
 import { Check, Copy, Terminal } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button } from "../../../components/ui/index.js";
+import { Badge, Button, SegmentedControl } from "../../../components/ui/index.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import type { WebhookCallExample } from "./webhookUtils.js";
 
@@ -35,24 +35,16 @@ export function WebhookCallPreview({
           {t("settings.webhook.callPreviewTitle")}
         </span>
         <div className="pl-row pl-gap-1-5">
-          <div className="pl-segmented pl-segmented--compact">
-            <button
-              type="button"
-              className="pl-segmented-btn"
-              data-active={tab === "curl" ? "true" : "false"}
-              onClick={() => setTab("curl")}
-            >
-              curl
-            </button>
-            <button
-              type="button"
-              className="pl-segmented-btn"
-              data-active={tab === "json" ? "true" : "false"}
-              onClick={() => setTab("json")}
-            >
-              {t("settings.webhook.callTabJson")}
-            </button>
-          </div>
+          <SegmentedControl
+            compact
+            ariaLabel={t("settings.webhook.callPreviewTitle")}
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "curl", label: "curl" },
+              { value: "json", label: t("settings.webhook.callTabJson") },
+            ]}
+          />
           <Button size="sm" onClick={() => onCopy(activeText, copyLabel, copyId)}>
             {copiedKey === copyId ? <Check size={11} /> : <Copy size={11} />} {t("common.copy")}
           </Button>

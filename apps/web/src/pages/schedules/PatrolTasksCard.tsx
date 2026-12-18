@@ -3,7 +3,7 @@ import {
   isHeadlessTargetId,
   type PatrolEntryState,
 } from "@pilot/contracts";
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
@@ -176,7 +176,7 @@ export function PatrolTasksCard({
                       <td>
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
-                      <td>{p.reason}</td>
+                      <td className="pl-break-words">{p.reason}</td>
                       <td className="tabular muted">
                         {formatRemaining(p.nextRunAt, formatTime, t, nowMs)}
                       </td>
@@ -184,27 +184,35 @@ export function PatrolTasksCard({
                         <div className="pl-row">
                           <Button
                             size="sm"
+                            iconOnly
                             disabled={busyActionKey === runKey || deviceOnlyBlocked}
                             title={
-                              deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined
+                              deviceOnlyBlocked
+                                ? t("schedules.fullModeOnlyRunTitle")
+                                : busyActionKey === runKey
+                                  ? t("common.processing")
+                                  : t("schedules.runNow")
                             }
+                            aria-label={t("schedules.runNow")}
                             onClick={() =>
                               handleRunPatrol(p, isHeadlessPatrol, displayName, runKey)
                             }
                           >
-                            <RefreshCw size={12} />{" "}
-                            {busyActionKey === runKey
-                              ? t("common.processing")
-                              : t("schedules.runNow")}
+                            <Play size={12} />
                           </Button>
                           <Button
                             size="sm"
+                            iconOnly
                             disabled={busyActionKey === resetKey}
+                            title={
+                              busyActionKey === resetKey
+                                ? t("common.processing")
+                                : t("schedules.resetBtn")
+                            }
+                            aria-label={t("schedules.resetBtn")}
                             onClick={() => handleResetPatrol(p, displayName, resetKey)}
                           >
-                            {busyActionKey === resetKey
-                              ? t("common.processing")
-                              : t("schedules.resetBtn")}
+                            <RotateCcw size={12} />
                           </Button>
                         </div>
                       </td>
@@ -261,21 +269,33 @@ export function PatrolTasksCard({
                     <div className="pl-mobile-card-actions">
                       <Button
                         size="sm"
+                        iconOnly
                         disabled={busyActionKey === runKey || deviceOnlyBlocked}
-                        title={deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined}
+                        title={
+                          deviceOnlyBlocked
+                            ? t("schedules.fullModeOnlyRunTitle")
+                            : busyActionKey === runKey
+                              ? t("common.processing")
+                              : t("schedules.runNow")
+                        }
+                        aria-label={t("schedules.runNow")}
                         onClick={() => handleRunPatrol(p, isHeadlessPatrol, displayName, runKey)}
                       >
-                        <RefreshCw size={12} />{" "}
-                        {busyActionKey === runKey ? t("common.processing") : t("schedules.runNow")}
+                        <Play size={12} />
                       </Button>
                       <Button
                         size="sm"
+                        iconOnly
                         disabled={busyActionKey === resetKey}
+                        title={
+                          busyActionKey === resetKey
+                            ? t("common.processing")
+                            : t("schedules.resetBtn")
+                        }
+                        aria-label={t("schedules.resetBtn")}
                         onClick={() => handleResetPatrol(p, displayName, resetKey)}
                       >
-                        {busyActionKey === resetKey
-                          ? t("common.processing")
-                          : t("schedules.resetBtn")}
+                        <RotateCcw size={12} />
                       </Button>
                     </div>
                   </div>

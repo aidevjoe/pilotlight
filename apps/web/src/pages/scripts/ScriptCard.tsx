@@ -11,7 +11,13 @@ import {
 } from "lucide-react";
 import { useId } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
-import { Badge, Button, Checkbox, ToggleSwitch } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  EntityActionBar,
+  ToggleSwitch,
+} from "../../components/ui/index.js";
 import type { ScriptListItem, ScriptPlatformItem } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -33,6 +39,7 @@ export interface ScriptCardProps {
   effectiveDevices: FleetDeviceItem[];
   isHeadlessMode?: boolean;
   expanded: boolean;
+  showSelection?: boolean;
   selectedSet: Set<string>;
   pendingUpdate?: ScriptUpdateItem;
   upgradingScriptId: string | null;
@@ -55,6 +62,7 @@ export interface ScriptCardProps {
   onToggleScript: (scriptId: string, enabled: boolean) => void;
   onToggleEntry: (scriptId: string, entryId: string, enabled: boolean) => void;
   onRequestUpgrade: (update: ScriptUpdateItem) => void;
+  onIgnoreUpdate?: (update: ScriptUpdateItem) => void;
 }
 
 export function ScriptCard({
@@ -63,6 +71,7 @@ export function ScriptCard({
   effectiveDevices,
   isHeadlessMode = false,
   expanded,
+  showSelection = true,
   selectedSet,
   pendingUpdate,
   upgradingScriptId,
@@ -76,12 +85,14 @@ export function ScriptCard({
   onToggleScript,
   onToggleEntry,
   onRequestUpgrade,
+  onIgnoreUpdate,
 }: ScriptCardProps) {
   const { t } = useI18n();
   const entryCheckboxPrefix = useId();
   const entries = sc.entries ?? [];
   const isSuite = entries.length > 0;
-  const modeMeta = formatTriggerMode(resolveEffectiveTriggerMode(sc));
+  const effectiveTriggerMode = resolveEffectiveTriggerMode(sc);
+  const modeMeta = formatTriggerMode(effectiveTriggerMode);
   const targetId = `script:${sc.scriptId}`;
   const compatibleDevices = effectiveDevices.filter((dev) =>
     supportsDevicePlatform(sc.platforms, dev),
@@ -114,21 +125,45 @@ export function ScriptCard({
       data-disabled={!sc.enabled || undefined}
     >
       <div className="pl-between pl-script-card-head pl-flex-wrap pl-gap-2-5">
-        <div className="pl-row pl-script-card-info pl-flex-wrap pl-gap-2">
-          {!isSuite && (
-            <Checkbox
-              aria-label={t("scripts.card.selectAria", { name: sc.name })}
-              checked={selectedSet.has(targetId)}
-              disabled={!sc.enabled || (!compatible && !selectedSet.has(targetId))}
-              onChange={() => onToggleSelectTarget(targetId, sc.name, sc.platforms)}
-            />
+        <div className="pl-row pl-script-card-info pl-flex-wrap pl-gap-2 pl-disabled-dim">
+          {isSuite ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              iconOnly
+              aria-expanded={expanded}
+              title={
+                expanded
+                  ? t("scripts.card.collapseEntries", { count: entries.length })
+                  : t("scripts.card.expandEntries", { count: entries.length })
+              }
+              aria-label={
+                expanded
+                  ? t("scripts.card.collapseEntries", { count: entries.length })
+                  : t("scripts.card.expandEntries", { count: entries.length })
+              }
+              onClick={() => onToggleExpand(sc.scriptId)}
+            >
+              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </Button>
+          ) : (
+            showSelection && (
+              <Checkbox
+                aria-label={t("scripts.card.selectAria", { name: sc.name })}
+                checked={selectedSet.has(targetId)}
+                disabled={!sc.enabled || (!compatible && !selectedSet.has(targetId))}
+                onChange={() => onToggleSelectTarget(targetId, sc.name, sc.platforms)}
+              />
+            )
           )}
           <strong className="pl-text-md">{sc.name}</strong>
-          <Badge tone="amber">v{sc.version}</Badge>
+          <span className="pl-script-version mono">v{sc.version}</span>
           <Badge tone="neutral">
             {summarizePlatforms(sc.platforms, t("scripts.page.allPlatforms"))}
           </Badge>
-          <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
+          {effectiveTriggerMode !== "standard" && (
+            <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
+          )}
           {isHeadlessMode && !isSuite && !compatible ? null : boundCount > 0 ? (
             <button
               type="button"
@@ -161,6 +196,16 @@ export function ScriptCard({
               <Badge tone="warn">{t("scripts.card.fullModeOnlyBadge")}</Badge>
             </span>
           )}
+          {(sc.envSlots ?? []).some((s) => s.status === "broken") && (
+            <button
+              type="button"
+              className="pl-badge-btn"
+              onClick={() => onOpenDetail(sc.scriptId)}
+              title={t("scripts.card.brokenEnvTitle")}
+            >
+              <Badge tone="danger">{t("scripts.card.brokenEnvBadge")}</Badge>
+            </button>
+          )}
           {rootRunState && rootRunState.queuedCount > 0 && (
             <Badge tone="info">
               {rootRunState.queuedCount > 1
@@ -172,33 +217,66 @@ export function ScriptCard({
           )}
         </div>
 
-        <div className="pl-row pl-script-card-actions pl-flex-wrap">
+        <EntityActionBar
+          className="pl-script-card-actions"
+          toggle={
+            <ToggleSwitch
+              checked={sc.enabled}
+              ariaLabel={
+                sc.enabled
+                  ? `${t("scripts.card.disable")} ${sc.name}`
+                  : `${t("scripts.card.enable")} ${sc.name}`
+              }
+              onChange={(next) => onToggleScript(sc.scriptId, next)}
+            />
+          }
+        >
           {pendingUpdate && (
-            <Button
-              size="sm"
-              variant="primary"
-              loading={upgradingScriptId === sc.scriptId}
-              disabled={upgradingScriptId !== null}
-              title={t("scripts.card.updateAvailableTitle", {
-                version: pendingUpdate.latestVersion,
-                source: pendingUpdate.sourceName,
-              })}
-              onClick={() => onRequestUpgrade(pendingUpdate)}
-            >
-              <ArrowUpCircle size={12} />{" "}
-              {upgradingScriptId === sc.scriptId
-                ? t("scripts.card.updatingBtn")
-                : t("scripts.card.updateBtn", {
+            <div className="pl-row pl-gap-1">
+              <Button
+                size="sm"
+                variant="primary"
+                loading={upgradingScriptId === sc.scriptId}
+                disabled={upgradingScriptId !== null}
+                title={t("scripts.card.updateAvailableTitle", {
+                  version: pendingUpdate.latestVersion,
+                  source: pendingUpdate.sourceName,
+                })}
+                onClick={() => onRequestUpgrade(pendingUpdate)}
+              >
+                <ArrowUpCircle size={12} />{" "}
+                {upgradingScriptId === sc.scriptId
+                  ? t("scripts.card.updatingBtn")
+                  : t("scripts.card.updateBtn", {
+                      version: pendingUpdate.latestVersion,
+                    })}
+              </Button>
+              {onIgnoreUpdate && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  disabled={upgradingScriptId !== null}
+                  title={t("scripts.card.ignoreUpdateTitle", {
                     version: pendingUpdate.latestVersion,
                   })}
-            </Button>
+                  aria-label={t("scripts.card.ignoreUpdateAria", {
+                    name: sc.name,
+                    version: pendingUpdate.latestVersion,
+                  })}
+                  onClick={() => onIgnoreUpdate(pendingUpdate)}
+                >
+                  <X size={12} />
+                </Button>
+              )}
+            </div>
           )}
           {!isSuite && rootRunState && (
             <>
               {hasScriptParams(sc.params) && (
                 <Button
                   size="sm"
-                  className="pl-quickrun-icon-btn"
+                  iconOnly
                   disabled={!sc.enabled || !compatible}
                   title={t("scripts.card.adjustParamsTitle")}
                   aria-label={t("scripts.card.adjustParamsAria", {
@@ -206,34 +284,42 @@ export function ScriptCard({
                   })}
                   onClick={() => onTriggerRun(sc, undefined, true)}
                 >
-                  <SlidersHorizontal size={13} />
+                  <SlidersHorizontal size={12} />
                 </Button>
               )}
               {rootRunState.runningCount > 0 ? (
                 <Button
                   size="sm"
                   variant="danger"
+                  iconOnly
+                  title={rootRunState.stopLabel}
+                  aria-label={rootRunState.stopLabel}
                   loading={stoppingKey === rootKey}
                   onClick={() => void onStopRuns(rootKey, rootRunState.runIds, sc.name)}
                 >
-                  <Square size={12} /> {rootRunState.stopLabel}
+                  <Square size={12} />
                 </Button>
               ) : rootRunState.queuedCount > 0 ? (
                 <Button
                   size="sm"
+                  iconOnly
                   title={t("scripts.card.removeFromQueueTitle")}
+                  aria-label={rootRunState.cancelQueueLabel}
                   loading={stoppingKey === rootKey}
                   onClick={() => void onStopRuns(rootKey, rootRunState.queuedRunIds, sc.name, true)}
                 >
-                  <X size={12} /> {rootRunState.cancelQueueLabel}
+                  <X size={12} />
                 </Button>
               ) : (
                 <Button
                   size="sm"
-                  variant="default"
+                  iconOnly
                   title={
-                    isHeadlessMode && !compatible ? t("scripts.card.fullModeOnlyTitle") : undefined
+                    isHeadlessMode && !compatible
+                      ? t("scripts.card.fullModeOnlyTitle")
+                      : rootRunState.label
                   }
+                  aria-label={rootRunState.label}
                   disabled={
                     (effectiveDevices.length === 0 &&
                       !supportsHeadless(sc.platforms) &&
@@ -244,38 +330,25 @@ export function ScriptCard({
                   }
                   onClick={() => onTriggerRun(sc)}
                 >
-                  <Play size={12} /> {rootRunState.label}
+                  <Play size={12} />
                 </Button>
               )}
             </>
           )}
-          {isSuite && (
-            <Button size="sm" onClick={() => onToggleExpand(sc.scriptId)}>
-              {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              {expanded
-                ? t("scripts.card.collapseEntries", { count: entries.length })
-                : t("scripts.card.expandEntries", { count: entries.length })}
-            </Button>
-          )}
-          <Button size="sm" onClick={() => onOpenDetail(sc.scriptId)}>
-            <Info size={12} /> {t("scripts.card.details")}
+          <Button
+            size="sm"
+            iconOnly
+            title={t("scripts.card.details")}
+            aria-label={t("scripts.card.details")}
+            onClick={() => onOpenDetail(sc.scriptId)}
+          >
+            <Info size={12} />
           </Button>
-          <div className="pl-row pl-script-card-toggles">
-            <ToggleSwitch
-              checked={sc.enabled}
-              ariaLabel={
-                sc.enabled
-                  ? `${t("scripts.card.disable")} ${sc.name}`
-                  : `${t("scripts.card.enable")} ${sc.name}`
-              }
-              onChange={(next) => onToggleScript(sc.scriptId, next)}
-            />
-          </div>
-        </div>
+        </EntityActionBar>
       </div>
 
       {sc.description && (
-        <div className="secondary pl-script-card-desc" title={sc.description}>
+        <div className="secondary pl-script-card-desc pl-disabled-dim" title={sc.description}>
           {sc.description}
         </div>
       )}
@@ -284,7 +357,8 @@ export function ScriptCard({
         <div className="pl-entry-grid">
           {entries.map((entry) => {
             const entryTargetId = `script:${sc.scriptId}:${entry.id}`;
-            const entryModeMeta = formatTriggerMode(entry.triggerMode ?? sc.triggerMode);
+            const entryTriggerMode = entry.triggerMode ?? sc.triggerMode;
+            const entryModeMeta = formatTriggerMode(entryTriggerMode);
             const entryPlats = entry.platforms ?? sc.platforms;
             const entryCompatibleDevices = effectiveDevices.filter((dev) =>
               supportsDevicePlatform(entryPlats, dev),
@@ -314,24 +388,28 @@ export function ScriptCard({
                 data-selected={selectedSet.has(entryTargetId) || undefined}
                 data-disabled={!(sc.enabled && entry.enabled) || undefined}
               >
-                <div className="pl-entry-card-head">
+                <div className="pl-entry-card-head pl-disabled-dim">
                   <label
                     className="pl-entry-card-title"
-                    htmlFor={`${entryCheckboxPrefix}-${entry.id}`}
+                    htmlFor={showSelection ? `${entryCheckboxPrefix}-${entry.id}` : undefined}
                   >
-                    <Checkbox
-                      id={`${entryCheckboxPrefix}-${entry.id}`}
-                      aria-label={t("scripts.card.selectAria", {
-                        name: entry.name,
-                      })}
-                      checked={selectedSet.has(entryTargetId)}
-                      disabled={
-                        !sc.enabled ||
-                        !entry.enabled ||
-                        (!entryCompatible && !selectedSet.has(entryTargetId))
-                      }
-                      onChange={() => onToggleSelectTarget(entryTargetId, displayName, entryPlats)}
-                    />
+                    {showSelection && (
+                      <Checkbox
+                        id={`${entryCheckboxPrefix}-${entry.id}`}
+                        aria-label={t("scripts.card.selectAria", {
+                          name: entry.name,
+                        })}
+                        checked={selectedSet.has(entryTargetId)}
+                        disabled={
+                          !sc.enabled ||
+                          !entry.enabled ||
+                          (!entryCompatible && !selectedSet.has(entryTargetId))
+                        }
+                        onChange={() =>
+                          onToggleSelectTarget(entryTargetId, displayName, entryPlats)
+                        }
+                      />
+                    )}
                     <strong title={entry.name}>{entry.name}</strong>
                   </label>
                   <div className="pl-entry-card-badges">
@@ -353,84 +431,97 @@ export function ScriptCard({
                         </span>
                       </Badge>
                     )}
-                    <Badge tone={entryModeMeta.tone}>{entryModeMeta.label}</Badge>
+                    {entryTriggerMode && entryTriggerMode !== "standard" && (
+                      <Badge tone={entryModeMeta.tone}>{entryModeMeta.label}</Badge>
+                    )}
                   </div>
                 </div>
-                <div className="pl-entry-card-desc" title={entry.description || undefined}>
+                <div
+                  className="pl-entry-card-desc pl-disabled-dim"
+                  title={entry.description || undefined}
+                >
                   {entry.description || t("scripts.card.noDescription")}
                 </div>
-                <div className="pl-entry-card-foot">
-                  <ToggleSwitch
-                    checked={entry.enabled}
-                    ariaLabel={
-                      entry.enabled
-                        ? t("scripts.card.disableEntryAria", {
-                            name: entry.name,
-                          })
-                        : t("scripts.card.enableEntryAria", {
-                            name: entry.name,
-                          })
-                    }
-                    onChange={(next) => onToggleEntry(sc.scriptId, entry.id, next)}
-                  />
-                  <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-flex-nowrap">
-                    {hasScriptParams(entry.params ?? sc.params) && (
-                      <Button
-                        size="sm"
-                        className="pl-quickrun-icon-btn"
-                        disabled={!sc.enabled || !entry.enabled || !entryCompatible}
-                        title={t("scripts.card.adjustParamsTitle")}
-                        aria-label={t("scripts.card.adjustParamsAria", {
-                          name: entry.name,
-                        })}
-                        onClick={() => onTriggerRun(sc, entry, true)}
-                      >
-                        <SlidersHorizontal size={12} />
-                      </Button>
-                    )}
-                    {st.runningCount > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        loading={stoppingKey === key}
-                        onClick={() => void onStopRuns(key, st.runIds, displayName)}
-                      >
-                        <Square size={11} /> {st.stopLabel}
-                      </Button>
-                    ) : st.queuedCount > 0 ? (
-                      <Button
-                        size="sm"
-                        title={t("scripts.card.removeFromQueueTitle")}
-                        loading={stoppingKey === key}
-                        onClick={() => void onStopRuns(key, st.queuedRunIds, displayName, true)}
-                      >
-                        <X size={11} /> {st.cancelQueueLabel}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="default"
-                        title={
-                          isHeadlessMode && !entryCompatible
-                            ? t("scripts.card.fullModeOnlyTitle")
-                            : undefined
-                        }
-                        disabled={
-                          (effectiveDevices.length === 0 &&
-                            !supportsHeadless(entryPlats) &&
-                            !hasScriptParams(entry.params ?? sc.params)) ||
-                          !sc.enabled ||
-                          !entry.enabled ||
-                          !entryCompatible ||
-                          st.busy
-                        }
-                        onClick={() => onTriggerRun(sc, entry)}
-                      >
-                        <Play size={11} /> {st.label}
-                      </Button>
-                    )}
-                  </div>
-                </div>
+                <EntityActionBar
+                  footer
+                  toggle={
+                    <ToggleSwitch
+                      checked={entry.enabled}
+                      ariaLabel={
+                        entry.enabled
+                          ? t("scripts.card.disableEntryAria", {
+                              name: entry.name,
+                            })
+                          : t("scripts.card.enableEntryAria", {
+                              name: entry.name,
+                            })
+                      }
+                      onChange={(next) => onToggleEntry(sc.scriptId, entry.id, next)}
+                    />
+                  }
+                >
+                  {hasScriptParams(entry.params ?? sc.params) && (
+                    <Button
+                      size="sm"
+                      iconOnly
+                      disabled={!sc.enabled || !entry.enabled || !entryCompatible}
+                      title={t("scripts.card.adjustParamsTitle")}
+                      aria-label={t("scripts.card.adjustParamsAria", {
+                        name: entry.name,
+                      })}
+                      onClick={() => onTriggerRun(sc, entry, true)}
+                    >
+                      <SlidersHorizontal size={12} />
+                    </Button>
+                  )}
+                  {st.runningCount > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      iconOnly
+                      title={st.stopLabel}
+                      aria-label={st.stopLabel}
+                      loading={stoppingKey === key}
+                      onClick={() => void onStopRuns(key, st.runIds, displayName)}
+                    >
+                      <Square size={12} />
+                    </Button>
+                  ) : st.queuedCount > 0 ? (
+                    <Button
+                      size="sm"
+                      iconOnly
+                      title={t("scripts.card.removeFromQueueTitle")}
+                      aria-label={st.cancelQueueLabel}
+                      loading={stoppingKey === key}
+                      onClick={() => void onStopRuns(key, st.queuedRunIds, displayName, true)}
+                    >
+                      <X size={12} />
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      iconOnly
+                      title={
+                        isHeadlessMode && !entryCompatible
+                          ? t("scripts.card.fullModeOnlyTitle")
+                          : st.label
+                      }
+                      aria-label={st.label}
+                      disabled={
+                        (effectiveDevices.length === 0 &&
+                          !supportsHeadless(entryPlats) &&
+                          !hasScriptParams(entry.params ?? sc.params)) ||
+                        !sc.enabled ||
+                        !entry.enabled ||
+                        !entryCompatible ||
+                        st.busy
+                      }
+                      onClick={() => onTriggerRun(sc, entry)}
+                    >
+                      <Play size={12} />
+                    </Button>
+                  )}
+                </EntityActionBar>
               </div>
             );
           })}

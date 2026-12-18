@@ -1,10 +1,8 @@
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   ChevronRight,
   CloudDownload,
-  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -34,8 +32,10 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  CopyButton,
   Drawer,
   EmptyState,
+  EntityActionBar,
   FieldError,
   FilterChip,
   FormErrorBanner,
@@ -141,7 +141,6 @@ export function CookieSyncDrawer({
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [pullingIds, setPullingIds] = useState<Record<string, boolean>>({});
   const [capturingIds, setCapturingIds] = useState<Record<string, boolean>>({});
 
@@ -269,30 +268,8 @@ export function CookieSyncDrawer({
     return map;
   }, [existingEnvItems]);
 
-  const copyText = async (key: string, value: string, label?: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = value;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-        if (!ok) throw new Error("execCommand copy failed");
-      }
-      setCopiedKey(key);
-      pushToast(label ? `${t("common.copied")}：${label}` : t("common.copied"), { tone: "info" });
-      window.setTimeout(() => {
-        setCopiedKey((prev) => (prev === key ? null : prev));
-      }, 1400);
-    } catch {
-      pushToast(t("common.copyFailed"), { tone: "warn" });
-    }
+  const notifyCopied = (label?: string) => {
+    pushToast(label ? `${t("common.copied")}：${label}` : t("common.copied"), { tone: "info" });
   };
 
   const serializeForm = (
@@ -694,8 +671,14 @@ export function CookieSyncDrawer({
         subtitle={t("env.cookieSync.subtitle")}
         onClose={onClose}
         headerActions={
-          <Button variant="primary" size="sm" onClick={openCreateModal}>
-            <Plus size={14} /> {t("env.cookieSync.newSource")}
+          <Button
+            size="sm"
+            iconOnly
+            title={t("env.cookieSync.newSource")}
+            aria-label={t("env.cookieSync.newSource")}
+            onClick={openCreateModal}
+          >
+            <Plus size={14} />
           </Button>
         }
       >
@@ -789,20 +772,15 @@ export function CookieSyncDrawer({
                 <div
                   key={src.sourceId}
                   className="pl-card pl-flex-col pl-gap-3 pl-min-w-0 pl-overflow-hidden"
+                  data-disabled={!src.enabled || undefined}
                 >
                   <div className="pl-between pl-gap-2 pl-flex-wrap">
-                    <div className="pl-row pl-gap-2 pl-flex-wrap">
+                    <div className="pl-row pl-gap-2 pl-flex-wrap pl-disabled-dim">
                       <strong className="pl-text-base">{src.name}</strong>
                       <Badge tone={src.mode === "pull" ? "info" : "neutral"}>
                         {src.mode === "pull"
                           ? `${t("env.cookieSync.badgePull")} · ${formatPollInterval(src.pollIntervalMin)}`
                           : t("env.cookieSync.badgePush")}
-                      </Badge>
-                      <Badge tone="neutral">
-                        {t("env.cookieSync.ruleCount", { count: src.rules.length })}
-                      </Badge>
-                      <Badge tone="neutral">
-                        {t("env.cookieSync.syncCount", { count: src.syncCount })}
                       </Badge>
                       {src.lastSyncStatus === "ok" && (
                         <Badge tone="success">{t("env.cookieSync.statusOk")}</Badge>
@@ -811,12 +789,15 @@ export function CookieSyncDrawer({
                         <Badge tone="danger">{t("env.cookieSync.statusError")}</Badge>
                       )}
                     </div>
-                    <div className="pl-row pl-gap-1-5">
-                      <ToggleSwitch
-                        checked={src.enabled}
-                        ariaLabel={src.name}
-                        onChange={(next) => void handleToggleEnabled(src, next)}
-                      />
+                    <EntityActionBar
+                      toggle={
+                        <ToggleSwitch
+                          checked={src.enabled}
+                          ariaLabel={src.name}
+                          onChange={(next) => void handleToggleEnabled(src, next)}
+                        />
+                      }
+                    >
                       {src.mode === "push" && (
                         <Button
                           size="sm"
@@ -847,11 +828,12 @@ export function CookieSyncDrawer({
                       >
                         <Trash2 size={12} />
                       </Button>
-                    </div>
+                    </EntityActionBar>
                   </div>
 
                   {/* Connection Info: Push (copy into extension) vs Pull (subscribed remote server) */}
                   <div
+                    className="pl-disabled-dim"
                     style={{
                       display: "flex",
                       flexDirection: "column",
@@ -886,27 +868,19 @@ export function CookieSyncDrawer({
                         </div>
                       </div>
                       <div className="pl-shrink-0">
-                        <Button
-                          size="sm"
-                          iconOnly
-                          title={t("common.copy")}
-                          aria-label={`${t("common.copy")} ${src.mode === "pull" ? t("env.cookieSync.remoteUrlLabel") : t("env.cookieSync.serverUrl")}`}
-                          onClick={() =>
-                            void copyText(
-                              `url:${src.sourceId}`,
-                              src.mode === "pull" ? (src.remoteUrl ?? "") : serverUrl,
+                        <CopyButton
+                          value={src.mode === "pull" ? (src.remoteUrl ?? "") : serverUrl}
+                          iconSize={12}
+                          label={`${t("common.copy")} ${src.mode === "pull" ? t("env.cookieSync.remoteUrlLabel") : t("env.cookieSync.serverUrl")}`}
+                          onCopied={() =>
+                            notifyCopied(
                               src.mode === "pull"
                                 ? t("env.cookieSync.remoteUrlLabel")
                                 : t("env.cookieSync.serverUrl"),
                             )
                           }
-                        >
-                          {copiedKey === `url:${src.sourceId}` ? (
-                            <Check size={12} />
-                          ) : (
-                            <Copy size={12} />
-                          )}
-                        </Button>
+                          onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                        />
                       </div>
                     </div>
 
@@ -926,25 +900,13 @@ export function CookieSyncDrawer({
                         <div className="mono pl-text-xs pl-break-all">{src.uuid}</div>
                       </div>
                       <div className="pl-shrink-0">
-                        <Button
-                          size="sm"
-                          iconOnly
-                          title={t("common.copy")}
-                          aria-label={`${t("common.copy")} ${t("env.cookieSync.uuid")}`}
-                          onClick={() =>
-                            void copyText(
-                              `uuid:${src.sourceId}`,
-                              src.uuid,
-                              t("env.cookieSync.uuid"),
-                            )
-                          }
-                        >
-                          {copiedKey === `uuid:${src.sourceId}` ? (
-                            <Check size={12} />
-                          ) : (
-                            <Copy size={12} />
-                          )}
-                        </Button>
+                        <CopyButton
+                          value={src.uuid}
+                          iconSize={12}
+                          label={`${t("common.copy")} ${t("env.cookieSync.uuid")}`}
+                          onCopied={() => notifyCopied(t("env.cookieSync.uuid"))}
+                          onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                        />
                       </div>
                     </div>
 
@@ -982,25 +944,13 @@ export function CookieSyncDrawer({
                         >
                           {passwordShown ? <EyeOff size={12} /> : <Eye size={12} />}
                         </Button>
-                        <Button
-                          size="sm"
-                          iconOnly
-                          title={t("common.copy")}
-                          aria-label={`${t("common.copy")} ${t("env.cookieSync.password")}`}
-                          onClick={() =>
-                            void copyText(
-                              `pwd:${src.sourceId}`,
-                              src.password,
-                              t("env.cookieSync.password"),
-                            )
-                          }
-                        >
-                          {copiedKey === `pwd:${src.sourceId}` ? (
-                            <Check size={12} />
-                          ) : (
-                            <Copy size={12} />
-                          )}
-                        </Button>
+                        <CopyButton
+                          value={src.password}
+                          iconSize={12}
+                          label={`${t("common.copy")} ${t("env.cookieSync.password")}`}
+                          onCopied={() => notifyCopied(t("env.cookieSync.password"))}
+                          onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                        />
                       </div>
                     </div>
 
@@ -1034,23 +984,13 @@ export function CookieSyncDrawer({
                           </div>
                         </div>
                         <div className="pl-shrink-0">
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              void copyText(
-                                `wl:${src.sourceId}`,
-                                whitelistDomains.join("\n"),
-                                t("env.cookieSync.whitelistCopy"),
-                              )
-                            }
-                          >
-                            {copiedKey === `wl:${src.sourceId}` ? (
-                              <Check size={12} />
-                            ) : (
-                              <Copy size={12} />
-                            )}{" "}
-                            {t("env.cookieSync.whitelistCopy")}
-                          </Button>
+                          <CopyButton
+                            value={whitelistDomains.join("\n")}
+                            iconSize={12}
+                            label={t("env.cookieSync.whitelistCopy")}
+                            onCopied={() => notifyCopied(t("env.cookieSync.whitelistCopy"))}
+                            onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                          />
                         </div>
                       </div>
                     )}
@@ -1350,7 +1290,7 @@ export function CookieSyncDrawer({
                                     data-disabled={!r.enabled || undefined}
                                   >
                                     <div className="pl-cs-rule-head">
-                                      <div className="pl-cs-rule-target">
+                                      <div className="pl-cs-rule-target pl-disabled-dim">
                                         <span className="pl-cs-rule-env mono">{r.envName}</span>
                                         {r.envRemark && (
                                           <span className="pl-cs-rule-remark">{r.envRemark}</span>
@@ -1387,7 +1327,7 @@ export function CookieSyncDrawer({
                                       </div>
                                     </div>
 
-                                    <div className="pl-cs-rule-meta">
+                                    <div className="pl-cs-rule-meta pl-disabled-dim">
                                       <span className="pl-cs-type-pill">{r.sourceType}</span>
                                       <span className="pl-cs-rule-domain mono">
                                         {domainsDisplay}
@@ -1443,9 +1383,14 @@ export function CookieSyncDrawer({
                     })()}
 
                   {/* Last sync footer + diagnostic hint */}
-                  <div className="pl-flex-col pl-gap-1">
+                  <div className="pl-flex-col pl-gap-1 pl-disabled-dim">
                     <div className="muted pl-text-xs pl-flex pl-justify-between pl-gap-2 pl-flex-wrap">
-                      <span>{formatSyncTime(src.lastSyncAt)}</span>
+                      <span>
+                        {formatSyncTime(src.lastSyncAt)}
+                        {src.syncCount > 0
+                          ? ` · ${t("env.cookieSync.syncCount", { count: src.syncCount })}`
+                          : ""}
+                      </span>
                       {summaryText && <span>{summaryText}</span>}
                     </div>
                     {showAllSkippedHint && (
@@ -1679,6 +1624,7 @@ export function CookieSyncDrawer({
                 return (
                   <div
                     key={rule.id}
+                    data-disabled={!rule.enabled || undefined}
                     style={{
                       padding: 10,
                       borderRadius: 8,
@@ -1689,13 +1635,18 @@ export function CookieSyncDrawer({
                     }}
                   >
                     <div className="pl-between">
-                      <span className="muted pl-text-xs pl-font-semibold">#{index + 1}</span>
-                      <div className="pl-row pl-gap-1-5">
-                        <ToggleSwitch
-                          checked={rule.enabled}
-                          ariaLabel={`rule-${index + 1}`}
-                          onChange={(next) => updateRule(index, { enabled: next })}
-                        />
+                      <span className="muted pl-text-xs pl-font-semibold pl-disabled-dim">
+                        #{index + 1}
+                      </span>
+                      <EntityActionBar
+                        toggle={
+                          <ToggleSwitch
+                            checked={rule.enabled}
+                            ariaLabel={`rule-${index + 1}`}
+                            onChange={(next) => updateRule(index, { enabled: next })}
+                          />
+                        }
+                      >
                         <Button
                           size="sm"
                           variant="danger"
@@ -1706,7 +1657,7 @@ export function CookieSyncDrawer({
                         >
                           <Trash2 size={12} />
                         </Button>
-                      </div>
+                      </EntityActionBar>
                     </div>
 
                     <div

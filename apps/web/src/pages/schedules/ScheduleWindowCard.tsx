@@ -1,14 +1,23 @@
 import type { ScheduleDefinition, ScheduleType } from "@pilot/contracts";
-import { Copy, Edit3, Play, Trash2 } from "lucide-react";
-import { Badge, Button, ToggleSwitch } from "../../components/ui/index.js";
+import { Clock, ListChecks, Pencil, Play, Server, Smartphone, Trash2 } from "lucide-react";
+import { Fragment } from "react";
+import { Badge, Button, EntityActionBar, ToggleSwitch } from "../../components/ui/index.js";
 import type { SchedulePreviewItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { getEffectiveTimes, getEffectiveWindows, getTriggerMode } from "./helpers.js";
+import {
+  formatCompactNextFire,
+  getEffectiveTimes,
+  getEffectiveWindows,
+  getTriggerMode,
+  groupScheduleSteps,
+  type ScriptTargetOption,
+} from "./helpers.js";
 
 export interface ScheduleWindowCardProps {
   window: ScheduleDefinition;
   preview?: SchedulePreviewItem;
   deviceNameMap: ReadonlyMap<string, string>;
+  targetOptionMap: ReadonlyMap<string, ScriptTargetOption>;
   targetLabelMap: ReadonlyMap<string, string>;
   accountEnv?: string;
   isTriggering: boolean;
@@ -17,7 +26,6 @@ export interface ScheduleWindowCardProps {
   onToggleSelect?: (scheduleId: string) => void;
   onTagClick?: (tag: string) => void;
   onToggleEnabled: (w: ScheduleDefinition, next: boolean) => void;
-  onDuplicate: (w: ScheduleDefinition) => void;
   onEdit: (w: ScheduleDefinition) => void;
   onTrigger: (w: ScheduleDefinition) => void;
   onDelete: (w: ScheduleDefinition) => void;
@@ -27,6 +35,7 @@ export function ScheduleWindowCard({
   window: w,
   preview,
   deviceNameMap,
+  targetOptionMap,
   targetLabelMap,
   accountEnv,
   isTriggering,
@@ -35,7 +44,6 @@ export function ScheduleWindowCard({
   onToggleSelect,
   onTagClick,
   onToggleEnabled,
-  onDuplicate,
   onEdit,
   onTrigger,
   onDelete,
@@ -90,25 +98,42 @@ export function ScheduleWindowCard({
                 : t("schedules.jitterOffTag")
           }${weeklyTag ? ` · ${weeklyTag}` : ""}`;
 
+  const stepSegments = groupScheduleSteps(w.steps, targetOptionMap, targetLabelMap);
+  const fullStepsTooltip =
+    w.steps.map((s) => targetLabelMap.get(s) ?? s).join(" → ") || t("common.none");
+
+  const sortedPerTarget =
+    perTarget.length > 1 ? [...perTarget].sort((a, b) => a.nextFireAt - b.nextFireAt) : perTarget;
+  const earliestTarget = sortedPerTarget[0];
+  const fullNextFireTooltip =
+    sortedPerTarget.length > 0
+      ? `${t("schedules.nextFirePrefix")}${sortedPerTarget
+          .map(
+            (pt) =>
+              `${!isHeadless && sortedPerTarget.length > 1 ? `${deviceNameMap.get(pt.targetId) ?? pt.targetId} ` : ""}${formatDateTime(pt.nextFireAt)}`,
+          )
+          .join(" / ")}`
+      : undefined;
+
+  const deviceNames =
+    !isHeadless && w.targetIds.length > 0
+      ? w.targetIds.map((id) => deviceNameMap.get(id) ?? id)
+      : [];
+
   return (
     <div
-      className="pl-schedule-card"
-      style={{
-        padding: 12,
-        borderRadius: 10,
-        background: "var(--bg-elevated)",
-        border: selected ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
-      }}
+      className={`pl-schedule-card${selected ? " pl-schedule-card--selected" : ""}`}
+      data-disabled={!w.enabled || undefined}
     >
       <div className="pl-between pl-schedule-card-top pl-flex-wrap pl-gap-2">
-        <div className="pl-row pl-flex-wrap">
+        <div className="pl-row pl-flex-wrap pl-schedule-card-head-main pl-disabled-dim">
           {onToggleSelect && (
             <input
               type="checkbox"
+              className="pl-env-checkbox"
               checked={selected}
               aria-label={w.label}
               onChange={() => onToggleSelect(w.id)}
-              style={{ cursor: "pointer", marginRight: 2 }}
             />
           )}
           <strong>{w.label}</strong>
@@ -127,7 +152,6 @@ export function ScheduleWindowCard({
               <Badge tone="neutral">#{tag}</Badge>
             </button>
           ))}
-          {isHeadless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
           {deviceOnlyBlocked && (
             <span title={t("schedules.fullModeOnlyRunTitle")}>
               <Badge tone="warn">{t("schedules.fullModeOnlyBadge")}</Badge>
@@ -165,77 +189,132 @@ export function ScheduleWindowCard({
               </Badge>
             ))
           )}
-          {!w.enabled && <Badge tone="warn">{t("schedules.disabledBadge")}</Badge>}
         </div>
-        <div className="pl-row pl-schedule-card-actions">
-          <ToggleSwitch
-            checked={w.enabled}
-            ariaLabel={
-              w.enabled
-                ? t("schedules.disableAria", { label: w.label })
-                : t("schedules.enableAria", { label: w.label })
+        <EntityActionBar
+          className="pl-schedule-card-actions"
+          toggle={
+            <ToggleSwitch
+              checked={w.enabled}
+              ariaLabel={
+                w.enabled
+                  ? t("schedules.disableAria", { label: w.label })
+                  : t("schedules.enableAria", { label: w.label })
+              }
+              onChange={(next) => onToggleEnabled(w, next)}
+            />
+          }
+        >
+          <Button
+            size="sm"
+            iconOnly
+            disabled={isTriggering || deviceOnlyBlocked}
+            title={
+              deviceOnlyBlocked
+                ? t("schedules.fullModeOnlyRunTitle")
+                : isTriggering
+                  ? t("common.processing")
+                  : t("schedules.runNow")
             }
-            onChange={(next) => onToggleEnabled(w, next)}
-          />
-          <Button size="sm" onClick={() => onDuplicate(w)}>
-            <Copy size={12} /> {t("schedules.duplicateBtn")}
-          </Button>
-          <Button size="sm" onClick={() => onEdit(w)}>
-            <Edit3 size={12} /> {t("common.edit")}
+            aria-label={t("schedules.runNow")}
+            onClick={() => onTrigger(w)}
+          >
+            <Play size={12} />
           </Button>
           <Button
             size="sm"
-            disabled={isTriggering || deviceOnlyBlocked}
-            title={deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined}
-            onClick={() => onTrigger(w)}
+            iconOnly
+            title={t("common.edit")}
+            aria-label={t("common.edit")}
+            onClick={() => onEdit(w)}
           >
-            <Play size={12} /> {isTriggering ? t("common.processing") : t("schedules.runNow")}
+            <Pencil size={12} />
           </Button>
           <Button
             size="sm"
             variant="danger"
             iconOnly
+            title={t("common.delete")}
             aria-label={t("schedules.deleteAria", { label: w.label })}
             onClick={() => onDelete(w)}
           >
             <Trash2 size={12} />
           </Button>
-        </div>
+        </EntityActionBar>
       </div>
-      <div className="muted pl-text-sm pl-mt-1-5">
-        {t("schedules.tasksPrefix")}
-        {w.steps.map((s) => targetLabelMap.get(s) ?? s).join(" → ") || t("common.none")}
-      </div>
-      <div className="pl-between muted pl-text-xs pl-mt-1 pl-gap-2">
-        <span>
-          {isHeadless ? (
-            t("schedules.headlessTargetText")
-          ) : (
-            <>
-              {t("schedules.devicesPrefix")}
-              {w.targetIds.length > 0
-                ? w.targetIds.map((id) => deviceNameMap.get(id) ?? id).join(", ")
-                : t("schedules.allEnabledDevices")}
-            </>
-          )}
-          {" · "}
-          {jitterSummary}
-        </span>
-        {w.enabled && perTarget.length > 0 && (
-          <span className="tabular">
-            {t("schedules.nextFirePrefix")}
-            {perTarget
-              .slice(0, 2)
-              .map(
-                (pt) =>
-                  `${!isHeadless && perTarget.length > 1 ? `${deviceNameMap.get(pt.targetId) ?? pt.targetId} ` : ""}${formatDateTime(pt.nextFireAt)}`,
-              )
-              .join(" / ")}
-            {perTarget.length > 2
-              ? t("schedules.moreDevicesSuffix", { count: perTarget.length })
-              : ""}
+
+      <div className="pl-schedule-card-body pl-disabled-dim">
+        <div className="pl-schedule-card-tasks" title={fullStepsTooltip}>
+          <ListChecks size={13} className="pl-schedule-meta-icon" aria-hidden="true" />
+          <span className="pl-schedule-card-tasks-text">
+            {stepSegments.length === 0
+              ? t("common.none")
+              : stepSegments.map((seg, idx) => (
+                  <Fragment
+                    key={
+                      seg.kind === "group" ? `g:${seg.groupTitle}:${idx}` : `s:${seg.label}:${idx}`
+                    }
+                  >
+                    {idx > 0 && <span className="pl-schedule-step-sep"> → </span>}
+                    {seg.kind === "group" ? (
+                      <>
+                        <span className="pl-schedule-step-pkg">{seg.groupTitle}</span>
+                        <span className="pl-schedule-step-sep"> · </span>
+                        <span>{seg.items.join(" → ")}</span>
+                      </>
+                    ) : (
+                      <span>{seg.label}</span>
+                    )}
+                  </Fragment>
+                ))}
           </span>
-        )}
+        </div>
+
+        <div className="pl-schedule-card-meta">
+          <div className="pl-schedule-card-meta-left">
+            <span className="pl-schedule-meta-group">
+              {isHeadless ? (
+                <>
+                  <Server size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
+                  <span>{t("schedules.headlessTargetText")}</span>
+                </>
+              ) : (
+                <>
+                  <Smartphone size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
+                  {deviceNames.length > 0 ? (
+                    <span className="pl-schedule-device-list">
+                      {deviceNames.map((name) => (
+                        <span key={name} className="pl-schedule-device-pill">
+                          {name}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span>{t("schedules.allEnabledDevices")}</span>
+                  )}
+                </>
+              )}
+            </span>
+            <span className="pl-schedule-meta-dot" aria-hidden="true">
+              ·
+            </span>
+            <span>{jitterSummary}</span>
+          </div>
+
+          {w.enabled && earliestTarget && (
+            <span className="pl-schedule-card-next-fire tabular" title={fullNextFireTooltip}>
+              <Clock size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
+              <span
+                className={
+                  !isHeadless && sortedPerTarget.length > 1
+                    ? "pl-schedule-next-fire-multi"
+                    : undefined
+                }
+              >
+                {formatCompactNextFire(earliestTarget.nextFireAt, t)}
+              </span>
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

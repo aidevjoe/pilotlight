@@ -154,8 +154,10 @@ export function RunMonitorDock() {
   const activeRuns = status?.activeRuns ?? [];
   const dockDialogRef = useRef<HTMLDialogElement | null>(null);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
+  const [lastActiveRun, setLastActiveRun] = useState<ActiveRunItem | null>(null);
   const [finishedRun, setFinishedRun] = useState<RunSummaryItem | null>(null);
   const [missingRunId, setMissingRunId] = useState<string | null>(null);
+  const [historyResolved, setHistoryResolved] = useState(false);
   const [persistedLogs, setPersistedLogs] = useState<LogEvent[]>([]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -179,7 +181,9 @@ export function RunMonitorDock() {
     if (wasMonitorOpen) {
       setWasMonitorOpen(false);
       setPinnedRunId(null);
+      setLastActiveRun(null);
       setMissingRunId(null);
+      setHistoryResolved(false);
       if (activeRuns.length === 0) {
         setFinishedRun(null);
         setPersistedLogs([]);
@@ -192,6 +196,7 @@ export function RunMonitorDock() {
     if (monitorRunId) {
       setPinnedRunId(monitorRunId);
       setMissingRunId(null);
+      setLastActiveRun((prev) => (prev && prev.runId === monitorRunId ? prev : null));
     }
   }, [monitorRunId]);
 
@@ -211,10 +216,11 @@ export function RunMonitorDock() {
     return activeRuns[0] ?? null;
   }, [activeRuns, requestedRunId, storeActiveDeviceId]);
 
-  // 当有新活动任务被选中时锁定 pinnedRunId，并在任务结束后保留现场结果与日志
+  // 当有新活动任务被选中时锁定 pinnedRunId，并在任务结束后保留快照，避免切换空窗闪现物理设备投屏
   useEffect(() => {
     if (selectedActiveRun) {
       setPinnedRunId(selectedActiveRun.runId);
+      setLastActiveRun(selectedActiveRun);
       setFinishedRun(null);
       setMissingRunId(null);
       setPersistedLogs([]);
@@ -250,6 +256,8 @@ export function RunMonitorDock() {
           }
           if (cancelled) return;
           setFinishedRun(matched);
+          setLastActiveRun(null);
+          setHistoryResolved(true);
           if (!matched) {
             setPersistedLogs([]);
             setMissingRunId(requestedRunId);
@@ -271,6 +279,8 @@ export function RunMonitorDock() {
         if (cancelled) return;
         const matched = res.items[0] ?? null;
         setFinishedRun(matched);
+        setLastActiveRun(null);
+        setHistoryResolved(true);
         setMissingRunId(null);
         if (!matched) {
           setPersistedLogs([]);
@@ -284,7 +294,9 @@ export function RunMonitorDock() {
           setPersistedLogs(logsRes.items);
         }
       } catch {
-        // 忽略后台拉取异常
+        if (!cancelled) {
+          setHistoryResolved(true);
+        }
       }
     };
     void loadRunAndLogs();
@@ -326,8 +338,28 @@ export function RunMonitorDock() {
         steps: finishedRun.summary?.steps ?? [],
       };
     }
+    if (
+      lastActiveRun &&
+      !missingRunId &&
+      (!requestedRunId || lastActiveRun.runId === requestedRunId)
+    ) {
+      return {
+        kind: "active" as const,
+        runId: lastActiveRun.runId,
+        targetKind: lastActiveRun.targetKind,
+        targetId: lastActiveRun.targetId,
+        runKind: lastActiveRun.runKind,
+        label: lastActiveRun.label,
+        dryRun: lastActiveRun.dryRun,
+        startedAt: lastActiveRun.startedAt,
+        finishedAt: undefined,
+        status: "running" as const,
+        currentStepIndex: lastActiveRun.currentStepIndex,
+        steps: lastActiveRun.steps ?? [],
+      };
+    }
     return null;
-  }, [selectedActiveRun, finishedRun]);
+  }, [selectedActiveRun, finishedRun, lastActiveRun, missingRunId, requestedRunId]);
 
   const isHeadlessDisplay = Boolean(
     displayRun && (displayRun.targetKind === "headless" || !displayRun.targetId),
@@ -369,10 +401,14 @@ export function RunMonitorDock() {
     [displayIntervention, interventionBusy, pushToast, refreshStatus, t],
   );
 
+  const awaitingRunLookup = Boolean(
+    monitorOpen && !displayRun && !missingRunId && (Boolean(requestedRunId) || !historyResolved),
+  );
+
   const idleSelectedDevice = useMemo(() => {
-    if (displayRun || isHeadlessMode || !storeActiveDeviceId) return null;
+    if (displayRun || awaitingRunLookup || isHeadlessMode || !storeActiveDeviceId) return null;
     return devices.find((d) => d.deviceId === storeActiveDeviceId) ?? null;
-  }, [displayRun, isHeadlessMode, storeActiveDeviceId, devices]);
+  }, [displayRun, awaitingRunLookup, isHeadlessMode, storeActiveDeviceId, devices]);
 
   const selectedDevice = useMemo(() => {
     if (displayRun?.targetKind === "device" && displayRun.targetId) {

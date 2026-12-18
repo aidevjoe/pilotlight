@@ -235,240 +235,270 @@ export function ScheduleTriggerSection({
       });
   })();
 
+  const scheduleTypeTabs: { value: ScheduleType; label: string }[] = [
+    { value: "window", label: t("schedules.scheduleTypeWindow") },
+    { value: "interval", label: t("schedules.scheduleTypeInterval") },
+    { value: "cron", label: t("schedules.scheduleTypeCron") },
+  ];
+
   return (
     <div className="pl-schedule-trigger-box">
-      <div className="pl-between pl-gap-2 pl-flex-wrap">
-        <span className="pl-label pl-text-primary pl-font-semibold">
-          {t("schedules.scheduleTypeLabel")}
-        </span>
-        <SegmentedControl<ScheduleType>
-          value={draftScheduleType}
-          ariaLabel={t("schedules.scheduleTypeLabel")}
-          onChange={(nextType) =>
-            onChangeDraft({
-              ...draft,
-              scheduleType: nextType,
-              intervalMinutes:
-                nextType === "interval" ? (draft.intervalMinutes ?? 30) : draft.intervalMinutes,
-              cronExpr: nextType === "cron" ? draft.cronExpr || "*/15 * * * *" : draft.cronExpr,
-            })
-          }
-          options={[
-            { value: "window", label: t("schedules.scheduleTypeWindow") },
-            { value: "interval", label: t("schedules.scheduleTypeInterval") },
-            { value: "cron", label: t("schedules.scheduleTypeCron") },
-          ]}
-        />
+      <div
+        className="pl-schedule-trigger-tabs"
+        role="tablist"
+        aria-label={t("schedules.scheduleTypeLabel")}
+      >
+        {scheduleTypeTabs.map((tab) => {
+          const active = draftScheduleType === tab.value;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-active={active ? "true" : undefined}
+              className="pl-schedule-trigger-tab"
+              onClick={() =>
+                onChangeDraft({
+                  ...draft,
+                  scheduleType: tab.value,
+                  intervalMinutes:
+                    tab.value === "interval"
+                      ? (draft.intervalMinutes ?? 30)
+                      : draft.intervalMinutes,
+                  cronExpr:
+                    tab.value === "cron" ? draft.cronExpr || "*/15 * * * *" : draft.cronExpr,
+                })
+              }
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {draftScheduleType === "interval" ? (
-        <>
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.intervalMinutesLabel")}</span>
-            <div className="pl-row pl-gap-2 pl-flex-wrap">
-              <input
-                type="number"
-                min={1}
-                max={10080}
-                className="pl-input mono"
-                style={{ width: 120 }}
-                value={draft.intervalMinutes ?? 30}
-                onChange={(e) =>
-                  onChangeDraft({
-                    ...draft,
-                    intervalMinutes: Math.max(1, Math.min(10080, Number(e.target.value) || 1)),
-                  })
-                }
-              />
-              {INTERVAL_PRESETS.map((mins) => (
-                <FilterChip
-                  key={mins}
-                  active={draft.intervalMinutes === mins}
-                  onClick={() => onChangeDraft({ ...draft, intervalMinutes: mins })}
-                >
-                  {t("schedules.intervalSummaryTag", { minutes: mins })}
-                </FilterChip>
-              ))}
+      <div className="pl-schedule-trigger-body">
+        {draftScheduleType === "interval" ? (
+          <>
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.intervalMinutesLabel")}</span>
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
+                <input
+                  type="number"
+                  min={1}
+                  max={10080}
+                  className="pl-input mono"
+                  style={{ width: 120 }}
+                  value={draft.intervalMinutes ?? 30}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draft,
+                      intervalMinutes: Math.max(1, Math.min(10080, Number(e.target.value) || 1)),
+                    })
+                  }
+                />
+                {INTERVAL_PRESETS.map((mins) => (
+                  <FilterChip
+                    key={mins}
+                    active={draft.intervalMinutes === mins}
+                    onClick={() => onChangeDraft({ ...draft, intervalMinutes: mins })}
+                  >
+                    {t("schedules.intervalSummaryTag", { minutes: mins })}
+                  </FilterChip>
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.intervalActiveWindowLabel")}</span>
-            <div className="pl-row pl-gap-2">
-              <TimeInput
-                ariaLabel={t("schedules.fieldWindowStart")}
-                value={draft.intervalWindow?.start ?? ""}
-                onChange={(val) =>
-                  onChangeDraft({
-                    ...draft,
-                    intervalWindow:
-                      val || draft.intervalWindow?.end
-                        ? { start: val, end: draft.intervalWindow?.end ?? "23:59" }
-                        : undefined,
-                  })
-                }
-              />
-              <span className="muted pl-text-xs">~</span>
-              <TimeInput
-                ariaLabel={t("schedules.fieldWindowEnd")}
-                value={draft.intervalWindow?.end ?? ""}
-                onChange={(val) =>
-                  onChangeDraft({
-                    ...draft,
-                    intervalWindow:
-                      val || draft.intervalWindow?.start
-                        ? { start: draft.intervalWindow?.start ?? "00:00", end: val }
-                        : undefined,
-                  })
-                }
-              />
-              {draft.intervalWindow && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onChangeDraft({ ...draft, intervalWindow: undefined })}
-                >
-                  <X size={12} />
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
-            <div className="pl-row pl-flex-wrap pl-gap-1-5">
-              {WEEKDAY_ORDER.map((day) => (
-                <FilterChip
-                  key={day}
-                  active={Boolean(draft.daysOfWeek?.includes(day))}
-                  onClick={() => toggleDraftWeekday(day)}
-                >
-                  {t(`schedules.weekday.${day}` as "schedules.weekday.0")}
-                </FilterChip>
-              ))}
-            </div>
-          </div>
-        </>
-      ) : draftScheduleType === "cron" ? (
-        <>
-          <label className="pl-field">
-            <span className="pl-label">{t("schedules.cronExprLabel")}</span>
-            <input
-              className="pl-input mono"
-              value={draft.cronExpr ?? ""}
-              onChange={(e) => onChangeDraft({ ...draft, cronExpr: e.target.value })}
-              placeholder={t("schedules.cronExprPlaceholder")}
-            />
-          </label>
-          <div className="pl-row pl-flex-wrap pl-gap-1-5">
-            <span className="muted pl-text-xs">{t("schedules.cronPresetsLabel")}: </span>
-            {CRON_PRESETS.map((preset) => (
-              <FilterChip
-                key={preset}
-                active={(draft.cronExpr ?? "").trim() === preset}
-                onClick={() => onChangeDraft({ ...draft, cronExpr: preset })}
-              >
-                <span className="mono">{preset}</span>
-              </FilterChip>
-            ))}
-          </div>
-          {draftCronExpr.trim() && (
-            <div
-              style={{
-                padding: "8px 10px",
-                borderRadius: 8,
-                background: "var(--bg-surface)",
-                border: "1px solid var(--border-subtle)",
-                fontSize: "var(--text-xs)",
-              }}
-            >
-              {cronPreview.error ? (
-                <span className="pl-text-danger">
-                  {t("schedules.cronPreviewInvalid", { error: cronPreview.error })}
-                </span>
-              ) : (
-                <>
-                  <div className="muted pl-mb-1 pl-text-xs">{t("schedules.cronPreviewTitle")}</div>
-                  <div className="pl-row tabular pl-flex-wrap pl-gap-2">
-                    {cronPreview.fires.map((ts) => (
-                      <Badge key={ts} tone="amber">
-                        {formatDateTime(ts)}
-                      </Badge>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <div className="pl-between pl-gap-2">
-            <span className="pl-label">{t("schedules.triggerMode")}</span>
-            <SegmentedControl<TriggerMode>
-              value={draftMode}
-              ariaLabel={t("schedules.triggerMode")}
-              onChange={setDraftTriggerMode}
-              options={[
-                { value: "off", label: t("schedules.modeFixed") },
-                { value: "offset", label: t("schedules.modeOffset") },
-                { value: "window", label: t("schedules.modeWindow") },
-              ]}
-            />
-          </div>
-
-          {draftMode === "window" ? (
-            <>
-              <div className="pl-field">
-                <span className="pl-label">{t("schedules.fieldWindows")}</span>
-                <div className="pl-schedule-time-list">
-                  {draftWindows.map((win, idx) => (
-                    <div
-                      key={windowSlotKeys[idx] ?? `win-${win.start}-${win.end}`}
-                      className="pl-schedule-time-pill"
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.intervalActiveWindowLabel")}</span>
+              <div className="pl-schedule-time-list">
+                <div className="pl-schedule-time-pill">
+                  <TimeInput
+                    ariaLabel={t("schedules.fieldWindowStart")}
+                    value={draft.intervalWindow?.start ?? ""}
+                    onChange={(val) =>
+                      onChangeDraft({
+                        ...draft,
+                        intervalWindow:
+                          val || draft.intervalWindow?.end
+                            ? { start: val, end: draft.intervalWindow?.end ?? "23:59" }
+                            : undefined,
+                      })
+                    }
+                  />
+                  <span className="muted pl-text-xs">~</span>
+                  <TimeInput
+                    ariaLabel={t("schedules.fieldWindowEnd")}
+                    value={draft.intervalWindow?.end ?? ""}
+                    onChange={(val) =>
+                      onChangeDraft({
+                        ...draft,
+                        intervalWindow:
+                          val || draft.intervalWindow?.start
+                            ? { start: draft.intervalWindow?.start ?? "00:00", end: val }
+                            : undefined,
+                      })
+                    }
+                  />
+                  {draft.intervalWindow && (
+                    <button
+                      type="button"
+                      className="pl-sortable-chip-remove"
+                      aria-label={t("schedules.removeWindowAria", {
+                        start: draft.intervalWindow.start,
+                        end: draft.intervalWindow.end,
+                      })}
+                      onClick={() => onChangeDraft({ ...draft, intervalWindow: undefined })}
                     >
-                      <TimeInput
-                        ariaLabel={t("schedules.fieldWindowStart")}
-                        value={win.start}
-                        onChange={(val) => updateDraftWindowAt(idx, "start", val)}
-                      />
-                      <span className="muted pl-text-xs">~</span>
-                      <TimeInput
-                        ariaLabel={t("schedules.fieldWindowEnd")}
-                        value={win.end}
-                        onChange={(val) => updateDraftWindowAt(idx, "end", val)}
-                      />
-                      {draftWindows.length > 1 && (
-                        <button
-                          type="button"
-                          className="pl-sortable-chip-remove"
-                          aria-label={t("schedules.removeWindowAria", {
-                            start: win.start,
-                            end: win.end,
-                          })}
-                          onClick={() => removeDraftWindowAt(idx)}
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {draftWindows.length < 12 && (
-                    <Button size="sm" onClick={addDraftWindow}>
-                      <Plus size={12} /> {t("schedules.addWindowBtn")}
-                    </Button>
+                      <X size={12} />
+                    </button>
                   )}
                 </div>
               </div>
-              {crossDayWindows.map((win) => (
-                <div key={win.key} className="pl-schedule-warn-note">
-                  {t("schedules.windowCrossDayHint", {
-                    start: win.start,
-                    end: win.end,
-                  })}
-                </div>
+            </div>
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
+              <div className="pl-row pl-flex-wrap pl-gap-1-5">
+                {WEEKDAY_ORDER.map((day) => (
+                  <FilterChip
+                    key={day}
+                    active={Boolean(draft.daysOfWeek?.includes(day))}
+                    onClick={() => toggleDraftWeekday(day)}
+                  >
+                    {t(`schedules.weekday.${day}` as "schedules.weekday.0")}
+                  </FilterChip>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : draftScheduleType === "cron" ? (
+          <>
+            <label className="pl-field">
+              <span className="pl-label">{t("schedules.cronExprLabel")}</span>
+              <input
+                className="pl-input mono"
+                value={draft.cronExpr ?? ""}
+                onChange={(e) => onChangeDraft({ ...draft, cronExpr: e.target.value })}
+                placeholder={t("schedules.cronExprPlaceholder")}
+              />
+            </label>
+            <div className="pl-row pl-flex-wrap pl-gap-1-5">
+              <span className="muted pl-text-xs">{t("schedules.cronPresetsLabel")}: </span>
+              {CRON_PRESETS.map((preset) => (
+                <FilterChip
+                  key={preset}
+                  active={(draft.cronExpr ?? "").trim() === preset}
+                  onClick={() => onChangeDraft({ ...draft, cronExpr: preset })}
+                >
+                  <span className="mono">{preset}</span>
+                </FilterChip>
               ))}
-            </>
-          ) : (
-            <>
+            </div>
+            {draftCronExpr.trim() && (
+              <div
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  background: "var(--bg-surface)",
+                  border: "1px solid var(--border-subtle)",
+                  fontSize: "var(--text-xs)",
+                }}
+              >
+                {cronPreview.error ? (
+                  <span className="pl-text-danger">
+                    {t("schedules.cronPreviewInvalid", { error: cronPreview.error })}
+                  </span>
+                ) : (
+                  <>
+                    <div className="muted pl-mb-1 pl-text-xs">
+                      {t("schedules.cronPreviewTitle")}
+                    </div>
+                    <div className="pl-row tabular pl-flex-wrap pl-gap-2">
+                      {cronPreview.fires.map((ts) => (
+                        <Badge key={ts} tone="amber">
+                          {formatDateTime(ts)}
+                        </Badge>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.triggerMode")}</span>
+              <div className="pl-schedule-mode-control">
+                <SegmentedControl<TriggerMode>
+                  value={draftMode}
+                  ariaLabel={t("schedules.triggerMode")}
+                  onChange={setDraftTriggerMode}
+                  options={[
+                    { value: "off", label: t("schedules.modeFixed") },
+                    { value: "offset", label: t("schedules.modeOffset") },
+                    { value: "window", label: t("schedules.modeWindow") },
+                  ]}
+                />
+              </div>
+            </div>
+
+            {draftMode === "window" ? (
+              <>
+                <div className="pl-field">
+                  <span className="pl-label">{t("schedules.fieldWindows")}</span>
+                  <div className="pl-schedule-time-list">
+                    {draftWindows.map((win, idx) => (
+                      <div
+                        key={windowSlotKeys[idx] ?? `win-${win.start}-${win.end}`}
+                        className="pl-schedule-time-pill"
+                      >
+                        <TimeInput
+                          ariaLabel={t("schedules.fieldWindowStart")}
+                          value={win.start}
+                          onChange={(val) => updateDraftWindowAt(idx, "start", val)}
+                        />
+                        <span className="muted pl-text-xs">~</span>
+                        <TimeInput
+                          ariaLabel={t("schedules.fieldWindowEnd")}
+                          value={win.end}
+                          onChange={(val) => updateDraftWindowAt(idx, "end", val)}
+                        />
+                        {draftWindows.length > 1 && (
+                          <button
+                            type="button"
+                            className="pl-sortable-chip-remove"
+                            aria-label={t("schedules.removeWindowAria", {
+                              start: win.start,
+                              end: win.end,
+                            })}
+                            onClick={() => removeDraftWindowAt(idx)}
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {draftWindows.length < 12 && (
+                      <Button
+                        size="sm"
+                        className="pl-schedule-time-add-btn"
+                        onClick={addDraftWindow}
+                      >
+                        <Plus size={12} /> {t("schedules.addWindowBtn")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {crossDayWindows.map((win) => (
+                  <div key={win.key} className="pl-schedule-warn-note">
+                    {t("schedules.windowCrossDayHint", {
+                      start: win.start,
+                      end: win.end,
+                    })}
+                  </div>
+                ))}
+              </>
+            ) : (
               <div className="pl-field">
                 <span className="pl-label">{t("schedules.fieldTimes")}</span>
                 <div className="pl-schedule-time-list">
@@ -495,19 +525,22 @@ export function ScheduleTriggerSection({
                     </div>
                   ))}
                   {draftTimes.length < 12 && (
-                    <Button size="sm" onClick={addDraftTime}>
+                    <Button size="sm" className="pl-schedule-time-add-btn" onClick={addDraftTime}>
                       <Plus size={12} /> {t("schedules.addTimeBtn")}
                     </Button>
                   )}
                 </div>
               </div>
+            )}
+            <div className="pl-schedule-trigger-bottom">
               {draftMode === "offset" && (
-                <div className="pl-grid pl-grid-2">
-                  <label className="pl-field">
-                    <span className="pl-label">{t("schedules.fieldOffsetMin")}</span>
+                <div className="pl-field">
+                  <span className="pl-label">{t("schedules.offsetRangeLabel")}</span>
+                  <div className="pl-row pl-gap-1-5 pl-items-center">
                     <input
                       type="number"
-                      className="pl-input mono"
+                      className="pl-input mono tabular pl-schedule-offset-input"
+                      aria-label={t("schedules.fieldOffsetMin")}
                       value={draft.jitter.offsetMin}
                       onChange={(e) =>
                         onChangeDraft({
@@ -519,12 +552,11 @@ export function ScheduleTriggerSection({
                         })
                       }
                     />
-                  </label>
-                  <label className="pl-field">
-                    <span className="pl-label">{t("schedules.fieldOffsetMax")}</span>
+                    <span className="muted pl-text-xs">~</span>
                     <input
                       type="number"
-                      className="pl-input mono"
+                      className="pl-input mono tabular pl-schedule-offset-input"
+                      aria-label={t("schedules.fieldOffsetMax")}
                       value={draft.jitter.offsetMax}
                       onChange={(e) =>
                         onChangeDraft({
@@ -536,27 +568,28 @@ export function ScheduleTriggerSection({
                         })
                       }
                     />
-                  </label>
+                    <span className="muted pl-text-xs">{t("schedules.offsetUnitSec")}</span>
+                  </div>
                 </div>
               )}
-            </>
-          )}
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
-            <div className="pl-row pl-flex-wrap pl-gap-1-5">
-              {WEEKDAY_ORDER.map((day) => (
-                <FilterChip
-                  key={day}
-                  active={Boolean(draft.daysOfWeek?.includes(day))}
-                  onClick={() => toggleDraftWeekday(day)}
-                >
-                  {t(`schedules.weekday.${day}` as "schedules.weekday.0")}
-                </FilterChip>
-              ))}
+              <div className="pl-field">
+                <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
+                <div className="pl-row pl-flex-wrap pl-gap-1-5 pl-schedule-weekday-row">
+                  {WEEKDAY_ORDER.map((day) => (
+                    <FilterChip
+                      key={day}
+                      active={Boolean(draft.daysOfWeek?.includes(day))}
+                      onClick={() => toggleDraftWeekday(day)}
+                    >
+                      {t(`schedules.weekday.${day}` as "schedules.weekday.0")}
+                    </FilterChip>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

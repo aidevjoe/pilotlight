@@ -3,11 +3,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Edit3,
   ExternalLink,
+  Pencil,
   Plus,
   RefreshCw,
-  Search,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -19,9 +18,11 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  EntityActionBar,
   ErrorState,
   Modal,
   PageHeader,
+  SearchInput,
   Skeleton,
   ToggleSwitch,
 } from "../components/ui/index.js";
@@ -103,7 +104,7 @@ let marketPageCache: {
 export function MarketPage() {
   const { t } = useI18n();
   const { canFetchProtected } = useAuth();
-  const { isHeadlessMode, pushToast, navigate, clearScriptUpdate } = useAppStore();
+  const { isHeadlessMode, pushToast, clearScriptUpdate } = useAppStore();
   const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
   const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
   const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>(
@@ -435,14 +436,9 @@ export function MarketPage() {
         title={t("market.title")}
         subtitle={t("market.subtitle")}
         actions={
-          <>
-            <Button onClick={() => navigate("automation", "installed")}>
-              {t("market.viewInstalledBtn")}
-            </Button>
-            <Button onClick={openCreateSource}>
-              <Plus size={14} /> {t("market.addSourceBtn")}
-            </Button>
-          </>
+          <Button variant="primary" onClick={openCreateSource}>
+            <Plus size={14} /> {t("market.addSourceBtn")}
+          </Button>
         }
       />
 
@@ -450,30 +446,21 @@ export function MarketPage() {
         title={
           <span className="pl-row pl-gap-2">
             <span>{t("market.searchCardTitle")}</span>
-            {!hitsLoading && hits.length > 0 && (
-              <Badge tone="neutral">
-                {filteredHits.length === hits.length
-                  ? String(hits.length)
-                  : `${filteredHits.length} / ${hits.length}`}
-              </Badge>
-            )}
           </span>
         }
         action={
           <div className="pl-market-toolbar">
-            <div className="pl-market-search-wrap">
-              <Search size={14} className="muted pl-market-search-icon" />
-              <input
-                className="pl-input pl-market-search-input"
-                aria-label={t("market.searchAria")}
-                placeholder={t("market.searchPlaceholder")}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(1);
-                }}
-              />
-            </div>
+            <SearchInput
+              size="sm"
+              className="pl-market-search-wrap"
+              ariaLabel={t("market.searchAria")}
+              placeholder={t("market.searchPlaceholder")}
+              value={query}
+              onChange={(next) => {
+                setQuery(next);
+                setPage(1);
+              }}
+            />
             <select
               className="pl-select pl-market-risk-select"
               aria-label={t("market.platformAria")}
@@ -955,8 +942,8 @@ export function MarketPage() {
         ) : (
           <div className="pl-grid pl-grid-2">
             {sources.map((s) => (
-              <div key={s.id} className="pl-source-card">
-                <div className="pl-source-card-body">
+              <div key={s.id} className="pl-source-card" data-disabled={!s.enabled || undefined}>
+                <div className="pl-source-card-body pl-disabled-dim">
                   <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-min-w-0">
                     <strong>{s.name}</strong>
                     <Badge tone="amber">
@@ -982,38 +969,43 @@ export function MarketPage() {
                     {s.location}
                   </div>
                 </div>
-                <div className="pl-source-card-foot">
-                  <ToggleSwitch
-                    checked={s.enabled}
+                <EntityActionBar
+                  footer
+                  toggle={
+                    <ToggleSwitch
+                      checked={s.enabled}
+                      disabled={busySourceId === s.id}
+                      ariaLabel={
+                        s.enabled
+                          ? t("market.disableSourceAria", { name: s.name })
+                          : t("market.enableSourceAria", { name: s.name })
+                      }
+                      onChange={(next) => void toggleSourceEnabled(s, next)}
+                    />
+                  }
+                >
+                  <Button
+                    size="sm"
+                    iconOnly
                     disabled={busySourceId === s.id}
-                    ariaLabel={
-                      s.enabled
-                        ? t("market.disableSourceAria", { name: s.name })
-                        : t("market.enableSourceAria", { name: s.name })
-                    }
-                    onChange={(next) => void toggleSourceEnabled(s, next)}
-                  />
-                  <div className="pl-source-card-actions">
-                    <Button
-                      size="sm"
-                      disabled={busySourceId === s.id}
-                      onClick={() => openEditSource(s)}
-                    >
-                      <Edit3 size={13} /> {t("common.edit")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      iconOnly
-                      disabled={busySourceId === s.id}
-                      aria-label={t("market.deleteSourceAria", { name: s.name })}
-                      title={t("market.deleteSourceAria", { name: s.name })}
-                      onClick={() => setConfirmDeleteSource(s)}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  </div>
-                </div>
+                    aria-label={t("common.edit")}
+                    title={t("common.edit")}
+                    onClick={() => openEditSource(s)}
+                  >
+                    <Pencil size={12} />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    iconOnly
+                    disabled={busySourceId === s.id}
+                    aria-label={t("market.deleteSourceAria", { name: s.name })}
+                    title={t("market.deleteSourceAria", { name: s.name })}
+                    onClick={() => setConfirmDeleteSource(s)}
+                  >
+                    <Trash2 size={12} />
+                  </Button>
+                </EntityActionBar>
               </div>
             ))}
           </div>

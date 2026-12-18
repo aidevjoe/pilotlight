@@ -18,6 +18,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  EntityActionBar,
   ErrorState,
   FieldError,
   FormErrorBanner,
@@ -591,8 +592,14 @@ export function WebhookSettingsCard() {
         </span>
       }
       action={
-        <Button size="sm" variant="primary" onClick={openCreateModal}>
-          <Plus size={13} /> {t("settings.webhook.newBtn")}
+        <Button
+          size="sm"
+          iconOnly
+          title={t("settings.webhook.newBtn")}
+          aria-label={t("settings.webhook.newBtn")}
+          onClick={openCreateModal}
+        >
+          <Plus size={14} />
         </Button>
       }
     >
@@ -678,13 +685,14 @@ export function WebhookSettingsCard() {
             const whResponseMode = wh.responseMode ?? "standard";
             const whMapping = wh.paramMapping ?? { mode: "passthrough", rules: [] };
             return (
-              <div key={wh.webhookId} className="pl-webhook-row">
-                <div className="pl-between pl-gap-2">
-                  <div className="pl-row pl-gap-1-5 pl-min-w-0">
+              <div
+                key={wh.webhookId}
+                className="pl-webhook-row"
+                data-disabled={!wh.enabled || undefined}
+              >
+                <div className="pl-between pl-entity-card-head pl-gap-2">
+                  <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-disabled-dim">
                     <strong>{wh.name}</strong>
-                    <Badge tone={wh.enabled ? "success" : "neutral"}>
-                      {wh.enabled ? t("common.enable") : t("common.disabled")}
-                    </Badge>
                     <Badge tone="info">
                       {wh.actionKind === "script"
                         ? t("settings.webhook.badgeScript")
@@ -716,39 +724,32 @@ export function WebhookSettingsCard() {
                       </span>
                     )}
                   </div>
-                  <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-flex-nowrap">
-                    <ToggleSwitch
-                      ariaLabel={t("settings.webhook.toggleAria", { name: wh.name })}
-                      checked={wh.enabled}
-                      onChange={(checked) => {
-                        if (checked && isUnboundDeviceWh) {
-                          openEditModal(wh);
-                          return;
-                        }
-                        void api
-                          .updateWebhook(wh.webhookId, { enabled: checked })
-                          .then(() => loadAll())
-                          .catch((err) =>
-                            pushToast(t("settings.webhook.statusFailed"), {
-                              tone: "danger",
-                              detail: err instanceof Error ? err.message : String(err),
-                            }),
-                          );
-                      }}
-                    />
+                  <EntityActionBar
+                    bottomOnMobile
+                    toggle={
+                      <ToggleSwitch
+                        ariaLabel={t("settings.webhook.toggleAria", { name: wh.name })}
+                        checked={wh.enabled}
+                        onChange={(checked) => {
+                          if (checked && isUnboundDeviceWh) {
+                            openEditModal(wh);
+                            return;
+                          }
+                          void api
+                            .updateWebhook(wh.webhookId, { enabled: checked })
+                            .then(() => loadAll())
+                            .catch((err) =>
+                              pushToast(t("settings.webhook.statusFailed"), {
+                                tone: "danger",
+                                detail: err instanceof Error ? err.message : String(err),
+                              }),
+                            );
+                        }}
+                      />
+                    }
+                  >
                     <Button
                       size="sm"
-                      variant="ghost"
-                      iconOnly
-                      title={t("common.edit")}
-                      aria-label={t("settings.webhook.editAria", { name: wh.name })}
-                      onClick={() => openEditModal(wh)}
-                    >
-                      <Pencil size={12} />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
                       iconOnly
                       disabled={rotatingWebhookId === wh.webhookId}
                       title={t("settings.webhook.rotateTitle")}
@@ -777,17 +778,27 @@ export function WebhookSettingsCard() {
                     </Button>
                     <Button
                       size="sm"
+                      iconOnly
+                      title={t("common.edit")}
+                      aria-label={t("settings.webhook.editAria", { name: wh.name })}
+                      onClick={() => openEditModal(wh)}
+                    >
+                      <Pencil size={12} />
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="danger"
                       iconOnly
+                      title={t("settings.webhook.deleteAria", { name: wh.name })}
                       aria-label={t("settings.webhook.deleteAria", { name: wh.name })}
                       onClick={() => setConfirmDelete(wh)}
                     >
                       <Trash2 size={12} />
                     </Button>
-                  </div>
+                  </EntityActionBar>
                 </div>
 
-                <div className="pl-webhook-url">
+                <div className="pl-webhook-url pl-disabled-dim">
                   <code
                     className="mono"
                     style={{
@@ -825,7 +836,7 @@ export function WebhookSettingsCard() {
                   </Button>
                 </div>
 
-                <div className="muted tabular pl-text-xs">
+                <div className="muted tabular pl-text-xs pl-disabled-dim">
                   {t("settings.webhook.triggerCount", { count: wh.triggerCount })}
                   {" · "}
                   {wh.lastTriggeredAt

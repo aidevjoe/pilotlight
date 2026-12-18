@@ -14,6 +14,8 @@ import {
   LayoutDashboard,
   Moon,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   ScanText,
   ScrollText,
@@ -29,15 +31,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import {
-  type ReactNode,
-  type TouchEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { isApplePlatform } from "../../lib/platform.js";
@@ -312,23 +306,6 @@ function AppToastHost() {
   return <ToastHost toasts={toasts} onDismiss={dismissToast} />;
 }
 
-const PTR_THRESHOLD = 64;
-const PTR_MAX = 88;
-const PTR_EXCLUDED_SELECTOR =
-  '[role="dialog"], dialog, .pl-screen-stage, .pl-screen-canvas, .pl-log-box, .pl-wall-screen-btn';
-
-function canStartPullRefresh(target: EventTarget | null): boolean {
-  if (typeof window === "undefined" || window.scrollY > 0) return false;
-  if (!(target instanceof Element)) return false;
-  if (target.closest(PTR_EXCLUDED_SELECTOR)) return false;
-  let el: Element | null = target;
-  while (el && el !== document.body && el !== document.documentElement) {
-    if (el.scrollTop > 0) return false;
-    el = el.parentElement;
-  }
-  return true;
-}
-
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const {
@@ -344,13 +321,30 @@ export function AppShell({ children }: { children: ReactNode }) {
     pendingApprovalsCount,
     sseConnected,
     refreshStatus,
-    refreshDevices,
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
-    scriptUpdates,
+    hasVisibleScriptUpdates,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("pilotlight.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("pilotlight.sidebarCollapsed", next ? "1" : "0");
+      } catch {
+        // Ignore storage write errors in private/restricted contexts
+      }
+      return next;
+    });
+  }, []);
   const searchShortcut = useMemo(() => (isApplePlatform() ? "⌘K" : "Ctrl K"), []);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine !== false,
@@ -370,79 +364,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   useSheetSwipeDismiss(moreSheetRef, closeMore, moreOpen, 1023);
   const [sseBannerVisible, setSseBannerVisible] = useState(false);
   const sseEverConnectedRef = useRef(false);
-  const [ptrDistance, setPtrDistance] = useState(0);
-  const [ptrRefreshing, setPtrRefreshing] = useState(false);
-  const ptrStartYRef = useRef<number | null>(null);
-  const ptrActiveRef = useRef(false);
-  const ptrDistanceRef = useRef(0);
-
-  const handleTouchStart = useCallback(
-    (e: TouchEvent<HTMLDivElement>) => {
-      if (ptrRefreshing || e.touches.length !== 1) return;
-      if (!canStartPullRefresh(e.target)) return;
-      ptrStartYRef.current = e.touches[0]?.clientY ?? null;
-      ptrActiveRef.current = ptrStartYRef.current !== null;
-    },
-    [ptrRefreshing],
-  );
-
-  const handleTouchMove = useCallback(
-    (e: TouchEvent<HTMLDivElement>) => {
-      if (!ptrActiveRef.current || ptrStartYRef.current === null || ptrRefreshing) return;
-      const currentY = e.touches[0]?.clientY;
-      if (currentY === undefined) return;
-      const dy = currentY - ptrStartYRef.current;
-      if (dy <= 0) {
-        if (ptrDistanceRef.current !== 0) {
-          ptrDistanceRef.current = 0;
-          setPtrDistance(0);
-        }
-        return;
-      }
-      if (window.scrollY > 0) {
-        ptrActiveRef.current = false;
-        ptrStartYRef.current = null;
-        ptrDistanceRef.current = 0;
-        setPtrDistance(0);
-        return;
-      }
-      const damped = Math.min(PTR_MAX, Math.round(dy * 0.45));
-      ptrDistanceRef.current = damped;
-      setPtrDistance(damped);
-    },
-    [ptrRefreshing],
-  );
-
-  const handleTouchEnd = useCallback(() => {
-    if (!ptrActiveRef.current) return;
-    ptrActiveRef.current = false;
-    ptrStartYRef.current = null;
-    const dist = ptrDistanceRef.current;
-    if (dist >= PTR_THRESHOLD && !ptrRefreshing) {
-      setPtrRefreshing(true);
-      ptrDistanceRef.current = 44;
-      setPtrDistance(44);
-      window.dispatchEvent(new CustomEvent("pilot:pull-refresh"));
-      const swUpdate =
-        typeof navigator !== "undefined" && navigator.serviceWorker
-          ? navigator.serviceWorker
-              .getRegistration()
-              .then((reg) => reg?.update())
-              .catch(() => undefined)
-          : Promise.resolve();
-      void Promise.all([refreshStatus(), refreshDevices(), swUpdate]).finally(() => {
-        window.setTimeout(() => {
-          setPtrRefreshing(false);
-          ptrDistanceRef.current = 0;
-          setPtrDistance(0);
-        }, 220);
-      });
-    } else {
-      ptrDistanceRef.current = 0;
-      setPtrDistance(0);
-    }
-  }, [ptrRefreshing, refreshDevices, refreshStatus]);
-
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
@@ -518,7 +439,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       i.id !== "approvals" &&
       i.id !== "history",
   );
-  const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
+  const hasScriptUpdates = hasVisibleScriptUpdates;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
   const overflowExpiredEnvCount = mobileOverflow.some((i) => i.id === "env") ? expiredEnvCount : 0;
@@ -563,6 +484,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         keywords: "theme dark light appearance 主题 深色 浅色",
         onSelect: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
       },
+      {
+        id: "action.toggleSidebar",
+        label: t("quickJump.actionToggleSidebar"),
+        group: t("quickJump.groupActions"),
+        icon: sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />,
+        hint: sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar"),
+        keywords: "sidebar collapse expand nav 侧栏 导航 收起 展开 隐藏",
+        onSelect: toggleSidebar,
+      },
       ...(status
         ? [
             {
@@ -579,15 +509,30 @@ export function AppShell({ children }: { children: ReactNode }) {
     ];
 
     return [...navItems, ...actionItems];
-  }, [t, navigate, isHeadlessMode, resolvedTheme, setTheme, status, runPillLabel, openMonitor]);
+  }, [
+    t,
+    navigate,
+    isHeadlessMode,
+    resolvedTheme,
+    setTheme,
+    sidebarCollapsed,
+    toggleSidebar,
+    status,
+    runPillLabel,
+    openMonitor,
+  ]);
 
   return (
     <div className="pl-shell">
-      <aside className="pl-sidebar" aria-label={t("nav.mainAria")}>
-        <div style={{ padding: "4px 8px" }}>
-          <div className="pl-brand-inline">
+      <aside
+        className="pl-sidebar"
+        data-collapsed={sidebarCollapsed || undefined}
+        aria-label={t("nav.mainAria")}
+      >
+        <div className="pl-sidebar-brand">
+          <div className="pl-brand-inline" title={sidebarCollapsed ? "Pilotlight" : undefined}>
             <img src="/logo.svg" alt="Pilotlight Logo" />
-            <div>
+            <div className="pl-sidebar-brand-text">
               <div className="pl-row pl-gap-1-5">
                 <span className="pl-text-md">Pilotlight</span>
               </div>
@@ -609,10 +554,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   className="pl-nav-item"
                   data-active={tab === item.id}
                   aria-current={tab === item.id ? "page" : undefined}
+                  aria-label={t(item.labelKey)}
+                  title={sidebarCollapsed ? t(item.labelKey) : undefined}
                   onClick={() => setTab(item.id)}
                 >
                   {item.icon}
-                  <span>{t(item.labelKey)}</span>
+                  <span className="pl-nav-item-label">{t(item.labelKey)}</span>
                   {item.id === "dashboard" && pendingApprovalsCount > 0 && (
                     <span
                       className="pl-badge"
@@ -674,14 +621,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="pl-sidebar-footer-btn mono"
+            aria-label={t("nav.sidebarVersionTitle")}
             onClick={() => navigate("settings", "about")}
             title={
               hasVisibleUpdate && updateInfo?.latestVersion
                 ? t("nav.sidebarUpdateAvailableTitle", { version: updateInfo.latestVersion })
-                : t("nav.sidebarVersionTitle")
+                : `${t("nav.sidebarVersionTitle")} (v${status?.version ?? updateInfo?.currentVersion ?? APP_VERSION})`
             }
           >
-            <span>
+            <Info size={14} className="pl-sidebar-footer-icon" />
+            <span className="pl-sidebar-footer-label">
               {isHeadlessMode ? `${t("schedules.headlessBadge")} ` : ""}v
               {status?.version ?? updateInfo?.currentVersion ?? APP_VERSION}
             </span>
@@ -692,27 +641,33 @@ export function AppShell({ children }: { children: ReactNode }) {
             href={updateInfo?.repoUrl ?? "https://github.com/aidevjoe/pilotlight"}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label={t("nav.sidebarGithubTitle")}
             title={t("nav.sidebarGithubTitle")}
           >
-            <span>GitHub</span>
-            <ExternalLink size={11} />
+            <span className="pl-sidebar-footer-label">GitHub</span>
+            <ExternalLink size={sidebarCollapsed ? 14 : 11} />
           </a>
         </footer>
       </aside>
 
-      <div
-        className="pl-main-wrap"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-      >
+      <div className="pl-main-wrap">
         <header className="pl-topbar">
           <div className="pl-row pl-min-w-0">
             <div className="pl-brand-inline pl-mobile-only">
               <img src="/logo.svg" alt="Pilotlight Logo" />
               <span>Pilotlight</span>
             </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="pl-topbar-icon-btn pl-desktop-only"
+              aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+              aria-pressed={sidebarCollapsed}
+              title={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+              onClick={toggleSidebar}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            </Button>
             <span className="secondary pl-desktop-only pl-font-semibold">
               {currentItem ? t(currentItem.labelKey) : ""}
             </span>
@@ -825,25 +780,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
           </div>
         </header>
-
-        {(ptrDistance > 0 || ptrRefreshing) && (
-          <div
-            className="pl-ptr-indicator"
-            data-ready={ptrDistance >= PTR_THRESHOLD || undefined}
-            data-refreshing={ptrRefreshing || undefined}
-            style={{ height: `${ptrDistance}px` }}
-            aria-live="polite"
-          >
-            <RefreshCw size={14} className={ptrRefreshing ? "pl-spin" : undefined} />
-            <span>
-              {ptrRefreshing
-                ? t("nav.refreshing")
-                : ptrDistance >= PTR_THRESHOLD
-                  ? t("nav.releaseToRefresh")
-                  : t("nav.pullToRefresh")}
-            </span>
-          </div>
-        )}
 
         <main
           className="pl-content"

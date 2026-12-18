@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { TranslateFn } from "../lib/i18n/index.js";
 import {
   addMinutesHHMM,
+  formatCompactNextFire,
+  groupScheduleSteps,
   parseMinutesHHMM,
+  type ScriptTargetOption,
   suggestNextTime,
   suggestNextWindow,
 } from "../pages/schedules/helpers.js";
@@ -48,5 +52,73 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
       start: "12:00",
       end: "13:00",
     });
+  });
+
+  it("groups consecutive steps from the same script package without losing standalone steps", () => {
+    const options: ScriptTargetOption[] = [
+      {
+        id: "script:suite:a",
+        label: "Suite · Task A",
+        shortLabel: "Task A",
+        groupKey: "pkg:suite",
+        groupTitle: "Suite",
+        appKey: "app1",
+        appLabel: "App 1",
+      },
+      {
+        id: "script:suite:b",
+        label: "Suite · Task B",
+        shortLabel: "Task B",
+        groupKey: "pkg:suite",
+        groupTitle: "Suite",
+        appKey: "app1",
+        appLabel: "App 1",
+      },
+      {
+        id: "script:solo",
+        label: "Solo Script",
+        shortLabel: "Solo Script",
+        groupKey: "app:other",
+        groupTitle: "Other",
+        appKey: "other",
+        appLabel: "Other",
+      },
+    ];
+    const map = new Map(options.map((o) => [o.id, o]));
+
+    expect(groupScheduleSteps(["script:suite:a", "script:suite:b", "script:solo"], map)).toEqual([
+      { kind: "group", groupTitle: "Suite", items: ["Task A", "Task B"] },
+      { kind: "single", label: "Solo Script" },
+    ]);
+
+    expect(groupScheduleSteps(["script:suite:a"], map)).toEqual([
+      { kind: "single", label: "Suite · Task A" },
+    ]);
+  });
+
+  it("formats next fire timestamps into compact relative or date-time strings", () => {
+    const t = ((key: string, params?: Record<string, string | number>) => {
+      if (key === "schedules.nextFireSoon") return "Soon";
+      if (key === "schedules.nextFireInMin") return `in ${params?.mins}m`;
+      if (key === "schedules.nextFireToday") return `Today ${params?.time}`;
+      if (key === "schedules.nextFireTomorrow") return `Tomorrow ${params?.time}`;
+      return key;
+    }) as TranslateFn;
+
+    const now = new Date(2026, 11, 17, 10, 0, 0).getTime();
+    expect(formatCompactNextFire(now + 30_000, t, now)).toBe("Soon");
+    expect(formatCompactNextFire(now + 25 * 60_000, t, now)).toBe("in 25m");
+    expect(formatCompactNextFire(new Date(2026, 11, 17, 15, 5, 0).getTime(), t, now)).toBe(
+      "Today 15:05",
+    );
+    expect(formatCompactNextFire(new Date(2026, 11, 18, 9, 2, 0).getTime(), t, now)).toBe(
+      "Tomorrow 09:02",
+    );
+    expect(formatCompactNextFire(new Date(2026, 11, 20, 9, 2, 0).getTime(), t, now)).toBe(
+      "12/20 09:02",
+    );
+    expect(formatCompactNextFire(new Date(2027, 0, 2, 8, 30, 0).getTime(), t, now)).toBe(
+      "2027/01/02 08:30",
+    );
   });
 });

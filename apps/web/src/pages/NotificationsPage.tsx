@@ -6,7 +6,7 @@ import {
   type NotificationDeliveryLog,
   type NotificationDigestConfig,
 } from "@pilot/contracts";
-import { Copy, Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
+import { Eye, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
@@ -15,7 +15,9 @@ import {
   Card,
   CollapsibleSection,
   ConfirmDialog,
+  CopyButton,
   EmptyState,
+  EntityActionBar,
   ErrorState,
   FieldError,
   FilterChip,
@@ -808,20 +810,7 @@ export function NotificationsPage() {
 
   return (
     <>
-      <PageHeader
-        title={t("notify.title")}
-        subtitle={t("notify.subtitle")}
-        actions={
-          <>
-            <Button onClick={openCreateRule}>
-              <Plus size={14} /> {t("notify.newRuleBtn")}
-            </Button>
-            <Button variant="primary" onClick={openCreateChannel}>
-              <Plus size={14} /> {t("notify.addChannelBtn")}
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title={t("notify.title")} subtitle={t("notify.subtitle")} />
 
       {loadError && channels.length === 0 && rules.length === 0 ? (
         <Card>
@@ -833,7 +822,7 @@ export function NotificationsPage() {
         </Card>
       ) : loading ? (
         <>
-          <Card title={t("notify.channelsCardTitle", { count: 0 })}>
+          <Card title={t("notify.channelsCardTitle")}>
             <div className="pl-skeleton-list" aria-busy="true">
               {[0, 1].map((idx) => (
                 <div key={`sk-ch-${idx}`} className="pl-skeleton-item">
@@ -884,7 +873,7 @@ export function NotificationsPage() {
             </div>
           </Card>
 
-          <Card title={t("notify.rulesCardTitle", { count: 0 })}>
+          <Card title={t("notify.rulesCardTitle")}>
             <div className="pl-skeleton-list" aria-busy="true">
               {[0, 1].map((idx) => (
                 <div key={`sk-rule-${idx}`} className="pl-skeleton-item">
@@ -937,7 +926,20 @@ export function NotificationsPage() {
         </>
       ) : (
         <>
-          <Card title={t("notify.channelsCardTitle", { count: channels.length })}>
+          <Card
+            title={t("notify.channelsCardTitle")}
+            action={
+              <Button
+                size="sm"
+                iconOnly
+                title={t("notify.addChannelBtn")}
+                aria-label={t("notify.addChannelBtn")}
+                onClick={openCreateChannel}
+              >
+                <Plus size={14} />
+              </Button>
+            }
+          >
             {channels.length === 0 ? (
               <EmptyState
                 title={t("notify.channelsEmpty")}
@@ -951,10 +953,13 @@ export function NotificationsPage() {
               <div className="pl-flex-col pl-gap-2-5">
                 {channels.map((c) => {
                   const typeKey = CHANNEL_TYPE_LABEL_KEYS[c.type];
+                  const testLabel =
+                    testingChannelId === c.channelId ? t("notify.testingBtn") : t("notify.testBtn");
                   return (
                     <div
                       key={c.channelId}
                       className="pl-between"
+                      data-disabled={!c.enabled || undefined}
                       style={{
                         padding: "10px 12px",
                         borderRadius: 8,
@@ -963,7 +968,7 @@ export function NotificationsPage() {
                         gap: 10,
                       }}
                     >
-                      <div className="pl-min-w-0 pl-flex-1">
+                      <div className="pl-min-w-0 pl-flex-1 pl-disabled-dim">
                         <div className="pl-row pl-flex-wrap">
                           <strong>{c.name}</strong>
                           <Badge tone="amber">{typeKey ? t(typeKey) : c.type}</Badge>
@@ -977,22 +982,25 @@ export function NotificationsPage() {
                           {summarizeChannelTarget(c, t, webPushSubCount)}
                         </div>
                       </div>
-                      <div className="pl-row pl-shrink-0 pl-flex-nowrap">
-                        <ToggleSwitch
-                          checked={c.enabled}
-                          ariaLabel={
-                            c.enabled
-                              ? t("notify.disableChannelAria", { name: c.name })
-                              : t("notify.enableChannelAria", { name: c.name })
-                          }
-                          onChange={(next) => void toggleChannelEnabled(c, next)}
-                        />
-                        <Button size="sm" onClick={() => openEditChannel(c)}>
-                          <Edit3 size={12} /> {t("common.edit")}
-                        </Button>
+                      <EntityActionBar
+                        toggle={
+                          <ToggleSwitch
+                            checked={c.enabled}
+                            ariaLabel={
+                              c.enabled
+                                ? t("notify.disableChannelAria", { name: c.name })
+                                : t("notify.enableChannelAria", { name: c.name })
+                            }
+                            onChange={(next) => void toggleChannelEnabled(c, next)}
+                          />
+                        }
+                      >
                         <Button
                           size="sm"
+                          iconOnly
                           disabled={testingChannelId === c.channelId}
+                          title={testLabel}
+                          aria-label={testLabel}
                           onClick={() => {
                             if (testingChannelId) return;
                             setTestingChannelId(c.channelId);
@@ -1024,21 +1032,28 @@ export function NotificationsPage() {
                               });
                           }}
                         >
-                          <Send size={12} />{" "}
-                          {testingChannelId === c.channelId
-                            ? t("notify.testingBtn")
-                            : t("notify.testBtn")}
+                          <Send size={12} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          iconOnly
+                          title={t("common.edit")}
+                          aria-label={t("common.edit")}
+                          onClick={() => openEditChannel(c)}
+                        >
+                          <Pencil size={12} />
                         </Button>
                         <Button
                           size="sm"
                           variant="danger"
                           iconOnly
+                          title={t("notify.deleteChannelAria", { name: c.name })}
                           aria-label={t("notify.deleteChannelAria", { name: c.name })}
                           onClick={() => setConfirmDeleteChannel(c)}
                         >
                           <Trash2 size={12} />
                         </Button>
-                      </div>
+                      </EntityActionBar>
                     </div>
                   );
                 })}
@@ -1171,13 +1186,24 @@ export function NotificationsPage() {
           </Card>
 
           <Card
-            title={t("notify.rulesCardTitle", { count: rules.length })}
+            title={t("notify.rulesCardTitle")}
             action={
-              digestQueuedCount > 0 ? (
-                <Badge tone="info">
-                  {t("notify.digestQueuedBadge", { count: digestQueuedCount })}
-                </Badge>
-              ) : undefined
+              <div className="pl-row pl-gap-1-5 pl-items-center">
+                {digestQueuedCount > 0 && (
+                  <Badge tone="info">
+                    {t("notify.digestQueuedBadge", { count: digestQueuedCount })}
+                  </Badge>
+                )}
+                <Button
+                  size="sm"
+                  iconOnly
+                  title={t("notify.newRuleBtn")}
+                  aria-label={t("notify.newRuleBtn")}
+                  onClick={openCreateRule}
+                >
+                  <Plus size={14} />
+                </Button>
+              </div>
             }
           >
             {rules.length === 0 ? (
@@ -1185,7 +1211,7 @@ export function NotificationsPage() {
                 title={t("notify.rulesEmptyTitle")}
                 detail={t("notify.rulesEmptyDetail")}
                 action={
-                  <Button size="sm" onClick={openCreateRule}>
+                  <Button size="sm" variant="primary" onClick={openCreateRule}>
                     <Plus size={14} /> {t("notify.newRuleBtn")}
                   </Button>
                 }
@@ -1200,6 +1226,7 @@ export function NotificationsPage() {
                     <div
                       key={r.ruleId}
                       className="pl-between"
+                      data-disabled={!r.enabled || undefined}
                       style={{
                         padding: "10px 12px",
                         borderRadius: 8,
@@ -1208,7 +1235,7 @@ export function NotificationsPage() {
                         gap: 10,
                       }}
                     >
-                      <div className="pl-min-w-0 pl-flex-1">
+                      <div className="pl-min-w-0 pl-flex-1 pl-disabled-dim">
                         <div className="pl-row pl-flex-wrap">
                           <strong>{r.name}</strong>
                           <Badge tone={sevTone}>
@@ -1240,29 +1267,39 @@ export function NotificationsPage() {
                             : ""}
                         </div>
                       </div>
-                      <div className="pl-row pl-shrink-0 pl-flex-nowrap">
-                        <ToggleSwitch
-                          checked={r.enabled}
-                          ariaLabel={
-                            r.enabled
-                              ? t("notify.disableRuleAria", { name: r.name })
-                              : t("notify.enableRuleAria", { name: r.name })
-                          }
-                          onChange={(next) => void toggleRuleEnabled(r, next)}
-                        />
-                        <Button size="sm" onClick={() => openEditRule(r)}>
-                          <Edit3 size={12} /> {t("common.edit")}
+                      <EntityActionBar
+                        toggle={
+                          <ToggleSwitch
+                            checked={r.enabled}
+                            ariaLabel={
+                              r.enabled
+                                ? t("notify.disableRuleAria", { name: r.name })
+                                : t("notify.enableRuleAria", { name: r.name })
+                            }
+                            onChange={(next) => void toggleRuleEnabled(r, next)}
+                          />
+                        }
+                      >
+                        <Button
+                          size="sm"
+                          iconOnly
+                          title={t("common.edit")}
+                          aria-label={t("common.edit")}
+                          onClick={() => openEditRule(r)}
+                        >
+                          <Pencil size={12} />
                         </Button>
                         <Button
                           size="sm"
                           variant="danger"
                           iconOnly
+                          title={t("notify.deleteRuleAria", { name: r.name })}
                           aria-label={t("notify.deleteRuleAria", { name: r.name })}
                           onClick={() => setConfirmDeleteRule(r)}
                         >
                           <Trash2 size={12} />
                         </Button>
-                      </div>
+                      </EntityActionBar>
                     </div>
                   );
                 })}
@@ -1752,20 +1789,15 @@ export function NotificationsPage() {
                         className="pl-input mono pl-flex-1"
                         value={`${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`}
                       />
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          const url = `${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`;
-                          void navigator.clipboard
-                            ?.writeText(url)
-                            .then(() => {
-                              pushToast(t("notify.callbackUrlCopied"), { tone: "success" });
-                            })
-                            .catch(() => {});
-                        }}
-                      >
-                        <Copy size={12} />
-                      </Button>
+                      <CopyButton
+                        value={`${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`}
+                        iconSize={12}
+                        label={t("common.copy")}
+                        onCopied={() =>
+                          pushToast(t("notify.callbackUrlCopied"), { tone: "success" })
+                        }
+                        onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                      />
                     </div>
                     <p className="pl-help-text">{t("notify.feishuCallbackHint")}</p>
                   </div>
@@ -1838,20 +1870,13 @@ export function NotificationsPage() {
                     className="pl-input mono pl-flex-1"
                     value={`${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`}
                   />
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      const url = `${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`;
-                      void navigator.clipboard
-                        ?.writeText(url)
-                        .then(() => {
-                          pushToast(t("notify.callbackUrlCopied"), { tone: "success" });
-                        })
-                        .catch(() => {});
-                    }}
-                  >
-                    <Copy size={12} />
-                  </Button>
+                  <CopyButton
+                    value={`${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`}
+                    iconSize={12}
+                    label={t("common.copy")}
+                    onCopied={() => pushToast(t("notify.callbackUrlCopied"), { tone: "success" })}
+                    onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                  />
                 </div>
                 <p className="pl-help-text">{t("notify.tgCallbackHint")}</p>
               </div>

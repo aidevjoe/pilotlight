@@ -5,7 +5,7 @@ import {
 } from "@pilot/contracts";
 import { Check, Copy, MousePointerClick, Radio, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button } from "../../../components/ui/index.js";
+import { Badge, Button, SegmentedControl } from "../../../components/ui/index.js";
 import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { useAppStore } from "../../../lib/store.js";
@@ -273,26 +273,23 @@ export function WebhookPayloadPicker({
         {/* Left: Sample Request Editor */}
         <div className="pl-webhook-picker-col">
           <div className="pl-between">
-            <div className="pl-segmented pl-segmented--compact">
-              <button
-                type="button"
-                className="pl-segmented-btn"
-                data-active={sampleTab === "body" ? "true" : "false"}
-                onClick={() => setSampleTab("body")}
-              >
-                {t("settings.webhook.sampleTabBody")}
-              </button>
-              <button
-                type="button"
-                className="pl-segmented-btn"
-                data-active={sampleTab === "extra" ? "true" : "false"}
-                onClick={() => setSampleTab("extra")}
-              >
-                {t("settings.webhook.sampleTabExtra")}
-                {(queryFields.length > 0 || headerFields.length > 0) &&
-                  ` (${queryFields.length + headerFields.length})`}
-              </button>
-            </div>
+            <SegmentedControl
+              compact
+              ariaLabel={t("settings.webhook.samplePanelTitle")}
+              value={sampleTab}
+              onChange={setSampleTab}
+              options={[
+                { value: "body", label: t("settings.webhook.sampleTabBody") },
+                {
+                  value: "extra",
+                  label: `${t("settings.webhook.sampleTabExtra")}${
+                    queryFields.length > 0 || headerFields.length > 0
+                      ? ` (${queryFields.length + headerFields.length})`
+                      : ""
+                  }`,
+                },
+              ]}
+            />
           </div>
 
           {sampleTab === "body" ? (

@@ -247,9 +247,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       );
     });
 
-    const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("New Webhook"),
-    );
+    const newBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add Webhook"]');
     expect(newBtn).toBeTruthy();
     await act(async () => {
       newBtn?.click();
@@ -534,9 +532,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       );
     });
 
-    const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("New Webhook"),
-    );
+    const newBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add Webhook"]');
     await act(async () => {
       newBtn?.click();
     });
@@ -675,9 +671,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       );
     });
 
-    const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("New Webhook"),
-    );
+    const newBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Add Webhook"]');
     await act(async () => {
       newBtn?.click();
     });

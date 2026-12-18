@@ -14,7 +14,7 @@ import {
   KeyRound,
   Lock,
   Pencil,
-  Play,
+  PlugZap,
   Plus,
   RotateCcw,
   Server,
@@ -31,6 +31,7 @@ import {
   Checkbox,
   ConfirmDialog,
   EmptyState,
+  EntityActionBar,
   ErrorState,
   FieldError,
   FormErrorBanner,
@@ -466,8 +467,14 @@ export function SshSection() {
       <Card
         title={t("settings.ssh.listCardTitle")}
         action={
-          <Button size="sm" variant="primary" onClick={openCreateModal}>
-            <Plus size={13} /> {t("settings.ssh.addBtn")}
+          <Button
+            size="sm"
+            iconOnly
+            title={t("settings.ssh.addBtn")}
+            aria-label={t("settings.ssh.addBtn")}
+            onClick={openCreateModal}
+          >
+            <Plus size={14} />
           </Button>
         }
       >
@@ -502,6 +509,7 @@ export function SshSection() {
               return (
                 <div
                   key={profile.profileId}
+                  data-disabled={!profile.enabled || undefined}
                   style={{
                     padding: "12px 14px",
                     borderRadius: 10,
@@ -510,11 +518,10 @@ export function SshSection() {
                     display: "flex",
                     flexDirection: "column",
                     gap: 6,
-                    opacity: profile.enabled ? 1 : 0.72,
                   }}
                 >
-                  <div className="pl-between pl-gap-2-5 pl-flex-wrap">
-                    <div className="pl-row pl-gap-2 pl-flex-wrap pl-min-w-0">
+                  <div className="pl-between pl-entity-card-head pl-gap-2-5 pl-flex-wrap">
+                    <div className="pl-row pl-gap-2 pl-flex-wrap pl-min-w-0 pl-disabled-dim">
                       <Terminal
                         size={15}
                         style={{ color: "var(--accent-primary)", flexShrink: 0 }}
@@ -548,29 +555,44 @@ export function SshSection() {
                       )}
                     </div>
 
-                    <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-                      <ToggleSwitch
-                        ariaLabel={t("settings.ssh.toggleEnabledAria", { name: profile.name })}
-                        checked={profile.enabled}
-                        disabled={togglingId === profile.profileId}
-                        onChange={(checked) => void handleToggleEnabled(profile, checked)}
-                      />
-                      <Button size="sm" variant="ghost" onClick={() => openEditModal(profile)}>
-                        <Pencil size={12} /> {t("common.edit")}
+                    <EntityActionBar
+                      bottomOnMobile
+                      toggle={
+                        <ToggleSwitch
+                          ariaLabel={t("settings.ssh.toggleEnabledAria", { name: profile.name })}
+                          checked={profile.enabled}
+                          disabled={togglingId === profile.profileId}
+                          onChange={(checked) => void handleToggleEnabled(profile, checked)}
+                        />
+                      }
+                    >
+                      <Button
+                        size="sm"
+                        iconOnly
+                        title={t("common.edit")}
+                        aria-label={t("common.edit")}
+                        onClick={() => openEditModal(profile)}
+                      >
+                        <Pencil size={12} />
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        onClick={() => setDeleteTarget(profile)}
+                        variant="danger"
+                        iconOnly
+                        title={t("common.delete")}
                         aria-label={t("common.delete")}
+                        onClick={() => setDeleteTarget(profile)}
                       >
-                        <Trash2 size={12} style={{ color: "var(--status-danger)" }} />
+                        <Trash2 size={12} />
                       </Button>
-                    </div>
+                    </EntityActionBar>
                   </div>
 
                   {profile.remark && (
-                    <div className="muted" style={{ fontSize: "var(--text-sm)", paddingLeft: 23 }}>
+                    <div
+                      className="muted pl-disabled-dim"
+                      style={{ fontSize: "var(--text-sm)", paddingLeft: 23 }}
+                    >
                       {profile.remark}
                     </div>
                   )}
@@ -591,10 +613,11 @@ export function SshSection() {
           <>
             <Button
               style={{ marginRight: "auto" }}
+              loading={testingDraft}
               disabled={testingDraft || saving}
               onClick={() => void handleTestDraft()}
             >
-              <Play size={12} />{" "}
+              {!testingDraft && <PlugZap size={12} />}{" "}
               {testingDraft ? t("settings.ssh.testing") : t("settings.ssh.testBtn")}
             </Button>
             <Button disabled={saving || testingDraft} onClick={closeModal}>

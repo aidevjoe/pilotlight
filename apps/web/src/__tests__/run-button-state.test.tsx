@@ -172,11 +172,11 @@ describe("script run button reflects active runs", () => {
     });
 
     const stopBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("Stop (2)"),
+      b.getAttribute("aria-label")?.includes("Stop (2)"),
     );
     expect(stopBtn).toBeDefined();
     expect(stopBtn?.disabled).toBe(false);
-    expect(container.textContent).not.toContain("Run now");
+    expect(container.querySelector('button[aria-label="Run now"]')).toBeNull();
 
     await act(async () => {
       stopBtn?.click();
@@ -292,10 +292,10 @@ describe("script run button reflects active runs", () => {
 
     expect(container.textContent).toContain("Queue #1");
     const cancelQueueBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Cancel",
+      (b) => b.getAttribute("aria-label")?.trim() === "Cancel",
     );
     expect(cancelQueueBtn).toBeDefined();
-    expect(container.textContent).not.toContain("Run now");
+    expect(container.querySelector('button[aria-label="Run now"]')).toBeNull();
 
     await act(async () => {
       cancelQueueBtn?.click();

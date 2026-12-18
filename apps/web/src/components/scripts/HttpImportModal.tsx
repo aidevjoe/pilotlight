@@ -5,7 +5,7 @@ import {
   FileUp,
   GripVertical,
   KeyRound,
-  Play,
+  PlugZap,
   Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -738,6 +738,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         <Button
                           size="sm"
                           variant="ghost"
+                          loading={isTesting}
                           disabled={testingIndex !== null}
                           title={t("scripts.httpImport.testTitle")}
                           style={{
@@ -751,7 +752,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                             void handleTestRequest(r.index);
                           }}
                         >
-                          <Play size={11} />
+                          {!isTesting && <PlugZap size={11} />}
                           {isTesting
                             ? t("scripts.httpImport.testingBtn")
                             : t("scripts.httpImport.testBtn")}

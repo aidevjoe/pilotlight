@@ -1,5 +1,5 @@
 import type { WebPushSubscriptionPublicView } from "@pilot/contracts";
-import { Bell, BellOff, Check, Edit3, Smartphone, Trash2, X } from "lucide-react";
+import { Bell, BellOff, Check, Pencil, Smartphone, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -431,19 +431,21 @@ export function WebPushCard({
                       <Button
                         size="sm"
                         iconOnly
+                        title={t("notify.webPushRenameAria", { name: sub.label })}
                         aria-label={t("notify.webPushRenameAria", { name: sub.label })}
                         onClick={() => {
                           setEditingId(sub.subscriptionId);
                           setEditingName(sub.label);
                         }}
                       >
-                        <Edit3 size={12} />
+                        <Pencil size={12} />
                       </Button>
                     )}
                     <Button
                       size="sm"
                       variant="danger"
                       iconOnly
+                      title={t("notify.webPushDeleteAria", { name: sub.label })}
                       aria-label={t("notify.webPushDeleteAria", { name: sub.label })}
                       onClick={() => setConfirmDeleteSub(sub)}
                     >

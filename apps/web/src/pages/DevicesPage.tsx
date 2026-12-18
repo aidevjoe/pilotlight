@@ -25,6 +25,7 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  SegmentedControl,
 } from "../components/ui/index.js";
 import { api, type ScriptListItem } from "../lib/api/client.js";
 import type { FleetDeviceItem, ScannedDeviceItem } from "../lib/api/types.js";
@@ -832,28 +833,31 @@ export function DevicesPage() {
         subtitle={t("devices.page.subtitle")}
         actions={
           devices.length > 0 ? (
-            <fieldset className="pl-segmented pl-m-0" aria-label={t("devices.page.viewSwitchAria")}>
-              <button
-                type="button"
-                className="pl-segmented-btn"
-                aria-pressed={viewMode === "workbench"}
-                data-active={viewMode === "workbench" ? "true" : undefined}
-                onClick={() => setViewMode("workbench")}
-              >
-                <Monitor size={13} style={{ flexShrink: 0 }} />
-                <span>{t("devices.page.viewWorkbench")}</span>
-              </button>
-              <button
-                type="button"
-                className="pl-segmented-btn"
-                aria-pressed={viewMode === "wall"}
-                data-active={viewMode === "wall" ? "true" : undefined}
-                onClick={() => setViewMode("wall")}
-              >
-                <LayoutGrid size={13} style={{ flexShrink: 0 }} />
-                <span>{t("devices.page.viewWall", { count: devices.length })}</span>
-              </button>
-            </fieldset>
+            <SegmentedControl
+              ariaLabel={t("devices.page.viewSwitchAria")}
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                {
+                  value: "workbench",
+                  label: (
+                    <>
+                      <Monitor size={13} style={{ flexShrink: 0 }} />
+                      <span>{t("devices.page.viewWorkbench")}</span>
+                    </>
+                  ),
+                },
+                {
+                  value: "wall",
+                  label: (
+                    <>
+                      <LayoutGrid size={13} style={{ flexShrink: 0 }} />
+                      <span>{t("devices.page.viewWall", { count: devices.length })}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
           ) : undefined
         }
       />
@@ -988,10 +992,7 @@ export function DevicesPage() {
           appConfig={appConfig}
           onToggleSyncTarget={toggleSyncTarget}
           onClearSyncTargets={clearSyncTargets}
-          onOpenDevice={(dev) => {
-            selectDevice(dev);
-            setViewMode("workbench");
-          }}
+          onOpenDevice={selectDevice}
           onOpenCastingSettings={() => navigate("settings", "casting")}
           onNotify={pushToast}
         />

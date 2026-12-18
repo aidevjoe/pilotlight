@@ -5,6 +5,7 @@ import type {
   TargetKind,
   TimeWindowRange,
 } from "@pilot/contracts";
+import { Server, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -12,7 +13,6 @@ import {
   FilterChip,
   InternalIdMeta,
   Modal,
-  SegmentedControl,
   ToggleSwitch,
 } from "../../components/ui/index.js";
 import { api, type ScriptTaskKindItem } from "../../lib/api/client.js";
@@ -192,7 +192,7 @@ export function ScheduleFormModal({
     });
   };
 
-  const saveWindow = async () => {
+  const saveWindow = async (asNew = false) => {
     if (!draft || savingWindow) return;
     setFormError(null);
     const targetKind: TargetKind = draft.targetKind ?? "device";
@@ -337,10 +337,18 @@ export function ScheduleFormModal({
         ),
       ).slice(0, 20);
       const { windows: _dropWindows, ...restJitter } = draft.jitter;
+      const rawLabel = draft.label.trim() || t("schedules.defaultLabel");
+      const initialLabel = (initialDraft?.label ?? "").trim();
+      const resolvedLabel =
+        asNew && rawLabel === initialLabel
+          ? `${rawLabel}${t("schedules.duplicateSuffix")}`
+          : rawLabel;
       const win: ScheduleDefinition = {
         ...draft,
-        id: draft.id.trim() || `sched-${Date.now().toString(36)}`,
-        label: draft.label.trim() || t("schedules.defaultLabel"),
+        id: asNew
+          ? `sched-${Date.now().toString(36)}`
+          : draft.id.trim() || `sched-${Date.now().toString(36)}`,
+        label: resolvedLabel,
         tags: parsedTags.length > 0 ? parsedTags : undefined,
         scheduleType,
         targetKind,
@@ -360,7 +368,9 @@ export function ScheduleFormModal({
             : restJitter,
       };
       await api.saveSchedule(win);
-      pushToast(t("schedules.savedToast"), { tone: "success" });
+      pushToast(asNew ? t("schedules.savedAsNewToast") : t("schedules.savedToast"), {
+        tone: "success",
+      });
       onClose();
       await onSaved();
     } catch (err) {
@@ -383,70 +393,66 @@ export function ScheduleFormModal({
         if (!savingWindow) onClose();
       }}
       footer={
-        <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow()}>
-          {savingWindow ? t("common.saving") : t("common.save")}
-        </Button>
+        <>
+          {editing && (
+            <Button disabled={savingWindow} onClick={() => void saveWindow(true)}>
+              {t("schedules.saveAsNewBtn")}
+            </Button>
+          )}
+          <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow(false)}>
+            {savingWindow ? t("common.saving") : t("common.save")}
+          </Button>
+        </>
       }
     >
       {draft && (
         <div className="pl-flex-col pl-gap-3-5">
-          {/* 计划名称 */}
-          <label className="pl-field">
-            <span className="pl-label">{t("schedules.fieldName")}</span>
-            <input
-              className="pl-input"
-              value={draft.label}
-              onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-              placeholder={t("schedules.fieldNamePlaceholder")}
-            />
-          </label>
-
-          {/* 运行目标：实体设备 / 无设备 (Headless)；纯无头模式下仅在编辑遗留设备计划时展示切换 */}
-          {(!isHeadlessMode || (editing && (draft.targetKind ?? "device") === "device")) && (
-            <div className="pl-between pl-gap-2">
-              <span className="pl-label pl-text-primary pl-font-semibold">
-                {t("schedules.targetTypeLabel")}
-              </span>
-              <SegmentedControl<TargetKind>
-                value={draft.targetKind ?? "device"}
-                ariaLabel={t("schedules.targetTypeLabel")}
-                onChange={(nextTarget) => {
-                  const nextTargetIds =
-                    nextTarget === "headless"
-                      ? []
-                      : draft.targetIds.length > 0
-                        ? draft.targetIds
-                        : devices.filter((d) => d.enabled).map((d) => d.deviceId);
-                  const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
-                  const nextSteps = draft.steps.filter((id) =>
-                    isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
-                  );
-                  const removedCount = draft.steps.length - nextSteps.length;
-                  if (removedCount > 0) {
-                    pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), {
-                      tone: "info",
-                    });
-                  }
-                  const nextTaskTimeoutSeconds =
-                    !editing && nextTarget === "headless" && draft.taskTimeoutSeconds === 1800
-                      ? 300
-                      : !editing && nextTarget === "device" && draft.taskTimeoutSeconds === 300
-                        ? 1800
-                        : draft.taskTimeoutSeconds;
-                  setDraft({
-                    ...draft,
-                    targetKind: nextTarget,
-                    targetIds: nextTargetIds,
-                    steps: nextSteps,
-                    taskTimeoutSeconds: nextTaskTimeoutSeconds,
-                    ...(nextTarget === "device" ? { recovery: undefined } : {}),
-                  });
-                }}
-                options={[
-                  { value: "device", label: t("schedules.targetDevice") },
-                  { value: "headless", label: t("schedules.targetHeadless") },
-                ]}
+          {/* 基础信息：计划名称 + 分组标签同行排布 */}
+          <div className="pl-schedule-form-basics">
+            <label className="pl-field">
+              <span className="pl-label">{t("schedules.fieldName")}</span>
+              <input
+                className="pl-input"
+                value={draft.label}
+                onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+                placeholder={t("schedules.fieldNamePlaceholder")}
               />
+            </label>
+
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.fieldTags")}</span>
+              <input
+                className="pl-input"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder={t("schedules.fieldTagsPlaceholder")}
+              />
+            </div>
+          </div>
+
+          {existingTags.length > 0 && (
+            <div className="pl-row pl-flex-wrap pl-gap-1-5" style={{ marginTop: -6 }}>
+              {existingTags.map((tag) => {
+                const currentList = tagsInput
+                  .split(/[,，]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const active = currentList.includes(tag);
+                return (
+                  <FilterChip
+                    key={tag}
+                    active={active}
+                    onClick={() => {
+                      const next = active
+                        ? currentList.filter((item) => item !== tag)
+                        : [...currentList, tag];
+                      setTagsInput(next.join(", "));
+                    }}
+                  >
+                    #{tag}
+                  </FilterChip>
+                );
+              })}
             </div>
           )}
 
@@ -469,88 +475,137 @@ export function ScheduleFormModal({
             )}
           </div>
 
-          {/* 执行设备（仅实体设备模式展示） */}
-          {!isHeadlessMode && (draft.targetKind ?? "device") === "device" && devices.length > 0 && (
-            <div ref={devicesRef} className="pl-field">
-              <span className="pl-label">{t("schedules.fieldDevices")}</span>
-              <div className="pl-row pl-flex-wrap">
-                {devices.map((dev) => (
-                  <FilterChip
-                    key={dev.deviceId}
-                    active={draft.targetIds.includes(dev.deviceId)}
-                    title={`${dev.name} · ${formatPlatform(dev.platform)}`}
-                    onClick={() => {
-                      if (formError?.field === "devices") setFormError(null);
-                      toggleDraftDevice(dev.deviceId);
-                    }}
-                  >
-                    {dev.name}
-                  </FilterChip>
-                ))}
+          {/* 运行目标与脚本任务区：左对齐底边线 Tab 切换目标，下方承接设备与脚本队列 */}
+          <div className="pl-flex-col pl-gap-3">
+            {(!isHeadlessMode || (editing && (draft.targetKind ?? "device") === "device")) && (
+              <div
+                className="pl-schedule-target-tabs"
+                role="tablist"
+                aria-label={t("schedules.targetTypeLabel")}
+              >
+                {(
+                  [
+                    {
+                      value: "device" as const,
+                      label: t("schedules.targetDevice"),
+                      icon: Smartphone,
+                    },
+                    {
+                      value: "headless" as const,
+                      label: t("schedules.targetHeadless"),
+                      icon: Server,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = (draft.targetKind ?? "device") === tab.value;
+                  const Icon = tab.icon;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-active={active ? "true" : undefined}
+                      className="pl-schedule-trigger-tab"
+                      onClick={() => {
+                        const nextTarget: TargetKind = tab.value;
+                        if ((draft.targetKind ?? "device") === nextTarget) return;
+                        const nextTargetIds =
+                          nextTarget === "headless"
+                            ? []
+                            : draft.targetIds.length > 0
+                              ? draft.targetIds
+                              : devices.filter((d) => d.enabled).map((d) => d.deviceId);
+                        const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
+                        const nextSteps = draft.steps.filter((id) =>
+                          isTargetOptionCompatible(
+                            targetOptionMap.get(id),
+                            nextTarget,
+                            nextPlatforms,
+                          ),
+                        );
+                        const removedCount = draft.steps.length - nextSteps.length;
+                        if (removedCount > 0) {
+                          pushToast(
+                            t("schedules.removedIncompatibleSteps", { count: removedCount }),
+                            { tone: "info" },
+                          );
+                        }
+                        const nextTaskTimeoutSeconds =
+                          !editing && nextTarget === "headless" && draft.taskTimeoutSeconds === 1800
+                            ? 300
+                            : !editing &&
+                                nextTarget === "device" &&
+                                draft.taskTimeoutSeconds === 300
+                              ? 1800
+                              : draft.taskTimeoutSeconds;
+                        setDraft({
+                          ...draft,
+                          targetKind: nextTarget,
+                          targetIds: nextTargetIds,
+                          steps: nextSteps,
+                          taskTimeoutSeconds: nextTaskTimeoutSeconds,
+                          ...(nextTarget === "device" ? { recovery: undefined } : {}),
+                        });
+                      }}
+                    >
+                      <Icon size={13} aria-hidden="true" />
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
-              {formError?.field === "devices" && (
+            )}
+
+            {/* 执行设备（仅实体设备模式展示） */}
+            {!isHeadlessMode &&
+              (draft.targetKind ?? "device") === "device" &&
+              devices.length > 0 && (
+                <div ref={devicesRef} className="pl-field">
+                  <span className="pl-label">{t("schedules.fieldDevices")}</span>
+                  <div className="pl-row pl-flex-wrap">
+                    {devices.map((dev) => (
+                      <FilterChip
+                        key={dev.deviceId}
+                        active={draft.targetIds.includes(dev.deviceId)}
+                        title={`${dev.name} · ${formatPlatform(dev.platform)}`}
+                        onClick={() => {
+                          if (formError?.field === "devices") setFormError(null);
+                          toggleDraftDevice(dev.deviceId);
+                        }}
+                      >
+                        {dev.name}
+                      </FilterChip>
+                    ))}
+                  </div>
+                  {formError?.field === "devices" && (
+                    <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
+                      {formError.message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
+            <div ref={stepsRef}>
+              <ScheduleScriptPicker
+                key={`picker-${sessionKey}`}
+                steps={draft.steps}
+                targetKind={draft.targetKind ?? "device"}
+                availableTargetOptions={availableTargetOptions}
+                targetOptionMap={targetOptionMap}
+                selectedDevicePlatforms={selectedDevicePlatforms}
+                onChangeSteps={(nextSteps) => {
+                  if (formError?.field === "steps") setFormError(null);
+                  setDraft({ ...draft, steps: nextSteps });
+                }}
+              />
+              {formError?.field === "steps" && (
                 <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
                   {formError.message}
                 </div>
               )}
             </div>
-          )}
-
-          {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
-          <div ref={stepsRef}>
-            <ScheduleScriptPicker
-              key={`picker-${sessionKey}`}
-              steps={draft.steps}
-              targetKind={draft.targetKind ?? "device"}
-              availableTargetOptions={availableTargetOptions}
-              targetOptionMap={targetOptionMap}
-              selectedDevicePlatforms={selectedDevicePlatforms}
-              onChangeSteps={(nextSteps) => {
-                if (formError?.field === "steps") setFormError(null);
-                setDraft({ ...draft, steps: nextSteps });
-              }}
-            />
-            {formError?.field === "steps" && (
-              <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
-                {formError.message}
-              </div>
-            )}
-          </div>
-
-          {/* 分组标签（可选） */}
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.fieldTags")}</span>
-            <input
-              className="pl-input"
-              value={tagsInput}
-              onChange={(e) => setTagsInput(e.target.value)}
-              placeholder={t("schedules.fieldTagsPlaceholder")}
-            />
-            {existingTags.length > 0 && (
-              <div className="pl-row pl-flex-wrap pl-gap-1-5 pl-mt-1">
-                {existingTags.map((tag) => {
-                  const currentList = tagsInput
-                    .split(/[,，]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  const active = currentList.includes(tag);
-                  return (
-                    <FilterChip
-                      key={tag}
-                      active={active}
-                      onClick={() => {
-                        const next = active
-                          ? currentList.filter((item) => item !== tag)
-                          : [...currentList, tag];
-                        setTagsInput(next.join(", "));
-                      }}
-                    >
-                      #{tag}
-                    </FilterChip>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           {/* 多账号脚本自动识别提示（仅当所选脚本声明了 manifest.accountEnv 时展示，普通脚本零噪音） */}
@@ -650,7 +705,7 @@ export function ScheduleFormModal({
 
           {/* 异常时真机接管恢复（仅完整模式展示） */}
           {!isHeadlessMode && (draft.targetKind ?? "device") === "headless" && (
-            <div ref={recoveryRef} className="pl-schedule-trigger-box">
+            <div ref={recoveryRef} className="pl-schedule-recovery-box">
               <div className="pl-between pl-gap-3 pl-items-center">
                 <div className="pl-min-w-0 pl-flex-1">
                   <div className="pl-text-base pl-font-semibold">

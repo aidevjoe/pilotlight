@@ -14,6 +14,7 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  SearchInput,
   Skeleton,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -432,28 +433,16 @@ export function HistoryPage() {
 
   return (
     <>
-      <PageHeader
-        title={t("history.title")}
-        subtitle={t("history.subtitle")}
-        actions={
-          runs.length > 0 ? (
-            <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
-              <Trash2 size={14} /> {t("history.clearBtn")}
-            </Button>
-          ) : undefined
-        }
-      />
+      <PageHeader title={t("history.title")} subtitle={t("history.subtitle")} />
 
       <Card>
         <div className="pl-filter-bar">
-          <input
-            type="search"
-            className="pl-input"
+          <SearchInput
             style={{ flex: 1, minWidth: 180 }}
-            aria-label={t("history.searchAria")}
+            ariaLabel={t("history.searchAria")}
             placeholder={t("history.searchPlaceholder")}
             value={runSearch}
-            onChange={(e) => setRunSearch(e.target.value)}
+            onChange={setRunSearch}
           />
           <select
             className="pl-select"
@@ -492,8 +481,17 @@ export function HistoryPage() {
       <Card
         title={t("history.cardTitle", { count: filteredRuns.length })}
         action={
-          runs.length >= 80 ? (
-            <span className="muted pl-text-xs">{t("history.latestLimitHint", { limit: 80 })}</span>
+          !loading && runs.length > 0 ? (
+            <div className="pl-row pl-gap-2 pl-items-center">
+              {runs.length >= 80 && (
+                <span className="muted pl-text-xs">
+                  {t("history.latestLimitHint", { limit: 80 })}
+                </span>
+              )}
+              <Button size="sm" variant="danger" onClick={() => setConfirmClearOpen(true)}>
+                <Trash2 size={12} /> {t("history.clearBtn")}
+              </Button>
+            </div>
           ) : undefined
         }
       >

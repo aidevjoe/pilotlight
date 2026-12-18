@@ -15,7 +15,7 @@ import {
   useLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";
 import { ExecutionQueuePanel } from "../../components/monitor/ExecutionQueuePanel.js";
-import { Card } from "../../components/ui/index.js";
+import { Card, SegmentedControl } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -188,36 +188,32 @@ export function DeviceLogsColumn({
       <Card
         title={
           supportsLogcat ? (
-            <div
-              className="pl-segmented pl-segmented--compact"
-              role="tablist"
-              aria-label={t("devices.logs.tabSwitchAria")}
-            >
-              <button
-                type="button"
-                role="tab"
-                className="pl-segmented-btn"
-                aria-selected={effectiveTab === "run"}
-                data-active={effectiveTab === "run" ? "true" : undefined}
-                onClick={() => onTabChange("run")}
-              >
-                <span className="pl-row pl-gap-1">
-                  <Activity size={13} /> {t("devices.logs.tabRun")}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="pl-segmented-btn"
-                aria-selected={effectiveTab === "logcat"}
-                data-active={effectiveTab === "logcat" ? "true" : undefined}
-                onClick={() => onTabChange("logcat")}
-              >
-                <span className="pl-row pl-gap-1">
-                  <Terminal size={13} /> {t("devices.logs.tabLogcat")}
-                </span>
-              </button>
-            </div>
+            <SegmentedControl
+              compact
+              ariaLabel={t("devices.logs.tabSwitchAria")}
+              value={effectiveTab}
+              onChange={onTabChange}
+              options={[
+                {
+                  value: "run",
+                  label: (
+                    <>
+                      <Activity size={13} />
+                      <span>{t("devices.logs.tabRun")}</span>
+                    </>
+                  ),
+                },
+                {
+                  value: "logcat",
+                  label: (
+                    <>
+                      <Terminal size={13} />
+                      <span>{t("devices.logs.tabLogcat")}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
           ) : (
             <span className="pl-row pl-flex-wrap pl-gap-1-5">
               <Activity size={15} />

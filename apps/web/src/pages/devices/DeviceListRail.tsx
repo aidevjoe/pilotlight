@@ -1,8 +1,8 @@
 import type { HumanInterventionEvent } from "@pilot/contracts";
-import { Edit3, Play, Plus, SlidersHorizontal, Smartphone, Square, X } from "lucide-react";
+import { Pencil, Play, Plus, SlidersHorizontal, Smartphone, Square, X } from "lucide-react";
 import { type KeyboardEvent, useMemo, useState } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
-import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
+import { Badge, Button, Card, EmptyState, SearchInput } from "../../components/ui/index.js";
 import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatActiveRunLabel, formatPlatform } from "../../lib/labels.js";
@@ -91,10 +91,12 @@ export function DeviceListRail({
           <Button
             size="sm"
             variant={devices.length === 0 ? "primary" : "default"}
+            iconOnly
             title={t("devices.list.addTitle")}
+            aria-label={t("devices.list.addTitle")}
             onClick={onAddDevice}
           >
-            <Plus size={12} /> {t("devices.list.addShort")}
+            <Plus size={14} />
           </Button>
         }
       >
@@ -171,7 +173,7 @@ export function DeviceListRail({
                       aria-label={t("devices.list.editAria", { name: dev.name })}
                       onClick={() => onEditDevice(dev)}
                     >
-                      <Edit3 size={13} />
+                      <Pencil size={12} />
                     </Button>
                   </div>
                 </div>
@@ -224,13 +226,13 @@ export function DeviceListRail({
           ) : (
             <>
               {totalQuickRunCount >= 6 && (
-                <input
-                  type="search"
-                  className="pl-input pl-quickrun-filter"
+                <SearchInput
+                  size="xs"
+                  className="pl-quickrun-filter"
                   value={quickRunFilter}
-                  onChange={(e) => setQuickRunFilter(e.target.value)}
+                  onChange={setQuickRunFilter}
                   placeholder={t("devices.quickRun.filterPlaceholder")}
-                  aria-label={t("devices.quickRun.filterPlaceholder")}
+                  ariaLabel={t("devices.quickRun.filterPlaceholder")}
                 />
               )}
               {filteredQuickRunGroups.length === 0 ? (
@@ -279,32 +281,32 @@ export function DeviceListRail({
                               {hasScriptParams(item.schema) && (
                                 <Button
                                   size="sm"
-                                  className="pl-quickrun-icon-btn"
+                                  iconOnly
                                   title={t("devices.quickRun.adjustParamsTitle")}
                                   aria-label={t("devices.quickRun.adjustParamsAria", {
                                     name: item.name,
                                   })}
                                   onClick={() => onQuickRun(item, true)}
                                 >
-                                  <SlidersHorizontal size={13} />
+                                  <SlidersHorizontal size={12} />
                                 </Button>
                               )}
                               {st.runningCount > 0 ? (
                                 <Button
                                   size="sm"
                                   variant="danger"
-                                  className="pl-quickrun-icon-btn"
+                                  iconOnly
                                   title={st.stopLabel}
                                   aria-label={`${st.stopLabel} ${item.name}`}
                                   loading={stoppingKey === key}
                                   onClick={() => onStopQuickRuns(key, st.runIds, item.name)}
                                 >
-                                  <Square size={13} />
+                                  <Square size={12} />
                                 </Button>
                               ) : st.queuedCount > 0 ? (
                                 <Button
                                   size="sm"
-                                  className="pl-quickrun-icon-btn"
+                                  iconOnly
                                   title={t("devices.quickRun.removeFromQueueTitle")}
                                   aria-label={`${st.cancelQueueLabel} ${item.name}`}
                                   loading={stoppingKey === key}
@@ -312,19 +314,18 @@ export function DeviceListRail({
                                     onStopQuickRuns(key, st.queuedRunIds, item.name, true)
                                   }
                                 >
-                                  <X size={13} />
+                                  <X size={12} />
                                 </Button>
                               ) : (
                                 <Button
                                   size="sm"
-                                  variant="primary"
-                                  className="pl-quickrun-icon-btn"
+                                  iconOnly
                                   title={st.label}
                                   aria-label={`${st.label} ${item.name}`}
                                   disabled={st.busy}
                                   onClick={() => onQuickRun(item)}
                                 >
-                                  <Play size={13} />
+                                  <Play size={12} />
                                 </Button>
                               )}
                             </div>

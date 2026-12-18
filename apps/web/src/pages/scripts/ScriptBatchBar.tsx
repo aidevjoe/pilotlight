@@ -10,7 +10,6 @@ export interface ScriptBatchBarProps {
   canRun: boolean;
   targetMetaMap: Map<string, { label: string; platforms?: ScriptPlatformItem[]; enabled: boolean }>;
   onOrderModeChange: (mode: "fixed" | "random") => void;
-  onClear: () => void;
   onSaveAsSchedule: () => void;
   onLaunch: () => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
@@ -24,7 +23,6 @@ export function ScriptBatchBar({
   canRun,
   targetMetaMap,
   onOrderModeChange,
-  onClear,
   onSaveAsSchedule,
   onLaunch,
   onReorder,
@@ -51,9 +49,6 @@ export function ScriptBatchBar({
         </div>
 
         <div className="pl-row pl-flex-wrap">
-          <Button size="sm" onClick={onClear}>
-            {t("scripts.batch.clearSelection")}
-          </Button>
           <Button size="sm" onClick={onSaveAsSchedule}>
             <CalendarPlus size={13} /> {t("scripts.batch.saveAsSchedule")}
           </Button>

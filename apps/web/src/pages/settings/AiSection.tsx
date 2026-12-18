@@ -10,18 +10,17 @@ import {
   type AiRoutingConfig,
   type AiTier,
   type AiUsageSummary,
+  type AiUsageWindowKey,
   DEFAULT_AI_ROUTING_CONFIG,
 } from "@pilot/contracts";
 import {
   Activity,
-  Brain,
   CheckCircle2,
   Download,
   Eye,
   Pencil,
-  Play,
+  PlugZap,
   Plus,
-  RefreshCw,
   Save,
   Search,
   ShieldAlert,
@@ -29,13 +28,14 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
   Card,
   ConfirmDialog,
   EmptyState,
+  EntityActionBar,
   ErrorState,
   FieldError,
   FilterChip,
@@ -323,10 +323,11 @@ export function AiSection() {
     tiers: [],
   });
   const [usage, setUsage] = useState<AiUsageSummary | null>(null);
+  const [usageWindow, setUsageWindow] = useState<AiUsageWindowKey>("allTime");
+  const usageReqSeq = useRef(0);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [savingRouting, setSavingRouting] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
 
@@ -343,12 +344,31 @@ export function AiSection() {
   const [savingForm, setSavingForm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AiProviderPublicView | null>(null);
 
+  const handleSelectUsageWindow = useCallback(
+    async (nextWindow: AiUsageWindowKey) => {
+      setUsageWindow(nextWindow);
+      const reqId = ++usageReqSeq.current;
+      try {
+        const res = await api.getAiUsage(nextWindow);
+        if (reqId === usageReqSeq.current) {
+          setUsage(res.usage);
+        }
+      } catch (err) {
+        if (reqId === usageReqSeq.current) {
+          pushToast(t("settings.ai.loadFailed"), {
+            tone: "danger",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    },
+    [pushToast, t],
+  );
+
   const loadAll = useCallback(
     async (opts?: { silent?: boolean }) => {
       setLoadError(null);
-      if (opts?.silent) {
-        setRefreshing(true);
-      } else {
+      if (!opts?.silent) {
         setLoading(true);
       }
       try {
@@ -359,6 +379,7 @@ export function AiSection() {
         setCapabilities(res.capabilities);
         if (res.usage) {
           setUsage(res.usage);
+          setUsageWindow(res.usage.window ?? "allTime");
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -369,7 +390,6 @@ export function AiSection() {
         });
       } finally {
         setLoading(false);
-        setRefreshing(false);
       }
     },
     [pushToast, t],
@@ -694,30 +714,11 @@ export function AiSection() {
     }));
   };
 
-  const handleToggleProviderEnabled = async (item: AiProviderPublicView, next: boolean) => {
-    const key = `provider:${item.providerId}`;
-    setTogglingKey(key);
-    try {
-      const res = await api.updateAiProvider(item.providerId, { enabled: next });
-      const nextProviders = providers.map((p) => (p.providerId === item.providerId ? res.item : p));
-      setProviders(nextProviders);
-      syncRoutingAfterMutation(nextProviders, res.routing);
-      setCapabilities(res.capabilities);
-    } catch (err) {
-      pushToast(t("settings.ai.providerSaveFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setTogglingKey(null);
-    }
-  };
-
   const handleToggleModelEnabled = async (
     provider: AiProviderPublicView,
     model: AiProviderModelPublicView,
-    next: boolean,
   ) => {
+    const nextActive = !(provider.enabled && model.enabled);
     const key = `model:${model.id}`;
     setTogglingKey(key);
     try {
@@ -730,9 +731,12 @@ export function AiSection() {
         reasoningMode: m.reasoningMode,
         priority: m.priority,
         ...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
-        enabled: m.id === model.id ? next : m.enabled,
+        enabled: m.id === model.id ? nextActive : provider.enabled ? m.enabled : false,
       }));
-      const res = await api.updateAiProvider(provider.providerId, { models: nextModels });
+      const res = await api.updateAiProvider(provider.providerId, {
+        ...(nextActive && !provider.enabled ? { enabled: true } : {}),
+        models: nextModels,
+      });
       const nextProviders = providers.map((p) =>
         p.providerId === provider.providerId ? res.item : p,
       );
@@ -854,19 +858,15 @@ export function AiSection() {
       <Card
         title={t("settings.ai.providersCardTitle")}
         action={
-          <div className="pl-row pl-gap-1-5">
-            <Button
-              size="sm"
-              disabled={refreshing || loading}
-              onClick={() => void loadAll({ silent: true })}
-            >
-              <RefreshCw size={12} className={refreshing ? "pl-spin" : undefined} />{" "}
-              {t("common.refresh")}
-            </Button>
-            <Button size="sm" variant="primary" onClick={openCreateModal}>
-              <Plus size={13} /> {t("settings.ai.addProvider")}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            iconOnly
+            title={t("settings.ai.addProvider")}
+            aria-label={t("settings.ai.addProvider")}
+            onClick={openCreateModal}
+          >
+            <Plus size={14} />
+          </Button>
         }
       >
         {loading ? (
@@ -890,112 +890,104 @@ export function AiSection() {
         ) : (
           <div className="pl-flex-col pl-gap-3">
             {providers.map((item) => {
-              const isTogglingProvider = togglingKey === `provider:${item.providerId}`;
+              const hasActiveModel = item.enabled && item.models.some((m) => m.enabled);
               return (
                 <div
                   key={item.providerId}
                   className="pl-ai-provider-card"
-                  data-disabled={!item.enabled}
+                  data-disabled={!hasActiveModel || undefined}
                 >
                   {/* Provider 头部：名称、域名与操作 */}
                   <div className="pl-ai-provider-head">
-                    <div className="pl-ai-provider-title-row">
+                    <div className="pl-ai-provider-title-row pl-disabled-dim">
                       <span className="pl-font-semibold pl-text-base">{item.name}</span>
                       <span className="mono pl-ai-endpoint" title={item.baseUrl}>
                         {formatProviderHost(item.baseUrl)}
                       </span>
-                      {!item.enabled && (
-                        <Badge tone="warn">{t("settings.ai.providerDisabledBadge")}</Badge>
-                      )}
                     </div>
 
-                    <div className="pl-row pl-gap-1-5 pl-shrink-0">
-                      <Button size="sm" onClick={() => openEditModal(item)}>
-                        <Pencil size={12} /> {t("common.edit")}
+                    <div className="pl-entity-actions-btns">
+                      <Button
+                        size="sm"
+                        iconOnly
+                        title={t("common.edit")}
+                        aria-label={t("common.edit")}
+                        onClick={() => openEditModal(item)}
+                      >
+                        <Pencil size={12} />
                       </Button>
                       <Button
                         size="sm"
                         variant="danger"
                         iconOnly
+                        title={t("common.delete")}
                         aria-label={t("common.delete")}
                         onClick={() => setDeleteTarget(item)}
                       >
                         <Trash2 size={12} />
                       </Button>
-                      <ToggleSwitch
-                        checked={item.enabled}
-                        disabled={isTogglingProvider}
-                        ariaLabel={t("settings.ai.toggleEnabledAria", { name: item.name })}
-                        onChange={(next) => void handleToggleProviderEnabled(item, next)}
-                      />
                     </div>
                   </div>
 
-                  {/* 子模型列表 */}
-                  <div className="pl-ai-model-list">
-                    {item.models.map((m) => {
-                      const isTogglingModel = togglingKey === `model:${m.id}`;
-                      return (
-                        <div
-                          key={m.id}
-                          className="pl-ai-model-row"
-                          data-disabled={!(item.enabled && m.enabled)}
-                        >
-                          <div className="pl-ai-model-main">
-                            <code className="mono pl-text-sm pl-font-semibold">{m.model}</code>
-                            {m.label && <span className="muted pl-text-xs">({m.label})</span>}
-                            {m.lastTestOk === false && (
-                              <span
-                                className="pl-ai-model-test-status"
-                                data-ok="false"
-                                title={
-                                  m.lastTestError ??
-                                  (m.lastTestAt ? formatDateTime(m.lastTestAt) : undefined)
-                                }
-                              >
-                                <ShieldAlert size={12} />
-                                <span>{t("settings.ai.lastTestFailed")}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="pl-ai-model-badges">
-                            {m.supportsVision && (
-                              <Badge tone="info">
-                                <Eye size={11} style={{ marginRight: 3 }} />
-                                {t("settings.ai.badgeVisionShort")}
-                              </Badge>
-                            )}
-                            <span className="pl-ai-tier-badge">
-                              <Badge tone="neutral">{t(TIER_SHORT_LABEL_KEY[m.tier])}</Badge>
-                            </span>
-                            {m.reasoningMode !== "auto" && (
-                              <Badge tone={m.reasoningMode === "thinking" ? "info" : "neutral"}>
-                                <Brain size={11} style={{ marginRight: 3 }} />
-                                {m.reasoningMode === "thinking"
-                                  ? t("settings.ai.badgeThinking")
-                                  : t("settings.ai.badgeNoThinking")}
-                              </Badge>
-                            )}
-                            {m.priority !== 100 && (
-                              <span className="muted mono tabular pl-text-xs">#{m.priority}</span>
-                            )}
-                          </div>
-
-                          <ToggleSwitch
-                            checked={m.enabled}
+                  {/* 子模型可点击启停标签组 */}
+                  {item.models.length > 0 && (
+                    <div className="pl-ai-model-chips">
+                      {item.models.map((m) => {
+                        const modelActive = item.enabled && m.enabled;
+                        const isTogglingModel = togglingKey === `model:${m.id}`;
+                        const tooltipParts: string[] = [t(TIER_SHORT_LABEL_KEY[m.tier])];
+                        if (m.supportsVision) tooltipParts.push(t("settings.ai.badgeVision"));
+                        if (m.reasoningMode === "thinking") {
+                          tooltipParts.push(t("settings.ai.badgeThinking"));
+                        } else if (m.reasoningMode === "no_thinking") {
+                          tooltipParts.push(t("settings.ai.badgeNoThinking"));
+                        }
+                        if (m.priority !== 100) tooltipParts.push(`#${m.priority}`);
+                        if (!modelActive) {
+                          tooltipParts.push(t("settings.ai.providerDisabledBadge"));
+                        }
+                        if (m.lastTestOk === false) {
+                          tooltipParts.push(
+                            m.lastTestError ??
+                              (m.lastTestAt
+                                ? `${t("settings.ai.lastTestFailed")} (${formatDateTime(m.lastTestAt)})`
+                                : t("settings.ai.lastTestFailed")),
+                          );
+                        }
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="pl-ai-model-chip"
+                            aria-pressed={modelActive}
+                            aria-label={t("settings.ai.toggleEnabledAria", { name: m.model })}
                             disabled={isTogglingModel}
-                            ariaLabel={t("settings.ai.toggleEnabledAria", { name: m.model })}
-                            onChange={(next) => void handleToggleModelEnabled(item, m, next)}
-                          />
-
-                          {m.lastTestOk === false && m.lastTestError && (
-                            <div className="pl-ai-model-error">{m.lastTestError}</div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                            data-error={m.lastTestOk === false ? "true" : undefined}
+                            title={tooltipParts.join(" · ")}
+                            onClick={() => void handleToggleModelEnabled(item, m)}
+                          >
+                            <span
+                              className="pl-ai-model-dot"
+                              data-active={modelActive ? "true" : "false"}
+                              aria-hidden="true"
+                            />
+                            <code className="mono pl-ai-model-chip-name">{m.model}</code>
+                            {m.label && <span className="muted pl-text-xs">({m.label})</span>}
+                            {m.supportsVision && (
+                              <Eye size={12} className="pl-ai-model-chip-icon" aria-hidden="true" />
+                            )}
+                            {m.lastTestOk === false && (
+                              <ShieldAlert
+                                size={12}
+                                className="pl-ai-model-chip-err"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1006,112 +998,167 @@ export function AiSection() {
       {/* Token 用量统计 */}
       <Card
         title={t("settings.ai.usageCardTitle")}
-        action={<Activity size={15} style={{ color: "var(--text-muted)" }} />}
+        action={
+          <div className="pl-row pl-gap-2">
+            {usage?.sinceDate && (
+              <span className="muted mono pl-text-xs">
+                {t("settings.ai.usageSince", { date: usage.sinceDate })}
+              </span>
+            )}
+            <Activity size={15} style={{ color: "var(--text-muted)" }} />
+          </div>
+        }
       >
         {!usage || usage.allTime.calls === 0 ? (
           <div className="muted" style={{ fontSize: "var(--text-sm)", padding: "6px 0" }}>
             {t("settings.ai.usageEmpty")}
           </div>
         ) : (
-          <div className="pl-flex-col pl-gap-3-5">
-            <div className="pl-grid pl-grid-3 pl-gap-2-5">
-              {(
-                [
-                  [t("settings.ai.usageToday"), usage.today],
-                  [t("settings.ai.usage7d"), usage.last7d],
-                  [t("settings.ai.usageAllTime"), usage.allTime],
-                ] as const
-              ).map(([label, win]) => (
-                <div
-                  key={label}
-                  style={{
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: "var(--radius-md)",
-                    padding: "10px 12px",
-                    background: "var(--bg-elevated)",
-                  }}
-                >
-                  <div className="muted pl-text-xs">{label}</div>
-                  <div
-                    className="mono tabular"
-                    style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 4 }}
-                  >
-                    {formatTokenCount(win.totalTokens)} tok
-                  </div>
-                  <div className="muted mono tabular pl-text-xs pl-mt-0-5">
-                    {t("settings.ai.usageCalls", {
-                      calls: win.calls,
-                      failed: Math.max(0, win.calls - win.okCalls),
-                    })}
-                  </div>
+          (() => {
+            const usageWindows = [
+              { key: "today" as const, label: t("settings.ai.usageToday"), stats: usage.today },
+              { key: "last7d" as const, label: t("settings.ai.usage7d"), stats: usage.last7d },
+              { key: "last30d" as const, label: t("settings.ai.usage30d"), stats: usage.last30d },
+              {
+                key: "allTime" as const,
+                label: t("settings.ai.usageAllTime"),
+                stats: usage.allTime,
+              },
+            ];
+            const activeWindowItem =
+              usageWindows.find((item) => item.key === usageWindow) ?? usageWindows[3];
+            const activeWindowLabel = activeWindowItem?.label ?? t("settings.ai.usageAllTime");
+            const activeWindowStats = activeWindowItem?.stats ?? usage.allTime;
+            return (
+              <div className="pl-flex-col pl-gap-3-5">
+                <div className="pl-ai-usage-grid">
+                  {usageWindows.map(({ key, label, stats }) => {
+                    const failed = Math.max(0, stats.calls - stats.okCalls);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="pl-ai-usage-card"
+                        aria-pressed={usageWindow === key}
+                        title={t("settings.ai.usageInOut", {
+                          in: formatTokenCount(stats.promptTokens),
+                          out: formatTokenCount(stats.completionTokens),
+                        })}
+                        onClick={() => void handleSelectUsageWindow(key)}
+                      >
+                        <div className="pl-ai-usage-card-head">
+                          <span className="muted pl-text-xs pl-ai-usage-card-label">{label}</span>
+                          <span className="mono tabular pl-ai-usage-card-calls">
+                            {t("settings.ai.usageCallsShort", { count: stats.calls })}
+                            {failed > 0 && (
+                              <span className="pl-ai-usage-card-failed">
+                                {" · "}
+                                {t("settings.ai.usageFailedShort", { count: failed })}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="mono tabular pl-ai-usage-card-value">
+                          <span>{formatTokenCount(stats.totalTokens)}</span>
+                          <span className="pl-ai-usage-card-unit">tok</span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
 
-            {usage.byProvider.length > 0 && (
-              <div>
-                <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.usageByProvider")}</div>
-                <div className="pl-flex-col pl-gap-1">
-                  {usage.byProvider.slice(0, 5).map((row) => (
-                    <div
-                      key={`${row.providerId}:${row.model}`}
-                      className="pl-between"
-                      style={{
-                        fontSize: "var(--text-xs)",
-                        padding: "4px 8px",
-                        borderRadius: "var(--radius-sm)",
-                        background: "var(--bg-elevated)",
-                      }}
-                    >
-                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
-                        <span className="pl-font-medium">{row.providerName}</span>
-                        <code className="mono muted">{row.model}</code>
+                {usage.byProvider.length === 0 && usage.byScript.length === 0 ? (
+                  <div className="muted pl-text-xs">{t("settings.ai.usageWindowEmpty")}</div>
+                ) : (
+                  <>
+                    {usage.byProvider.length > 0 && (
+                      <div>
+                        <div className="pl-between pl-gap-2 pl-mb-1-5">
+                          <span className="muted pl-text-xs">
+                            {t("settings.ai.usageByProvider")} · {activeWindowLabel}
+                          </span>
+                          <span className="muted mono tabular pl-text-xs">
+                            {t("settings.ai.usageInOut", {
+                              in: formatTokenCount(activeWindowStats.promptTokens),
+                              out: formatTokenCount(activeWindowStats.completionTokens),
+                            })}
+                          </span>
+                        </div>
+                        <div className="pl-flex-col pl-gap-1">
+                          {usage.byProvider.slice(0, 5).map((row) => (
+                            <div
+                              key={`${row.providerId}:${row.model}`}
+                              className="pl-between"
+                              title={t("settings.ai.usageInOut", {
+                                in: formatTokenCount(row.promptTokens),
+                                out: formatTokenCount(row.completionTokens),
+                              })}
+                              style={{
+                                fontSize: "var(--text-xs)",
+                                padding: "4px 8px",
+                                borderRadius: "var(--radius-sm)",
+                                background: "var(--bg-elevated)",
+                              }}
+                            >
+                              <div className="pl-row pl-gap-1-5 pl-min-w-0">
+                                <span className="pl-font-medium">{row.providerName}</span>
+                                <code className="mono muted">{row.model}</code>
+                              </div>
+                              <span className="mono tabular muted">
+                                {formatTokenCount(row.totalTokens)} tok ·{" "}
+                                {t("settings.ai.usageRowCalls", { count: row.calls })}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <span className="mono tabular muted">
-                        {formatTokenCount(row.totalTokens)} tok ·{" "}
-                        {t("settings.ai.usageRowCalls", { count: row.calls })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                    )}
 
-            {usage.byScript.length > 0 && (
-              <div>
-                <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.usageByScript")}</div>
-                <div className="pl-flex-col pl-gap-1">
-                  {usage.byScript.slice(0, 5).map((row) => (
-                    <div
-                      key={row.scriptId}
-                      className="pl-between"
-                      style={{
-                        fontSize: "var(--text-xs)",
-                        padding: "4px 8px",
-                        borderRadius: "var(--radius-sm)",
-                        background: "var(--bg-elevated)",
-                      }}
-                    >
-                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
-                        {row.scriptName && row.scriptName !== row.scriptId ? (
-                          <>
-                            <span className="pl-font-medium">{row.scriptName}</span>
-                            <code className="mono muted">{row.scriptId}</code>
-                          </>
-                        ) : (
-                          <code className="mono">{row.scriptId}</code>
-                        )}
+                    {usage.byScript.length > 0 && (
+                      <div>
+                        <div className="muted pl-text-xs pl-mb-1-5">
+                          {t("settings.ai.usageByScript")} · {activeWindowLabel}
+                        </div>
+                        <div className="pl-flex-col pl-gap-1">
+                          {usage.byScript.slice(0, 5).map((row) => (
+                            <div
+                              key={row.scriptId}
+                              className="pl-between"
+                              title={t("settings.ai.usageInOut", {
+                                in: formatTokenCount(row.promptTokens),
+                                out: formatTokenCount(row.completionTokens),
+                              })}
+                              style={{
+                                fontSize: "var(--text-xs)",
+                                padding: "4px 8px",
+                                borderRadius: "var(--radius-sm)",
+                                background: "var(--bg-elevated)",
+                              }}
+                            >
+                              <div className="pl-row pl-gap-1-5 pl-min-w-0">
+                                {row.scriptName && row.scriptName !== row.scriptId ? (
+                                  <>
+                                    <span className="pl-font-medium">{row.scriptName}</span>
+                                    <code className="mono muted">{row.scriptId}</code>
+                                  </>
+                                ) : (
+                                  <code className="mono">{row.scriptId}</code>
+                                )}
+                              </div>
+                              <span className="mono tabular muted">
+                                {formatTokenCount(row.totalTokens)} tok ·{" "}
+                                {t("settings.ai.usageRowCalls", { count: row.calls })}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <span className="mono tabular muted">
-                        {formatTokenCount(row.totalTokens)} tok ·{" "}
-                        {t("settings.ai.usageRowCalls", { count: row.calls })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                    )}
+                  </>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()
         )}
       </Card>
 
@@ -1121,11 +1168,15 @@ export function AiSection() {
         action={
           <Button
             size="sm"
-            variant="primary"
+            variant={routingDirty ? "accent-soft" : "default"}
+            iconOnly
+            loading={savingRouting}
             disabled={!routingDirty || savingRouting}
+            title={savingRouting ? t("common.saving") : t("settings.ai.saveRouting")}
+            aria-label={savingRouting ? t("common.saving") : t("settings.ai.saveRouting")}
             onClick={() => void handleSaveRouting()}
           >
-            <Save size={12} /> {savingRouting ? t("common.saving") : t("settings.ai.saveRouting")}
+            <Save size={14} />
           </Button>
         }
       >
@@ -1512,6 +1563,7 @@ export function AiSection() {
                   return (
                     <div
                       key={m.model}
+                      data-disabled={!m.enabled || undefined}
                       style={{
                         border: "1px solid var(--border-subtle)",
                         borderRadius: "var(--radius-sm)",
@@ -1523,33 +1575,47 @@ export function AiSection() {
                       }}
                     >
                       <div className="pl-between pl-gap-2 pl-flex-wrap">
-                        <code className="mono pl-text-sm pl-font-semibold">{m.model}</code>
-                        <div className="pl-row pl-gap-1-5">
+                        <code className="mono pl-text-sm pl-font-semibold pl-disabled-dim">
+                          {m.model}
+                        </code>
+                        <EntityActionBar
+                          toggle={
+                            <ToggleSwitch
+                              checked={m.enabled}
+                              ariaLabel={t("settings.ai.toggleEnabledAria", { name: m.model })}
+                              onChange={(next) => updateDraftModel(m.model, { enabled: next })}
+                            />
+                          }
+                        >
                           <Button
                             size="sm"
+                            iconOnly
+                            loading={isTestingThis}
                             disabled={isTestingThis || !form.baseUrl.trim()}
+                            title={
+                              isTestingThis ? t("common.processing") : t("settings.ai.testBtn")
+                            }
+                            aria-label={
+                              isTestingThis ? t("common.processing") : t("settings.ai.testBtn")
+                            }
                             onClick={() => void handleTestDraftModel(m)}
                           >
-                            <Play size={11} />{" "}
-                            {isTestingThis ? t("common.processing") : t("settings.ai.testBtn")}
+                            {!isTestingThis && <PlugZap size={12} />}
                           </Button>
-                          <ToggleSwitch
-                            checked={m.enabled}
-                            ariaLabel={t("settings.ai.toggleEnabledAria", { name: m.model })}
-                            onChange={(next) => updateDraftModel(m.model, { enabled: next })}
-                          />
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="danger"
+                            iconOnly
+                            title={t("common.delete")}
                             aria-label={t("common.delete")}
                             onClick={() => removeDraftModel(m.model)}
                           >
                             <Trash2 size={12} />
                           </Button>
-                        </div>
+                        </EntityActionBar>
                       </div>
 
-                      <div className="pl-grid pl-grid-2 pl-gap-2">
+                      <div className="pl-grid pl-grid-2 pl-gap-2 pl-disabled-dim">
                         <label className="pl-field">
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldTier")}
@@ -1591,7 +1657,10 @@ export function AiSection() {
                         </label>
                       </div>
 
-                      <div className="pl-grid pl-grid-3" style={{ gap: 8, alignItems: "end" }}>
+                      <div
+                        className="pl-grid pl-grid-3 pl-disabled-dim"
+                        style={{ gap: 8, alignItems: "end" }}
+                      >
                         <label className="pl-field">
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldMaxTokens")}

@@ -35,6 +35,7 @@ import {
   Badge,
   Button,
   FilterChip,
+  SegmentedControl,
   ToggleSwitch,
   useDialogLayer,
   useSheetSwipeDismiss,
@@ -2470,30 +2471,15 @@ export function ScreenToolsModal({
               <div className="pl-screen-tools-panel-foot">
                 <div className="pl-screen-tools-match-target">
                   <span className="muted">{t("devices.template.matchTargetLabel")}</span>
-                  <div
-                    role="toolbar"
-                    className="pl-segmented"
-                    aria-label={t("devices.template.matchTargetLabel")}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={matchTarget === "snapshot"}
-                      className="pl-segmented-btn"
-                      data-active={matchTarget === "snapshot" ? "true" : undefined}
-                      onClick={() => setMatchTarget("snapshot")}
-                    >
-                      {t("devices.template.matchTargetSnapshot")}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={matchTarget === "live"}
-                      className="pl-segmented-btn"
-                      data-active={matchTarget === "live" ? "true" : undefined}
-                      onClick={() => setMatchTarget("live")}
-                    >
-                      {t("devices.template.matchTargetLive")}
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    ariaLabel={t("devices.template.matchTargetLabel")}
+                    value={matchTarget}
+                    onChange={setMatchTarget}
+                    options={[
+                      { value: "snapshot", label: t("devices.template.matchTargetSnapshot") },
+                      { value: "live", label: t("devices.template.matchTargetLive") },
+                    ]}
+                  />
                 </div>
                 <div className="pl-screen-tools-foot-row">
                   <Button

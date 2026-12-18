@@ -102,13 +102,15 @@ export function EditorFileSidebar({
         <Button
           size="sm"
           variant="ghost"
+          iconOnly
           title={t("scripts.editor.newFileTitle")}
+          aria-label={t("scripts.editor.newFileTitle")}
           onClick={() => {
             setAddingFile((v) => !v);
             setFileError(null);
           }}
         >
-          <FolderPlus size={13} /> {t("scripts.editor.newFile")}
+          <FolderPlus size={13} />
         </Button>
       </div>
 

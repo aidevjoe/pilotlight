@@ -38,7 +38,6 @@ export interface FleetBatchPanelProps {
   onClearDeviceFilter?: () => void;
   onOpenMonitor: (runId?: string) => void;
   onOpenDevice: (deviceId: string) => void;
-  onOpenRunForDevice?: (deviceId: string) => void;
   onOpenDevicesPage?: () => void;
   onOpenScriptsPage?: () => void;
   onNotify: (
@@ -75,7 +74,6 @@ export function FleetBatchPanel({
   onClearDeviceFilter,
   onOpenMonitor,
   onOpenDevice,
-  onOpenRunForDevice,
   onOpenDevicesPage,
   onOpenScriptsPage,
   onNotify,
@@ -456,10 +454,6 @@ export function FleetBatchPanel({
               </Button>
             )}
           </div>
-        ) : onOpenDevicesPage ? (
-          <Button size="sm" onClick={onOpenDevicesPage}>
-            {t("fleetBatch.openDevicesPage")}
-          </Button>
         ) : undefined
       }
     >
@@ -622,15 +616,6 @@ export function FleetBatchPanel({
                           <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
                             <Smartphone size={12} /> {t("fleetBatch.cast")}
                           </Button>
-                          {onOpenRunForDevice && (
-                            <Button
-                              size="sm"
-                              variant="default"
-                              onClick={() => onOpenRunForDevice(dev.deviceId)}
-                            >
-                              <Play size={12} /> {t("fleetBatch.goRun")}
-                            </Button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -764,15 +749,6 @@ export function FleetBatchPanel({
                       <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
                         <Smartphone size={12} /> {t("fleetBatch.cast")}
                       </Button>
-                      {onOpenRunForDevice && (
-                        <Button
-                          size="sm"
-                          variant="default"
-                          onClick={() => onOpenRunForDevice(dev.deviceId)}
-                        >
-                          <Play size={12} /> {t("fleetBatch.goRun")}
-                        </Button>
-                      )}
                     </div>
                   </div>
                 </div>

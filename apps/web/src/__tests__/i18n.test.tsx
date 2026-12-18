@@ -106,7 +106,7 @@ describe("i18n", () => {
 
     expect(container.querySelector('[data-testid="locale"]')?.textContent).toBe("zh-CN");
     expect(container.querySelector('[data-testid="title"]')?.textContent).toBe("概览");
-    expect(container.querySelector('[data-testid="param"]')?.textContent).toBe("已选 3 项任务");
+    expect(container.querySelector('[data-testid="param"]')?.textContent).toBe("已选 3 项");
     expect(localStorage.getItem("pilotlight:locale")).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
 

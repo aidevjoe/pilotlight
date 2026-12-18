@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Clock,
   ExternalLink,
+  Moon,
   Pause,
   Play,
   Radio,
@@ -51,6 +52,7 @@ const SMART_SORT_STORAGE_KEY = "pl.wall.smartSort";
 const VALID_INTERVALS = new Set([1000, 1500, 3000]);
 const VALID_SIZES = new Set<WallSizeMode>(["auto", "lg", "md", "sm"]);
 const OFFLINE_RETRY_MS = 15000;
+const SLEEP_POLL_INTERVAL_MS = 20000;
 const MAX_WALL_LIVE_STREAMS = 6;
 
 interface WallGestureItem {
@@ -201,6 +203,7 @@ function DeviceWallTile({
   const [liveReady, setLiveReady] = useState(false);
   const [liveFps, setLiveFps] = useState(0);
   const [liveMountKey, setLiveMountKey] = useState(0);
+  const [isSleeping, setIsSleeping] = useState(false);
   const [gestures, setGestures] = useState<WallGestureItem[]>([]);
   const tileRef = useRef<HTMLDivElement | null>(null);
   const prevUrlRef = useRef<string | null>(null);
@@ -222,6 +225,8 @@ function DeviceWallTile({
   const isBusy = Boolean(runningLabel);
   const cannotAddSync = !synced && (isOffline || isBusy);
   const useLiveStream = liveEligible && inView && !paused && !isOffline && !liveFallback;
+  const shouldPollSleep =
+    inView && !isOffline && !isBusy && !paused && !useLiveStream && !device.scrcpyRunning;
   const { maxWidth: thumbMaxWidth, quality: thumbQuality } = resolveThumbProfile(effectiveSize);
   const isBoosted = !isOffline && (isBusy || synced || hovered);
   const smartIntervalMs = isConnError
@@ -465,6 +470,42 @@ function DeviceWallTile({
       }
     };
   }, []);
+
+  // 轻量检测空闲设备的休眠状态（仅非运行/非离线/非实时流时每 20s 轮询一次，忽略物理熄屏但系统唤醒的状态）
+  useEffect(() => {
+    if (!shouldPollSleep) {
+      setIsSleeping(false);
+      return;
+    }
+    let cancelled = false;
+    const checkSleep = async () => {
+      if (cancelled || document.visibilityState === "hidden") return;
+      try {
+        if (device.platform === "android") {
+          const res = await api.getScreenState(device.deviceId);
+          if (cancelled) return;
+          setIsSleeping(
+            Boolean(
+              res.supported &&
+                (res.isAwake === false || (res.isAwake === undefined && res.awake === false)),
+            ),
+          );
+        } else if (device.platform === "ios") {
+          const res = await api.getSwiptState(device.deviceId);
+          if (cancelled) return;
+          setIsSleeping(Boolean(res.supported && (res.isAwake === false || res.locked === true)));
+        }
+      } catch {
+        // Ignore transient power-state probe errors
+      }
+    };
+    void checkSleep();
+    const timerId = window.setInterval(() => void checkSleep(), SLEEP_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [device.deviceId, device.platform, shouldPollSleep]);
 
   // Track frame freshness to warn on stale frames when polling fails silently
   useEffect(() => {
@@ -748,9 +789,19 @@ function DeviceWallTile({
             </div>
           )}
 
-          <div className="pl-wall-hover-hint">
-            <ExternalLink size={12} /> {t("devices.wall.enterConsole")}
-          </div>
+          {isSleeping && !intervention && !error ? (
+            <div className="pl-wall-sleep-overlay" aria-hidden="true">
+              <span className="pl-wall-sleep-icon">
+                <Moon size={16} />
+              </span>
+              <span className="pl-wall-sleep-title">{t("devices.wall.sleepingTitle")}</span>
+              <span className="pl-wall-sleep-hint">{t("devices.wall.sleepingHint")}</span>
+            </div>
+          ) : (
+            <div className="pl-wall-hover-hint">
+              <ExternalLink size={12} /> {t("devices.wall.enterConsole")}
+            </div>
+          )}
         </button>
 
         {!imgUrl && !isDisabled && (error || isConnError) && !paused && (
@@ -1122,62 +1173,60 @@ export function DeviceWallView({
         </div>
 
         <div className="pl-wall-toolbar-group pl-wall-toolbar-right">
-          <label className="pl-wall-select-wrap" title={t("devices.wall.sizeAria")}>
-            <select
-              className="pl-wall-select"
-              aria-label={t("devices.wall.sizeAria")}
-              value={sizeMode}
-              onChange={(e) => handleSetSizeMode(e.target.value as WallSizeMode)}
-            >
-              <option value="auto">{t("devices.wall.sizeAuto")}</option>
-              <option value="lg">{t("devices.wall.sizeLg")}</option>
-              <option value="md">{t("devices.wall.sizeMd")}</option>
-              <option value="sm">{t("devices.wall.sizeSm")}</option>
-            </select>
-          </label>
+          <select
+            className="pl-select pl-wall-select"
+            title={t("devices.wall.sizeAria")}
+            aria-label={t("devices.wall.sizeAria")}
+            value={sizeMode}
+            onChange={(e) => handleSetSizeMode(e.target.value as WallSizeMode)}
+          >
+            <option value="auto">{t("devices.wall.sizeAuto")}</option>
+            <option value="lg">{t("devices.wall.sizeLg")}</option>
+            <option value="md">{t("devices.wall.sizeMd")}</option>
+            <option value="sm">{t("devices.wall.sizeSm")}</option>
+          </select>
 
-          <label className="pl-wall-select-wrap" title={t("devices.wall.refreshRate")}>
-            <select
-              className="pl-wall-select"
-              aria-label={t("devices.wall.refreshRate")}
-              value={String(refreshMode)}
-              onChange={(e) => {
-                const v = e.target.value;
-                handleSetRefreshMode(v === "live" ? "live" : (Number(v) as 1000 | 1500 | 3000));
-              }}
-            >
-              {canUseLive && hasAndroidDevice && (
-                <option value="live">{t("devices.wall.liveRate")}</option>
-              )}
-              <option value="1000">1 FPS</option>
-              <option value="1500">0.7 FPS</option>
-              <option value="3000">{t("devices.wall.ecoRate")}</option>
-            </select>
-          </label>
+          <select
+            className="pl-select pl-wall-select"
+            title={t("devices.wall.refreshRate")}
+            aria-label={t("devices.wall.refreshRate")}
+            value={String(refreshMode)}
+            onChange={(e) => {
+              const v = e.target.value;
+              handleSetRefreshMode(v === "live" ? "live" : (Number(v) as 1000 | 1500 | 3000));
+            }}
+          >
+            {canUseLive && hasAndroidDevice && (
+              <option value="live">{t("devices.wall.liveRate")}</option>
+            )}
+            <option value="1000">{t("devices.wall.rate1Fps")}</option>
+            <option value="1500">{t("devices.wall.rate07Fps")}</option>
+            <option value="3000">{t("devices.wall.ecoRate")}</option>
+          </select>
 
-          <button
-            type="button"
-            className="pl-wall-icon-toggle"
-            data-active={smartSort ? "true" : undefined}
+          <Button
+            size="sm"
+            iconOnly
+            variant={smartSort ? "accent-soft" : "default"}
             onClick={handleToggleSmartSort}
             title={t("devices.wall.smartSortTitle")}
             aria-label={t("devices.wall.smartSort")}
             aria-pressed={smartSort}
           >
             <ArrowUpDown size={14} />
-          </button>
+          </Button>
 
-          <button
-            type="button"
-            className="pl-wall-icon-toggle"
-            data-active={paused ? "true" : undefined}
+          <Button
+            size="sm"
+            iconOnly
+            variant={paused ? "accent-soft" : "default"}
             onClick={() => setPaused((p) => !p)}
             title={paused ? t("devices.wall.resumeRefresh") : t("devices.wall.pauseRefresh")}
             aria-label={paused ? t("devices.wall.resumeRefresh") : t("devices.wall.pauseRefresh")}
             aria-pressed={paused}
           >
             {paused ? <Play size={14} /> : <Pause size={14} />}
-          </button>
+          </Button>
         </div>
       </div>
 

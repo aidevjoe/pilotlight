@@ -5,7 +5,6 @@ import {
   Check,
   ChevronRight,
   Code2,
-  Play,
   Smartphone,
   Square,
   X,
@@ -23,6 +22,7 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  SegmentedControl,
   Skeleton,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -48,7 +48,6 @@ export function DashboardPage() {
     approvalVersion,
     devices,
     devicesLoading,
-    setActiveDeviceId,
     refreshDevices,
     refreshStatus,
     pushToast,
@@ -190,15 +189,6 @@ export function DashboardPage() {
     }
     void load();
   }, [activeRuns, activeRunIdsKey, queuedRunIdsKey, approvalVersion, load]);
-
-  useEffect(() => {
-    const onPullRefresh = () => {
-      setHealthRefreshKey((k) => k + 1);
-      void load();
-    };
-    window.addEventListener("pilot:pull-refresh", onPullRefresh);
-    return () => window.removeEventListener("pilot:pull-refresh", onPullRefresh);
-  }, [load]);
 
   const handleStop = async (runId: string) => {
     if (stoppingRunId === runId) return;
@@ -347,11 +337,6 @@ export function DashboardPage() {
         <PageHeader
           title={t("dashboard.title")}
           subtitle={isHeadlessMode ? t("dashboard.subtitleHeadless") : t("dashboard.subtitle")}
-          actions={
-            <Button variant="primary" onClick={() => navigate("automation", "installed")}>
-              <Play size={14} /> {t("dashboard.startTask")}
-            </Button>
-          }
         />
       </div>
 
@@ -724,10 +709,6 @@ export function DashboardPage() {
           }}
           onOpenMonitor={(runId) => openMonitor(runId)}
           onOpenDevice={(deviceId) => navigate("devices", deviceId)}
-          onOpenRunForDevice={(deviceId) => {
-            setActiveDeviceId(deviceId);
-            navigate("automation", "installed");
-          }}
           onOpenDevicesPage={() => setTab("devices")}
           onOpenScriptsPage={() => navigate("automation", "installed")}
           onNotify={pushToast}
@@ -738,29 +719,16 @@ export function DashboardPage() {
         title={t("dashboard.recentRunsTitle")}
         action={
           <div className="pl-row pl-gap-2 pl-flex-nowrap">
-            <fieldset
-              className="pl-segmented pl-segmented--compact pl-m-0"
-              aria-label={t("dashboard.recentRunsTitle")}
-            >
-              <button
-                type="button"
-                aria-pressed={recentFilter === "all"}
-                className="pl-segmented-btn"
-                data-active={recentFilter === "all" ? "true" : undefined}
-                onClick={() => setRecentFilter("all")}
-              >
-                {t("dashboard.recentFilterAll")}
-              </button>
-              <button
-                type="button"
-                aria-pressed={recentFilter === "failed"}
-                className="pl-segmented-btn"
-                data-active={recentFilter === "failed" ? "true" : undefined}
-                onClick={() => setRecentFilter("failed")}
-              >
-                {t("dashboard.recentFilterFailed")}
-              </button>
-            </fieldset>
+            <SegmentedControl
+              compact
+              ariaLabel={t("dashboard.recentRunsTitle")}
+              value={recentFilter}
+              onChange={setRecentFilter}
+              options={[
+                { value: "all", label: t("dashboard.recentFilterAll") },
+                { value: "failed", label: t("dashboard.recentFilterFailed") },
+              ]}
+            />
             <Button size="sm" className="pl-hide-mobile" onClick={() => setTab("history")}>
               {t("dashboard.viewAllHistory")}
             </Button>

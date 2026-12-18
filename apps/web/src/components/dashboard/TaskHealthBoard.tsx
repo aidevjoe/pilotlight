@@ -4,7 +4,7 @@ import { api } from "../../lib/api/client.js";
 import type { RunHealthReport } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatDuration, formatTimeShort } from "../../lib/labels.js";
-import { Badge, Button, Card, EmptyState, Skeleton } from "../ui/index.js";
+import { Badge, Button, Card, EmptyState, SegmentedControl, Skeleton } from "../ui/index.js";
 
 interface TaskHealthBoardProps {
   refreshKey: number;
@@ -104,6 +104,27 @@ export function TaskHealthBoard({
   const activeIdx = pinnedIdx ?? hoveredIdx;
   const hoveredPoint = activeIdx !== null && report ? (report.dailyTrend[activeIdx] ?? null) : null;
 
+  const formatTrendSummary = useCallback(
+    (point: RunHealthReport["dailyTrend"][number]) => {
+      const date = point.date.slice(5);
+      if (point.total === 0) {
+        return `${date} · ${t("dashboard.health.tooltipEmpty")}`;
+      }
+      const parts: string[] = [];
+      if (point.success > 0) {
+        parts.push(t("dashboard.health.tooltipSuccess", { count: point.success }));
+      }
+      if (point.failed > 0) {
+        parts.push(t("dashboard.health.tooltipFailed", { count: point.failed }));
+      }
+      if (point.stopped > 0) {
+        parts.push(t("dashboard.health.tooltipStopped", { count: point.stopped }));
+      }
+      return `${date} · ${parts.length > 0 ? parts.join(" · ") : point.total}`;
+    },
+    [t],
+  );
+
   const anomalyTotal =
     (report?.totals.abnormalEnvCount ?? 0) + (report?.totals.failedBatchCount ?? 0);
 
@@ -128,23 +149,17 @@ export function TaskHealthBoard({
         </span>
       }
       action={
-        <fieldset
-          className="pl-segmented pl-segmented--compact pl-health-range-tabs pl-m-0"
-          aria-label={t("dashboard.health.title")}
-        >
-          {DAY_OPTIONS.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              aria-pressed={days === opt}
-              className="pl-segmented-btn"
-              data-active={days === opt ? "true" : undefined}
-              onClick={() => setDays(opt)}
-            >
-              {t(`dashboard.health.range${opt}d`)}
-            </button>
-          ))}
-        </fieldset>
+        <SegmentedControl
+          compact
+          className="pl-health-range-tabs"
+          ariaLabel={t("dashboard.health.title")}
+          value={days}
+          onChange={setDays}
+          options={DAY_OPTIONS.map((opt) => ({
+            value: opt,
+            label: t(`dashboard.health.range${opt}d`),
+          }))}
+        />
       }
     >
       {loading && !report ? (
@@ -277,26 +292,18 @@ export function TaskHealthBoard({
             </div>
           </div>
 
-          {/* Daily stacked bar chart (horizontally scrollable on narrow mobile screens for 30d) */}
+          {/* Daily stacked bar chart */}
           <div className="pl-health-trend-box">
-            <div className="pl-between pl-mb-2 pl-flex-wrap pl-gap-2">
-              <div className="pl-row pl-gap-2-5 pl-min-w-0 pl-flex-wrap">
-                <span className="pl-text-sm pl-font-semibold">
-                  {t("dashboard.health.trendTitle")}
+            <div className="pl-health-trend-head pl-mb-2">
+              <span className="pl-text-sm pl-font-semibold pl-health-trend-title">
+                {t("dashboard.health.trendTitle")}
+              </span>
+              {hoveredPoint && (
+                <span className="muted tabular pl-text-xs pl-health-trend-summary">
+                  {formatTrendSummary(hoveredPoint)}
                 </span>
-                {hoveredPoint && (
-                  <span className="muted tabular pl-text-xs">
-                    {t("dashboard.health.tooltipSummary", {
-                      date: hoveredPoint.date,
-                      total: hoveredPoint.total,
-                      success: hoveredPoint.success,
-                      failed: hoveredPoint.failed,
-                      stopped: hoveredPoint.stopped,
-                    })}
-                  </span>
-                )}
-              </div>
-              <div className="pl-row pl-gap-3 pl-text-xs">
+              )}
+              <div className="pl-row pl-gap-3 pl-text-xs pl-health-trend-legend">
                 <span className="pl-row" style={{ gap: 5 }}>
                   <span
                     style={{
@@ -350,7 +357,7 @@ export function TaskHealthBoard({
                   style={{
                     position: "relative",
                     paddingTop: 4,
-                    minWidth: report.days >= 30 ? 480 : undefined,
+                    paddingInline: report.days >= 30 ? 8 : 0,
                   }}
                 >
                   <div
@@ -359,7 +366,7 @@ export function TaskHealthBoard({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      top: 16,
+                      top: 20,
                       height: 60,
                       pointerEvents: "none",
                       display: "flex",
@@ -377,9 +384,8 @@ export function TaskHealthBoard({
                       position: "relative",
                       display: "grid",
                       gridTemplateColumns: `repeat(${report.dailyTrend.length}, minmax(0, 1fr))`,
-                      gap: report.days >= 30 ? 3 : 8,
+                      gap: report.days >= 30 ? 2 : 8,
                       alignItems: "end",
-                      height: 94,
                     }}
                   >
                     {report.dailyTrend.map((point, idx) => {
@@ -402,13 +408,7 @@ export function TaskHealthBoard({
                         <button
                           key={point.date}
                           type="button"
-                          aria-label={t("dashboard.health.tooltipSummary", {
-                            date: point.date,
-                            total: point.total,
-                            success: point.success,
-                            failed: point.failed,
-                            stopped: point.stopped,
-                          })}
+                          aria-label={formatTrendSummary(point)}
                           aria-pressed={pinnedIdx === idx}
                           onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
                           onPointerEnter={(e) => {
@@ -518,6 +518,7 @@ export function TaskHealthBoard({
                             className="muted tabular"
                             style={{
                               fontSize: "var(--text-2xs)",
+                              whiteSpace: "nowrap",
                               visibility: showLabel ? "visible" : "hidden",
                               color: isHovered ? "var(--text-primary)" : undefined,
                             }}
@@ -549,7 +550,6 @@ export function TaskHealthBoard({
                     <strong className="pl-text-sm">
                       {t("dashboard.health.failingScriptsTitle")}
                     </strong>
-                    <Badge tone="danger">{report.failingScripts.length}</Badge>
                   </div>
                   <div className="pl-stack pl-stack-sm">
                     {report.failingScripts.map((item) => (
@@ -559,8 +559,11 @@ export function TaskHealthBoard({
                         className="pl-health-anomaly-item"
                         onClick={() => onInspectRun(item.lastRunId)}
                       >
-                        <div className="pl-between pl-gap-1-5">
-                          <span className="truncate pl-text-sm pl-font-semibold pl-min-w-0">
+                        <div className="pl-health-anomaly-row">
+                          <span
+                            className="truncate pl-text-sm pl-font-semibold pl-min-w-0"
+                            title={item.label}
+                          >
                             {item.label}
                           </span>
                           <Badge tone="danger">
@@ -591,7 +594,6 @@ export function TaskHealthBoard({
                     <strong className="pl-text-sm">
                       {t("dashboard.health.failedBatchesTitle")}
                     </strong>
-                    <Badge tone="warn">{report.failedBatches.length}</Badge>
                   </div>
                   <div className="pl-stack pl-stack-sm">
                     {report.failedBatches.map((batch) => (
@@ -607,8 +609,11 @@ export function TaskHealthBoard({
                           gap: 5,
                         }}
                       >
-                        <div className="pl-between pl-gap-1-5">
-                          <span className="truncate pl-text-sm pl-font-semibold pl-min-w-0">
+                        <div className="pl-health-anomaly-row">
+                          <span
+                            className="truncate pl-text-sm pl-font-semibold pl-min-w-0"
+                            title={batch.label}
+                          >
                             {batch.label}
                           </span>
                           <span className="muted tabular pl-text-2xs pl-shrink-0">
@@ -656,12 +661,9 @@ export function TaskHealthBoard({
                     <strong className="pl-text-sm">
                       {t("dashboard.health.abnormalEnvsTitle")}
                     </strong>
-                    <div className="pl-row pl-gap-1-5">
-                      <Badge tone="danger">{report.abnormalEnvs.length}</Badge>
-                      <Button size="sm" variant="ghost" onClick={onOpenEnvPage}>
-                        <KeyRound size={11} /> {t("dashboard.health.abnormalEnvsManage")}
-                      </Button>
-                    </div>
+                    <Button size="sm" variant="ghost" onClick={onOpenEnvPage}>
+                      <KeyRound size={11} /> {t("dashboard.health.abnormalEnvsManage")}
+                    </Button>
                   </div>
                   <div className="pl-stack pl-stack-sm">
                     {report.abnormalEnvs.map((env) => (
@@ -671,11 +673,12 @@ export function TaskHealthBoard({
                         className="pl-health-anomaly-item"
                         onClick={onOpenEnvPage}
                       >
-                        <div className="pl-between pl-gap-1-5">
+                        <div className="pl-health-anomaly-row">
                           <span
                             className="pl-row truncate"
                             style={{
                               gap: 5,
+                              flexWrap: "nowrap",
                               fontSize: "var(--text-xs)",
                               fontWeight: 600,
                               minWidth: 0,

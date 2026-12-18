@@ -84,7 +84,7 @@ describe("ExecutionQueuePanel section aria-label by target kind", () => {
   }
 
   it("uses the server(headless) label for a headless queue in zh-CN", async () => {
-    await mount("zh-CN", "Headless 待执行任务队列", {
+    await mount("zh-CN", "Headless 待运行任务队列", {
       targetId: DEFAULT_HEADLESS_POOL_ID,
       targetKind: "headless",
       items: [headlessItem],
@@ -92,7 +92,7 @@ describe("ExecutionQueuePanel section aria-label by target kind", () => {
   });
 
   it("uses the device label for a device queue in zh-CN", async () => {
-    await mount("zh-CN", "设备待执行任务队列", {
+    await mount("zh-CN", "设备待运行任务队列", {
       targetId: "device-1",
       targetKind: "device",
       items: [deviceItem],

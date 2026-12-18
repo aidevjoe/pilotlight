@@ -94,7 +94,7 @@ describe("ScheduleFormModal headless mode rendering", () => {
     await clickButtonByText("Cron");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
-    await clickButtonByText("Time / Window");
+    await clickButtonByText("By Time");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
     const duplicateKeyErrors = errorSpy.mock.calls.filter((args) =>
@@ -119,5 +119,53 @@ describe("ScheduleFormModal headless mode rendering", () => {
       (el) => (el as HTMLInputElement).value === "300",
     );
     expect(timeoutInput).toBeTruthy();
+    expect(
+      Array.from(document.querySelectorAll("button")).some(
+        (el) => el.textContent?.trim() === "Save as New",
+      ),
+    ).toBe(false);
+  });
+
+  it("renders Save as New button in footer when editing an existing schedule", async () => {
+    const options: ScriptTargetOption[] = [
+      {
+        id: "script:hl.demo",
+        label: "Demo Job",
+        shortLabel: "Demo Job",
+        groupKey: "app:__other__",
+        groupTitle: "Other",
+        appKey: "__other__",
+        appLabel: "Other",
+        platforms: ["headless"],
+      },
+    ];
+    const initialDraft = makeDefaultDraft([], options, "Daily Auto Task", {
+      targetKind: "headless",
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ScheduleFormModal
+            open
+            editing
+            initialDraft={initialDraft}
+            sessionKey={2}
+            devices={[]}
+            deviceMap={new Map()}
+            availableTargetOptions={options}
+            targetOptionMap={new Map(options.map((o) => [o.id, o]))}
+            onClose={() => {}}
+            onSaved={async () => {}}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(
+      Array.from(document.querySelectorAll("button")).some(
+        (el) => el.textContent?.trim() === "Save as New",
+      ),
+    ).toBe(true);
   });
 });

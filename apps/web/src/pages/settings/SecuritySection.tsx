@@ -16,8 +16,10 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  CopyButton,
   FormErrorBanner,
   SecretInput,
+  SegmentedControl,
 } from "../../components/ui/index.js";
 import { type AuthTokenItem, api } from "../../lib/api/client.js";
 import { formatApiError } from "../../lib/api/errors.js";
@@ -57,6 +59,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [testingMcp, setTestingMcp] = useState(false);
+  const [mcpTab, setMcpTab] = useState<"http" | "stdio">("http");
 
   const tokenCreationBlocked = !authState.hasAdmin && !authState.authDisabled;
 
@@ -148,13 +151,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             <Lock size={16} /> {t("settings.security.adminCard")}
             {authState.authDisabled ? (
               <Badge tone="warn">{t("settings.security.envDisabled")}</Badge>
-            ) : authState.hasAdmin ? (
-              <Badge tone="success">
-                {t("settings.security.adminEnabled", {
-                  username: authState.username ?? "admin",
-                })}
-              </Badge>
-            ) : (
+            ) : authState.hasAdmin ? null : (
               <Badge>{t("settings.security.adminNotEnabled")}</Badge>
             )}
           </span>
@@ -442,48 +439,50 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
       )}
 
       <Card
-        title={t("settings.security.mcpCardTitle")}
+        title={
+          <span className="pl-row pl-flex-nowrap">
+            <PlugZap size={16} style={{ flexShrink: 0 }} /> {t("settings.security.mcpCardTitle")}
+          </span>
+        }
         action={
-          <div className="pl-row pl-gap-1-5">
-            <Badge tone="info">MCP HTTP</Badge>
-            <Button
-              size="sm"
-              disabled={testingMcp}
-              onClick={() => {
-                if (testingMcp) return;
-                setTestingMcp(true);
-                void fetch("/api/mcp", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", Accept: "application/json" },
-                  credentials: "include",
-                  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+          <Button
+            size="sm"
+            loading={testingMcp}
+            disabled={testingMcp}
+            onClick={() => {
+              if (testingMcp) return;
+              setTestingMcp(true);
+              void fetch("/api/mcp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                credentials: "include",
+                body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+              })
+                .then(async (res) => {
+                  if (res.status === 401) {
+                    window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+                  }
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const json = (await res.json()) as {
+                    result?: { tools?: unknown[] };
+                    error?: { message?: string };
+                  };
+                  if (json.error) throw new Error(json.error.message || "MCP error");
+                  const count = json.result?.tools?.length ?? 0;
+                  pushToast(t("settings.security.mcpTestOk", { count }), { tone: "success" });
                 })
-                  .then(async (res) => {
-                    if (res.status === 401) {
-                      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
-                    }
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const json = (await res.json()) as {
-                      result?: { tools?: unknown[] };
-                      error?: { message?: string };
-                    };
-                    if (json.error) throw new Error(json.error.message || "MCP error");
-                    const count = json.result?.tools?.length ?? 0;
-                    pushToast(t("settings.security.mcpTestOk", { count }), { tone: "success" });
-                  })
-                  .catch((err) => {
-                    pushToast(t("settings.security.mcpTestFailed"), {
-                      tone: "danger",
-                      detail: err instanceof Error ? err.message : String(err),
-                    });
-                  })
-                  .finally(() => setTestingMcp(false));
-              }}
-            >
-              <PlugZap size={12} />{" "}
-              {testingMcp ? t("common.processing") : t("settings.security.mcpTestBtn")}
-            </Button>
-          </div>
+                .catch((err) => {
+                  pushToast(t("settings.security.mcpTestFailed"), {
+                    tone: "danger",
+                    detail: err instanceof Error ? err.message : String(err),
+                  });
+                })
+                .finally(() => setTestingMcp(false));
+            }}
+          >
+            {!testingMcp && <PlugZap size={12} />}{" "}
+            {testingMcp ? t("common.processing") : t("settings.security.mcpTestBtn")}
+          </Button>
         }
       >
         <p className="pl-help-text">{t("settings.security.mcpCardDesc")}</p>
@@ -511,58 +510,66 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             null,
             2,
           );
+          const stdioCmd = authState.authDisabled
+            ? `pilot mcp --url ${origin}`
+            : `pilot mcp --url ${origin} --token ${tokenPlaceholder}`;
+          const activeSnippet = mcpTab === "http" ? mcpJson : stdioCmd;
+          const snippetCopyLabel =
+            mcpTab === "http"
+              ? t("settings.security.mcpCopyConfig")
+              : t("settings.security.mcpCopyStdio");
+          const snippetCopiedToast =
+            mcpTab === "http"
+              ? t("settings.security.mcpCopiedConfig")
+              : t("settings.security.mcpCopiedStdio");
           return (
-            <div className="pl-flex-col pl-gap-2-5 pl-mt-2">
-              <div className="pl-between pl-gap-2 pl-flex-wrap">
-                <div className="pl-row pl-gap-2 pl-min-w-0">
-                  <span className="muted pl-text-xs">
-                    {t("settings.security.mcpEndpointLabel")}
-                  </span>
-                  <code className="mono pl-text-xs">POST {mcpUrl}</code>
-                </div>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(mcpUrl).then(() => {
-                      pushToast(t("settings.security.mcpCopiedEndpoint"), { tone: "success" });
-                    });
-                  }}
-                >
-                  <Copy size={12} /> {t("settings.security.mcpCopyEndpoint")}
-                </Button>
+            <div className="pl-flex-col pl-gap-2-5">
+              <div className="pl-mcp-endpoint">
+                <span className="pl-mcp-method mono">POST</span>
+                <code className="pl-mcp-url mono" title={mcpUrl}>
+                  {mcpUrl}
+                </code>
+                <CopyButton
+                  value={mcpUrl}
+                  variant="ghost"
+                  iconSize={13}
+                  label={t("settings.security.mcpCopyEndpoint")}
+                  onCopied={() =>
+                    pushToast(t("settings.security.mcpCopiedEndpoint"), { tone: "success" })
+                  }
+                  onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                />
               </div>
-              <div className="pl-flex-col pl-gap-1-5">
-                <div className="pl-between pl-gap-2">
-                  <span className="muted pl-text-xs">{t("settings.security.mcpConfigLabel")}</span>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(mcpJson).then(() => {
-                        pushToast(t("settings.security.mcpCopiedConfig"), { tone: "success" });
-                      });
-                    }}
-                  >
-                    <Copy size={12} /> {t("settings.security.mcpCopyConfig")}
-                  </Button>
+
+              <div className="pl-mcp-panel">
+                <div className="pl-mcp-panel-head">
+                  <SegmentedControl<"http" | "stdio">
+                    compact
+                    ariaLabel={t("settings.security.mcpModeAria")}
+                    value={mcpTab}
+                    onChange={setMcpTab}
+                    options={[
+                      { value: "http", label: t("settings.security.mcpTabHttp") },
+                      { value: "stdio", label: t("settings.security.mcpTabStdio") },
+                    ]}
+                  />
+                  <div className="pl-mcp-panel-actions">
+                    {!authState.authDisabled && !createdRawToken && (
+                      <span className="muted pl-text-xs">
+                        {t("settings.security.mcpTokenHint")}
+                      </span>
+                    )}
+                    <CopyButton
+                      value={activeSnippet}
+                      variant="ghost"
+                      iconSize={13}
+                      label={snippetCopyLabel}
+                      onCopied={() => pushToast(snippetCopiedToast, { tone: "success" })}
+                      onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
+                    />
+                  </div>
                 </div>
-                <pre
-                  className="mono"
-                  style={{
-                    margin: 0,
-                    padding: 10,
-                    borderRadius: 8,
-                    background: "var(--bg-sunken)",
-                    border: "1px solid var(--border-subtle)",
-                    fontSize: "var(--text-xs)",
-                    overflowX: "auto",
-                  }}
-                >
-                  {mcpJson}
-                </pre>
-              </div>
-              <div className="muted pl-text-xs">
-                {t("settings.security.mcpStdioHint", { url: origin })}
+                <pre className="pl-mcp-pre mono">{activeSnippet}</pre>
               </div>
             </div>
           );

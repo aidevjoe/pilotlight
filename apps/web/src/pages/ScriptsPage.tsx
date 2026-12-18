@@ -30,22 +30,23 @@ import {
   ErrorState,
   FilterChip,
   PageHeader,
+  SearchInput,
   SegmentedControl,
   Skeleton,
 } from "../components/ui/index.js";
 import {
   api,
+  type ScriptEnvBindingItem,
   type ScriptListItem,
   type ScriptPlatformItem,
   type ScriptTemplateItem,
 } from "../lib/api/client.js";
-import type { FleetDeviceItem } from "../lib/api/types.js";
+import type { EnvVarItem, FleetDeviceItem } from "../lib/api/types.js";
 import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 
-const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "standard", "cooldown"]);
-
+import { compareSemver } from "../lib/semver.js";
 import {
   cancelQueueButtonLabel,
   findAllScriptQueuedRuns,
@@ -72,13 +73,39 @@ import { ScriptParamRunModal } from "./scripts/ScriptParamRunModal.js";
 import { ScriptTemplatesModal } from "./scripts/ScriptTemplatesModal.js";
 import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
 
+const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "standard", "cooldown"]);
+const SCRIPTS_TARGET_DEVICES_KEY = "pilot.scripts.targetDeviceIds";
+
+function readSavedTargetDevices(): { ids: string[]; touched: boolean } {
+  try {
+    const raw = localStorage.getItem(SCRIPTS_TARGET_DEVICES_KEY);
+    if (raw === null) return { ids: [], touched: false };
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { ids: [], touched: false };
+    const ids = Array.from(
+      new Set(parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0)),
+    );
+    return { ids, touched: true };
+  } catch {
+    return { ids: [], touched: false };
+  }
+}
+
+function persistTargetDevices(ids: string[]): void {
+  try {
+    localStorage.setItem(SCRIPTS_TARGET_DEVICES_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
 export function ScriptsPage() {
   const { t, locale } = useI18n();
   const {
     subTab,
     isHeadlessMode,
     devices,
-    activeDeviceId,
+    devicesLoading,
     resolveTargetDeviceId,
     refreshStatus,
     pushToast,
@@ -91,7 +118,11 @@ export function ScriptsPage() {
     markRunsPending,
     clearRunsPending,
     stopScopeRuns,
+    ignoredScriptVersions,
+    ignoreScriptUpdateVersion,
+    unignoreScriptUpdateVersion,
     scriptUpdates,
+    visibleScriptUpdates,
     scriptUpdateChecking,
     checkScriptUpdates,
     clearScriptUpdate,
@@ -108,14 +139,17 @@ export function ScriptsPage() {
   const [upgradingScriptId, setUpgradingScriptId] = useState<string | null>(null);
   const [confirmUpgrade, setConfirmUpgrade] = useState<ScriptUpdateItem | null>(null);
 
-  // 过滤与目标设备（支持多选并发执行）
+  // 过滤与目标设备（支持多选并发执行，持久化在 localStorage）
   const [searchQuery, setSearchQuery] = useState(() => readHashQuery().get("q") ?? "");
   const [modeFilter, setModeFilter] = useState<ModeFilter>(() => {
     const raw = readHashQuery().get("mode") ?? "all";
     return VALID_SCRIPT_MODES.has(raw as ModeFilter) ? (raw as ModeFilter) : "all";
   });
-  const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
-  const [deviceSelectionTouched, setDeviceSelectionTouched] = useState(false);
+  const [targetSelection, setTargetSelection] = useState<{ ids: string[]; touched: boolean }>(() =>
+    readSavedTargetDevices(),
+  );
+  const selectedDeviceIds = targetSelection.ids;
+  const deviceSelectionTouched = targetSelection.touched;
 
   // 批量队列编排
   const [selectedOrder, setSelectedOrder] = useState<string[]>([]);
@@ -129,6 +163,8 @@ export function ScriptsPage() {
 
   // 详情抽屉 & 确认弹窗
   const [detailScriptId, setDetailScriptId] = useState<string | null>(null);
+  const [envVars, setEnvVars] = useState<EnvVarItem[]>([]);
+  const [savingEnvBindings, setSavingEnvBindings] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ScriptListItem | null>(null);
   const [confirmDeleteVersion, setConfirmDeleteVersion] = useState<{
     scriptId: string;
@@ -245,6 +281,22 @@ export function ScriptsPage() {
   }, [load]);
 
   useEffect(() => {
+    if (!detailScriptId) return;
+    let cancelled = false;
+    void api
+      .listEnvVars()
+      .then((res) => {
+        if (!cancelled) setEnvVars(res.items);
+      })
+      .catch(() => {
+        // ignore; drawer still displays current binding state
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailScriptId]);
+
+  useEffect(() => {
     if (subTab === "templates") {
       setTemplatesModalOpen(true);
       navigate("automation", "installed");
@@ -273,13 +325,6 @@ export function ScriptsPage() {
     };
   }, [importMenuOpen]);
 
-  useEffect(() => {
-    if (activeDeviceId && devices.some((d) => d.deviceId === activeDeviceId)) {
-      setSelectedDeviceIds([activeDeviceId]);
-      setDeviceSelectionTouched(true);
-    }
-  }, [activeDeviceId, devices]);
-
   const availableDevices = useMemo(
     () => (isHeadlessMode ? [] : devices),
     [isHeadlessMode, devices],
@@ -288,8 +333,14 @@ export function ScriptsPage() {
   const effectiveDeviceIds = useMemo(() => {
     if (isHeadlessMode) return [];
     const valid = selectedDeviceIds.filter((id) => availableDevices.some((d) => d.deviceId === id));
-    if (valid.length > 0 || deviceSelectionTouched) {
+    if (valid.length > 0) {
       return valid;
+    }
+    if (deviceSelectionTouched && selectedDeviceIds.length === 0) {
+      return [];
+    }
+    if (deviceSelectionTouched && devicesLoading) {
+      return [];
     }
     const fallback = resolveTargetDeviceId();
     return fallback ? [fallback] : [];
@@ -297,6 +348,7 @@ export function ScriptsPage() {
     isHeadlessMode,
     selectedDeviceIds,
     deviceSelectionTouched,
+    devicesLoading,
     availableDevices,
     resolveTargetDeviceId,
   ]);
@@ -315,16 +367,21 @@ export function ScriptsPage() {
   });
 
   const toggleTargetDevice = (deviceId: string) => {
-    setDeviceSelectionTouched(true);
-    setSelectedDeviceIds((prev) => {
-      const base = prev.length > 0 || deviceSelectionTouched ? prev : effectiveDeviceIds;
-      return base.includes(deviceId) ? base.filter((id) => id !== deviceId) : [...base, deviceId];
+    setTargetSelection((prev) => {
+      const base = prev.touched ? prev.ids : effectiveDeviceIds;
+      const validBase = base.filter((id) => availableDevices.some((d) => d.deviceId === id));
+      const nextIds = validBase.includes(deviceId)
+        ? validBase.filter((id) => id !== deviceId)
+        : [...validBase, deviceId];
+      persistTargetDevices(nextIds);
+      return { ids: nextIds, touched: true };
     });
   };
 
   const selectAllDevices = () => {
-    setDeviceSelectionTouched(true);
-    setSelectedDeviceIds(availableDevices.map((d) => d.deviceId));
+    const nextIds = availableDevices.map((d) => d.deviceId);
+    persistTargetDevices(nextIds);
+    setTargetSelection({ ids: nextIds, touched: true });
   };
 
   const detailScript = useMemo(
@@ -1048,7 +1105,10 @@ export function ScriptsPage() {
 
   const handleCheckScriptUpdates = async () => {
     const found = await checkScriptUpdates(true);
-    const count = Object.keys(found).length;
+    const count = Object.entries(found).filter(([id, item]) => {
+      const ignoredVer = ignoredScriptVersions[id];
+      return !ignoredVer || compareSemver(item.latestVersion, ignoredVer) > 0;
+    }).length;
     if (count > 0) {
       pushToast(t("scripts.toast.updatesFound", { count }), { tone: "info" });
     } else {
@@ -1133,6 +1193,27 @@ export function ScriptsPage() {
           detail: String(e),
         }),
       );
+  };
+
+  const handleSaveEnvBindings = (
+    sc: ScriptListItem,
+    bindings: Record<string, ScriptEnvBindingItem | null>,
+  ) => {
+    if (savingEnvBindings) return;
+    setSavingEnvBindings(true);
+    void api
+      .setScriptEnvBindings(sc.scriptId, bindings)
+      .then((res) => {
+        setScripts((prev) => prev.map((item) => (item.scriptId === sc.scriptId ? res.item : item)));
+        pushToast(t("scripts.toast.envBindingsSaved"), { tone: "success" });
+      })
+      .catch((e) =>
+        pushToast(t("scripts.toast.envBindingsSaveFailed"), {
+          tone: "danger",
+          detail: e instanceof Error ? e.message : String(e),
+        }),
+      )
+      .finally(() => setSavingEnvBindings(false));
   };
 
   const handleRollbackVersion = (sc: ScriptListItem, version: string) => {
@@ -1278,12 +1359,12 @@ export function ScriptsPage() {
       <Card>
         <div className="pl-between pl-flex-wrap pl-gap-2-5">
           <div className="pl-row pl-flex-wrap pl-flex-1">
-            <input
-              type="search"
-              className="pl-input pl-toolbar-search"
+            <SearchInput
+              className="pl-toolbar-search"
+              ariaLabel={t("scripts.page.searchPlaceholder")}
               placeholder={t("scripts.page.searchPlaceholder")}
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={setSearchQuery}
             />
             <SegmentedControl<ModeFilter>
               ariaLabel={t("scripts.page.modeFilterAria")}
@@ -1402,8 +1483,9 @@ export function ScriptsPage() {
                     effectiveDevices={effectiveDevices}
                     isHeadlessMode={isHeadlessMode}
                     expanded={expandedBundles[sc.scriptId] ?? false}
+                    showSelection={targetMetaMap.size > 1}
                     selectedSet={selectedSet}
-                    pendingUpdate={scriptUpdates[sc.scriptId]}
+                    pendingUpdate={visibleScriptUpdates[sc.scriptId]}
                     upgradingScriptId={upgradingScriptId}
                     stoppingKey={stoppingKey}
                     runState={runState}
@@ -1443,6 +1525,16 @@ export function ScriptsPage() {
                         void performScriptUpgrade(update, false);
                       }
                     }}
+                    onIgnoreUpdate={(update) => {
+                      ignoreScriptUpdateVersion(update.scriptId, update.latestVersion);
+                      pushToast(
+                        t("scripts.toast.updateIgnored", {
+                          name: update.name,
+                          version: update.latestVersion,
+                        }),
+                        { tone: "info" },
+                      );
+                    }}
                   />
                 ))}
               </div>
@@ -1458,7 +1550,6 @@ export function ScriptsPage() {
         canRun={batchEligibleDevices.length > 0 || canRunBatchHeadless}
         targetMetaMap={targetMetaMap}
         onOrderModeChange={setBatchOrderMode}
-        onClear={() => setSelectedOrder([])}
         onSaveAsSchedule={() =>
           openScheduleWithSteps(
             selectedOrder,
@@ -1489,10 +1580,25 @@ export function ScriptsPage() {
       <ScriptDetailDrawer
         script={detailScript}
         devices={availableDevices}
+        envVars={envVars}
+        savingEnvBindings={savingEnvBindings}
         rollingBackKey={rollingBackKey}
         exportingScriptId={exportingScriptId}
+        ignoredUpdate={
+          detailScript &&
+          scriptUpdates[detailScript.scriptId] &&
+          !visibleScriptUpdates[detailScript.scriptId]
+            ? scriptUpdates[detailScript.scriptId]
+            : undefined
+        }
+        upgradingScriptId={upgradingScriptId}
         onClose={() => setDetailScriptId(null)}
         onTogglePatrolTarget={handleTogglePatrolTarget}
+        onSaveEnvBindings={handleSaveEnvBindings}
+        onNavigateEnvVars={() => {
+          setDetailScriptId(null);
+          navigate("env");
+        }}
         onRollback={handleRollbackVersion}
         onRequestDeleteVersion={setConfirmDeleteVersion}
         onRequestPruneVersions={setConfirmPruneVersions}
@@ -1502,6 +1608,17 @@ export function ScriptsPage() {
         }}
         onExportZip={(target) => void exportScriptProject(target)}
         onRequestDelete={setConfirmDelete}
+        onRestoreIgnoredUpdate={(scriptId, scriptName) => {
+          unignoreScriptUpdateVersion(scriptId);
+          pushToast(t("scripts.toast.updateRestored", { name: scriptName }), { tone: "info" });
+        }}
+        onRequestUpgrade={(update) => {
+          if (update.requiresConfirmation) {
+            setConfirmUpgrade(update);
+          } else {
+            void performScriptUpgrade(update, false);
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -1512,9 +1629,11 @@ export function ScriptsPage() {
         confirmLabel={t("scripts.confirm.deleteConfirm")}
         onConfirm={() => {
           if (!confirmDelete) return;
+          const deletedId = confirmDelete.scriptId;
           void api
-            .deleteScript(confirmDelete.scriptId)
+            .deleteScript(deletedId)
             .then(() => {
+              clearScriptUpdate(deletedId);
               pushToast(t("scripts.toast.uninstalled"), { tone: "info" });
               setDetailScriptId(null);
               return load();

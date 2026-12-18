@@ -3,7 +3,7 @@ import {
   type PatrolEntryState,
   type ScheduleDefinition,
 } from "@pilot/contracts";
-import { CalendarClock, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
+import { CalendarClock, Layers, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -13,6 +13,7 @@ import {
   ErrorState,
   FilterChip,
   PageHeader,
+  SearchInput,
   SegmentedControl,
   Skeleton,
 } from "../components/ui/index.js";
@@ -253,6 +254,10 @@ export function SchedulesPage() {
   }, [tagCounts, tagFilter]);
 
   useEffect(() => {
+    if (windows.length <= 1) {
+      setSelectedIds((prev) => (prev.size > 0 ? new Set() : prev));
+      return;
+    }
     const validIds = new Set(windows.map((w) => w.id));
     setSelectedIds((prev) => {
       let changed = false;
@@ -280,8 +285,11 @@ export function SchedulesPage() {
     });
   }, []);
 
+  const showSelection = windows.length > 1 && filteredWindows.length > 0;
   const allFilteredSelected =
     filteredWindows.length > 0 && filteredWindows.every((w) => selectedIds.has(w.id));
+  const someFilteredSelected =
+    !allFilteredSelected && filteredWindows.some((w) => selectedIds.has(w.id));
 
   const toggleSelectAllFiltered = () => {
     if (allFilteredSelected) {
@@ -385,13 +393,6 @@ export function SchedulesPage() {
 
   const openEdit = (w: ScheduleDefinition) => {
     openModalWithDraft(structuredClone(w), true);
-  };
-
-  const openDuplicate = (w: ScheduleDefinition) => {
-    const cloned = structuredClone(w);
-    cloned.id = `sched-${Date.now().toString(36)}`;
-    cloned.label = `${w.label}${t("schedules.duplicateSuffix")}`;
-    openModalWithDraft(cloned, false);
   };
 
   const toggleWindowEnabled = async (w: ScheduleDefinition, next: boolean) => {
@@ -509,37 +510,24 @@ export function SchedulesPage() {
             />
           ) : (
             <div className="pl-flex-col pl-gap-2-5">
-              <div className="pl-between pl-flex-wrap pl-gap-2">
-                <div className="pl-row pl-flex-wrap pl-gap-2">
-                  <input
-                    type="search"
-                    className="pl-input pl-toolbar-search"
-                    aria-label={t("schedules.searchPlaceholder")}
-                    placeholder={t("schedules.searchPlaceholder")}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                  <SegmentedControl<"all" | "enabled" | "disabled">
-                    ariaLabel={t("schedules.filterStatusAria")}
-                    value={statusFilter}
-                    onChange={setStatusFilter}
-                    options={[
-                      { value: "all", label: t("schedules.filterStatusAll") },
-                      { value: "enabled", label: t("schedules.filterStatusEnabled") },
-                      { value: "disabled", label: t("schedules.filterStatusDisabled") },
-                    ]}
-                  />
-                </div>
-                {filteredWindows.length > 0 && (
-                  <label className="pl-row pl-gap-1-5 pl-text-xs pl-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allFilteredSelected}
-                      onChange={toggleSelectAllFiltered}
-                    />
-                    <span>{t("schedules.selectAll", { count: filteredWindows.length })}</span>
-                  </label>
-                )}
+              <div className="pl-row pl-flex-wrap pl-gap-2">
+                <SearchInput
+                  className="pl-toolbar-search"
+                  ariaLabel={t("schedules.searchPlaceholder")}
+                  placeholder={t("schedules.searchPlaceholder")}
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                />
+                <SegmentedControl<"all" | "enabled" | "disabled">
+                  ariaLabel={t("schedules.filterStatusAria")}
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    { value: "all", label: t("schedules.filterStatusAll") },
+                    { value: "enabled", label: t("schedules.filterStatusEnabled") },
+                    { value: "disabled", label: t("schedules.filterStatusDisabled") },
+                  ]}
+                />
               </div>
 
               {tagCounts.tags.length > 0 && (
@@ -572,35 +560,52 @@ export function SchedulesPage() {
                 </div>
               )}
 
+              {showSelection && selectedIds.size === 0 && (
+                <div className="pl-schedule-select-row">
+                  <label className="pl-row pl-gap-2 pl-text-xs muted pl-pointer">
+                    <input
+                      type="checkbox"
+                      className="pl-env-checkbox"
+                      checked={allFilteredSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = someFilteredSelected;
+                      }}
+                      onChange={toggleSelectAllFiltered}
+                    />
+                    <span>{t("schedules.selectAll")}</span>
+                  </label>
+                </div>
+              )}
+
               {selectedIds.size > 0 && (
-                <div
-                  className="pl-between"
-                  style={{
-                    flexWrap: "wrap",
-                    gap: 8,
-                    padding: "8px 12px",
-                    borderRadius: 8,
-                    background: "var(--bg-subtle)",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <strong className="pl-text-sm">
-                    {t("schedules.batchSelected", { count: selectedIds.size })}
-                  </strong>
+                <section className="pl-env-batch-bar">
+                  <label className="pl-row pl-gap-2 pl-pointer">
+                    <input
+                      type="checkbox"
+                      className="pl-env-checkbox"
+                      checked={allFilteredSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = someFilteredSelected;
+                      }}
+                      onChange={toggleSelectAllFiltered}
+                    />
+                    <Layers size={14} />
+                    <strong>{t("schedules.batchSelected", { count: selectedIds.size })}</strong>
+                  </label>
                   <div className="pl-row pl-flex-wrap pl-gap-1-5">
                     <Button
                       size="sm"
                       disabled={batchBusy}
                       onClick={() => void handleBatchStatus("enable")}
                     >
-                      <Power size={13} /> {t("schedules.batchEnable")}
+                      <Power size={12} /> {t("schedules.batchEnable")}
                     </Button>
                     <Button
                       size="sm"
                       disabled={batchBusy}
                       onClick={() => void handleBatchStatus("disable")}
                     >
-                      <PowerOff size={13} /> {t("schedules.batchDisable")}
+                      <PowerOff size={12} /> {t("schedules.batchDisable")}
                     </Button>
                     <Button
                       size="sm"
@@ -608,7 +613,7 @@ export function SchedulesPage() {
                       disabled={batchBusy}
                       onClick={() => void handleBatchRun()}
                     >
-                      <Play size={13} /> {t("schedules.batchRun")}
+                      <Play size={12} /> {t("schedules.batchRun")}
                     </Button>
                     <Button
                       size="sm"
@@ -616,18 +621,10 @@ export function SchedulesPage() {
                       disabled={batchBusy}
                       onClick={() => setConfirmBatchDelete(true)}
                     >
-                      <Trash2 size={13} /> {t("schedules.batchDelete")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={batchBusy}
-                      onClick={() => setSelectedIds(new Set())}
-                    >
-                      {t("schedules.batchClear")}
+                      <Trash2 size={12} /> {t("schedules.batchDelete")}
                     </Button>
                   </div>
-                </div>
+                </section>
               )}
 
               {filteredWindows.length === 0 ? (
@@ -658,15 +655,15 @@ export function SchedulesPage() {
                       window={w}
                       preview={previewByScheduleId.get(w.id)}
                       deviceNameMap={deviceNameMap}
+                      targetOptionMap={targetOptionMap}
                       targetLabelMap={targetLabelMap}
                       accountEnv={accountEnv}
                       isTriggering={busyActionKey === `trigger:${w.id}`}
                       isHeadlessMode={isHeadlessMode}
-                      selected={selectedIds.has(w.id)}
-                      onToggleSelect={toggleSelectSchedule}
+                      selected={showSelection && selectedIds.has(w.id)}
+                      onToggleSelect={showSelection ? toggleSelectSchedule : undefined}
                       onTagClick={(tag) => setTagFilter(tagFilter === tag ? "__all__" : tag)}
                       onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
-                      onDuplicate={openDuplicate}
                       onEdit={openEdit}
                       onTrigger={triggerWindow}
                       onDelete={setConfirmDeleteWindow}
