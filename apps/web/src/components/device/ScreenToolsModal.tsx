@@ -24,6 +24,7 @@ import type {
   InspectNodeItem,
   ScriptAssetItem,
 } from "../../lib/api/types.js";
+import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
   formatSelectorSnippet,
@@ -220,10 +221,6 @@ function buildSwipeArrow(x1: number, y1: number, x2: number, y2: number, size: n
   const p2x = x2 - size * Math.cos(angle + spread);
   const p2y = y2 - size * Math.sin(angle + spread);
   return `M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
-}
-
-function formatSize(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
 function suggestAssetFilename(raw?: string): string {
@@ -2390,7 +2387,7 @@ export function ScreenToolsModal({
                                   src={imgUrl}
                                   alt={asset.path}
                                   label={asset.path}
-                                  sizeText={formatSize(asset.sizeBytes)}
+                                  sizeText={formatBytes(asset.sizeBytes)}
                                 />
                               ) : (
                                 <div
@@ -2405,7 +2402,7 @@ export function ScreenToolsModal({
                                   {asset.path}
                                 </span>
                                 <span className="pl-template-asset-size muted">
-                                  {formatSize(asset.sizeBytes)}
+                                  {formatBytes(asset.sizeBytes)}
                                 </span>
                               </div>
                               <div className="pl-template-asset-actions">

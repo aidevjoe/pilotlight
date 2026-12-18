@@ -1,6 +1,7 @@
 import { Check, Copy, Download, Eye, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { RunArtifactItem, RunSummaryItem } from "../../lib/api/types.js";
+import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatDuration, formatRunStatus } from "../../lib/labels.js";
 import { Badge, Button, Modal } from "../ui/index.js";
@@ -39,12 +40,6 @@ export function extractInlineOutputEntries(
     }
   }
   return entries;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function isImageMime(mime: string): boolean {
