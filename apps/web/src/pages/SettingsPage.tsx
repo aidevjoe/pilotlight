@@ -35,6 +35,9 @@ const AuditLogSection = lazy(() =>
 const CastingSection = lazy(() =>
   import("./settings/CastingSection.js").then((m) => ({ default: m.CastingSection })),
 );
+const DataSection = lazy(() =>
+  import("./settings/DataSection.js").then((m) => ({ default: m.DataSection })),
+);
 const RecognitionSection = lazy(() =>
   import("./settings/RecognitionSection.js").then((m) => ({ default: m.RecognitionSection })),
 );
@@ -368,7 +371,7 @@ export function SettingsPage({
                 />
               </Card>
             ) : section === "general" ? (
-              <GeneralSection config={config} loading={loading} onChangeConfig={setConfig} />
+              <GeneralSection config={config} onChangeConfig={setConfig} />
             ) : (
               <Suspense
                 fallback={
@@ -400,6 +403,8 @@ export function SettingsPage({
                   <SshSection />
                 ) : section === "runtime" && config ? (
                   <RuntimeSection config={config} onChangeConfig={setConfig} />
+                ) : section === "data" && config ? (
+                  <DataSection config={config} onChangeConfig={setConfig} />
                 ) : section === "security" ? (
                   <SecuritySection
                     assets={assets}

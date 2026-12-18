@@ -405,7 +405,7 @@ export function AuditLogSection() {
           <Lock size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
           <span className="secondary">{t("settings.audit.appendOnlyNotice")}</span>
         </div>
-        <Button size="sm" variant="ghost" onClick={() => navigate("settings", "runtime")}>
+        <Button size="sm" variant="ghost" onClick={() => navigate("settings", "data")}>
           {t("settings.audit.retentionSettingsLink")}
         </Button>
       </div>

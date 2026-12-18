@@ -338,7 +338,8 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(container.textContent).toContain("Preferences");
-    expect(container.textContent).toContain("Background Scheduling");
+    expect(container.textContent).toContain("Interface & Execution");
+    expect(container.textContent).toContain("Data & Backup");
 
     const castingSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Screen Casting"),

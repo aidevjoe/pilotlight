@@ -7,6 +7,7 @@ import {
 import {
   Bell,
   Cpu,
+  Database,
   Info,
   Monitor,
   ScanText,
@@ -26,6 +27,7 @@ export type SettingsSection =
   | "ssh"
   | "notifications"
   | "runtime"
+  | "data"
   | "security"
   | "audit"
   | "about";
@@ -115,6 +117,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     labelKey: "settings.group.system",
     items: [
       { id: "runtime", labelKey: "settings.section.runtime.label", icon: Cpu },
+      { id: "data", labelKey: "settings.section.data.label", icon: Database },
       { id: "security", labelKey: "settings.section.security.label", icon: ShieldCheck },
       { id: "audit", labelKey: "settings.section.audit.label", icon: ScrollText },
       { id: "about", labelKey: "settings.section.about.label", icon: Info },
@@ -147,18 +150,12 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
       "light",
       "monitor",
       "overlay",
-      "publicBaseUrl",
-      "public url",
-      "patrol",
-      "cooldown",
       "语言",
       "主题",
       "深色",
       "浅色",
-      "监视舱",
+      "实时运行监视",
       "轨迹",
-      "外部访问",
-      "巡检",
     ],
   },
   casting: {
@@ -294,11 +291,6 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
     configBacked: true,
     requiresConfig: true,
     searchKeywords: [
-      "retention",
-      "prune",
-      "backup",
-      "export",
-      "import",
       "watchdog",
       "stale",
       "headless",
@@ -309,17 +301,42 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
       "no proxy",
       "timeout",
       "log level",
-      "保留",
-      "清理",
-      "备份",
-      "导出",
-      "导入",
+      "publicBaseUrl",
+      "public url",
+      "patrol",
+      "cooldown",
       "看门狗",
       "停滞",
       "并发",
       "代理",
       "超时",
       "配额",
+      "外部访问",
+      "巡检",
+      "网络",
+    ],
+  },
+  data: {
+    titleKey: "settings.section.data.title",
+    subtitleKey: "settings.section.data.subtitle",
+    configBacked: true,
+    requiresConfig: true,
+    searchKeywords: [
+      "retention",
+      "prune",
+      "backup",
+      "export",
+      "import",
+      "history",
+      "zip",
+      "json",
+      "保留",
+      "清理",
+      "备份",
+      "导出",
+      "导入",
+      "恢复",
+      "数据",
     ],
   },
   security: {

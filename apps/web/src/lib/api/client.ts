@@ -81,7 +81,10 @@ import type {
   ScannedDeviceItem,
   ScrcpyScreenSummary,
   ScriptAssetItem,
+  ScriptKvInspectorPayload,
   StatusPayload,
+  StorageHealthReport,
+  StorageReclaimResult,
   UpdateCheckPayload,
   WebhookItem,
 } from "./types.js";
@@ -1203,6 +1206,30 @@ export const api = {
         body: JSON.stringify(input),
       },
     ),
+  getScriptKv: (scriptId: string) =>
+    request<ScriptKvInspectorPayload>(`/api/scripts/${encodeURIComponent(scriptId)}/kv`),
+  setScriptKv: (
+    scriptId: string,
+    input: { scope?: string; key: string; value: unknown; ttlSec?: number | null },
+  ) =>
+    request<{ ok: boolean; scriptId: string; scope: string; namespace: string; key: string }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/kv`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    ),
+  deleteScriptKv: (scriptId: string, opts: { all?: boolean; scope?: string; key?: string }) => {
+    const q = new URLSearchParams();
+    if (opts.all) q.set("all", "1");
+    if (opts.scope) q.set("scope", opts.scope);
+    if (opts.key) q.set("key", opts.key);
+    const qs = q.toString();
+    return request<{ ok: boolean; scriptId: string; deleted: number }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/kv${qs ? `?${qs}` : ""}`,
+      { method: "DELETE" },
+    );
+  },
   deleteScript: (scriptId: string) =>
     request<{ deleted: boolean }>(`/api/scripts/${encodeURIComponent(scriptId)}`, {
       method: "DELETE",
@@ -1425,6 +1452,12 @@ export const api = {
         body: JSON.stringify(opts ?? {}),
       },
     ),
+  getStorageHealth: () => request<StorageHealthReport>("/api/system/storage-health"),
+  reclaimStorage: (opts?: { pruneHistory?: boolean }) =>
+    request<StorageReclaimResult>("/api/system/storage-reclaim", {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
   testHttpProxy: (proxyUrl: string) =>
     request<{
       ok: boolean;

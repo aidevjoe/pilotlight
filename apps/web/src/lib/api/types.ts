@@ -690,3 +690,115 @@ export interface CookieSyncCaptureState {
   domains?: CookieSyncCapturedDomain[];
   totalDomainCount?: number;
 }
+
+export interface ScriptKvEntryItem {
+  key: string;
+  value: unknown;
+  updatedAt: number;
+  sizeBytes: number;
+  expiresAt?: number;
+  expired: boolean;
+}
+
+export interface ScriptKvScopeItem {
+  scopeId: string;
+  scopeType: "shared" | "account";
+  namespace: string;
+  label?: string;
+  envName?: string;
+  envRemark?: string;
+  orphaned?: boolean;
+  entryCount: number;
+  totalBytes: number;
+  entries: ScriptKvEntryItem[];
+}
+
+export interface ScriptKvAvailableAccount {
+  envId: string;
+  envName: string;
+  remark: string;
+  enabled: boolean;
+}
+
+export interface ScriptKvInspectorPayload {
+  scriptId: string;
+  scriptName: string;
+  accountEnv?: string;
+  totalEntries: number;
+  totalBytes: number;
+  expiredCount: number;
+  scopes: ScriptKvScopeItem[];
+  availableAccounts: ScriptKvAvailableAccount[];
+}
+
+export interface DirectoryDiskUsageItem {
+  path: string;
+  bytes: number;
+  fileCount: number;
+}
+
+export type ZombieScheduleReason =
+  | "empty_steps"
+  | "missing_script"
+  | "disabled_script"
+  | "missing_device"
+  | "disabled_device"
+  | "stale_no_runs";
+
+export interface ZombieScheduleItem {
+  scheduleId: string;
+  label: string;
+  targetKind: TargetKind;
+  reason: ZombieScheduleReason;
+  detail: string;
+  lastFiredAt: number | null;
+}
+
+export interface StorageHealthReport {
+  checkedAt: number;
+  sqlite: {
+    path: string;
+    dbBytes: number;
+    walBytes: number;
+    shmBytes: number;
+    totalBytes: number;
+    pageSize: number;
+    pageCount: number;
+    freelistCount: number;
+    reclaimableBytes: number;
+  };
+  tables: {
+    runs: number;
+    runEvents: number;
+    runArtifacts: number;
+    approvals: number;
+    kvEntries: number;
+    expiredKvEntries: number;
+    auditLogs: number;
+  };
+  directories: {
+    artifacts: DirectoryDiskUsageItem;
+    approvalAttachments: DirectoryDiskUsageItem;
+    scripts: DirectoryDiskUsageItem;
+  };
+  totalTrackedBytes: number;
+  schedules: {
+    totalCount: number;
+    enabledCount: number;
+    zombieCount: number;
+    zombies: ZombieScheduleItem[];
+  };
+}
+
+export interface StorageReclaimResult {
+  ok: true;
+  prunedRuns: number;
+  prunedEvents: number;
+  removedOrphanArtifacts: number;
+  removedOrphanApprovals: number;
+  prunedExpiredKv: number;
+  reclaimedBytes: number;
+  sqliteBeforeBytes: number;
+  sqliteAfterBytes: number;
+  health: StorageHealthReport;
+}

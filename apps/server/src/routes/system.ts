@@ -19,6 +19,7 @@ import {
   sendJson,
   writeRequestBodyToTempFile,
 } from "../http-utils.js";
+import { inspectStorageAndRuntimeHealth, reclaimStorageSpace } from "../system-health.js";
 import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
 const ASSET_VERIFY_CACHE_TTL_MS = 30_000;
@@ -217,6 +218,37 @@ export async function routeSystemRequests(
       detail: { keepDays, maxRuns, ...summaryCounts },
     });
     sendJson(res, 200, { ok: true, ...summaryCounts });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/system/storage-health") {
+    const report = await inspectStorageAndRuntimeHealth(ctx);
+    sendJson(res, 200, report);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/system/storage-reclaim") {
+    const body = await readJsonBody<{ pruneHistory?: boolean }>(req).catch(
+      () => ({}) as { pruneHistory?: boolean },
+    );
+    const result = await reclaimStorageSpace(ctx, {
+      pruneHistory: body.pruneHistory !== false,
+    });
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "system.storage_reclaim",
+      resourceType: "storage",
+      summary: `Reclaimed ${result.reclaimedBytes} byte(s) (runs: ${result.prunedRuns}, orphan artifacts: ${result.removedOrphanArtifacts}, orphan approvals: ${result.removedOrphanApprovals}, expired KV: ${result.prunedExpiredKv})`,
+      detail: {
+        prunedRuns: result.prunedRuns,
+        prunedEvents: result.prunedEvents,
+        removedOrphanArtifacts: result.removedOrphanArtifacts,
+        removedOrphanApprovals: result.removedOrphanApprovals,
+        prunedExpiredKv: result.prunedExpiredKv,
+        reclaimedBytes: result.reclaimedBytes,
+      },
+    });
+    sendJson(res, 200, result);
     return true;
   }
 
