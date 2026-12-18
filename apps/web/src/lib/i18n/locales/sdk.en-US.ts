@@ -196,11 +196,11 @@ export const sdkEnUS = {
     "Send a text or structured notification (supports title, body, level, and optional actionUrl click-through link in /#/... , #/... , or https?://... format, defaulting to current run; logged only in dry-run).",
   "sdk.ctx.interact.waitForApproval.detail": "notify.send · send interactive approval/form & wait",
   "sdk.ctx.interact.waitForApproval.info":
-    "Send a guaranteed-delivery approval request with optional dynamic form fields and up to 4 attachments (artifactId / data / qrText, with optional redactOnResolve), blocking until the user submits { action, values } or timeout expires.",
+    "Send a guaranteed-delivery approval request with optional dynamic form fields and up to 4 attachments (images, files, QR codes, or external links via artifactId / data / qrText / url, with optional redactOnResolve), blocking until the user submits { action, values } or timeout expires.",
   "sdk.ctx.interact.requestApproval.detail":
     "notify.send · fire-and-forget approval with onApproval callback",
   "sdk.ctx.interact.requestApproval.info":
-    "Send a guaranteed-delivery approval request (supporting form fields and up to 4 attachments: artifactId / data / qrText, with optional redactOnResolve) and return approvalId immediately; actions with callback: true invoke onApproval(ctx, approval) on the originating script with action, values, and payload without polluting ctx.params, or use runScript to trigger another script.",
+    "Send a guaranteed-delivery approval request (supporting form fields and up to 4 attachments: artifactId / data / qrText / url, with optional redactOnResolve) and return approvalId immediately; actions with callback: true invoke onApproval(ctx, approval) on the originating script with action, values, and payload without polluting ctx.params, or use runScript to trigger another script.",
   "sdk.ctx.ai.capabilities.detail":
     "() => Promise<ScriptAiCapabilities> · probe without permission",
   "sdk.ctx.ai.capabilities.info":
@@ -264,7 +264,7 @@ export const sdkEnUS = {
   "sdk.ctx.run.saveArtifact.detail":
     "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · save run artifact",
   "sdk.ctx.run.saveArtifact.info":
-    "Saves screenshots, JSON, or CSV artifacts for this run with automatic retention cleanup (5 MB/file, up to 10 files/run).",
+    "Saves screenshots, JSON, or CSV artifacts for this run with automatic retention cleanup (16 MiB/file, up to 10 files / 64 MiB per run).",
   "sdk.ctx.signal.aborted.detail": "boolean · whether aborted",
   "sdk.ctx.signal.aborted.info": "Becomes true when the run is cancelled or timed out.",
   "sdk.ctx.signal.reason.detail": "unknown · abort reason",

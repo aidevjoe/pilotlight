@@ -184,10 +184,10 @@ export const sdkZhCN = {
     "推送纯文本或结构化通知（支持 title、body、level 与可选 actionUrl 点击跳转链接，支持 /#/...、#/... 或 https?://...，不传默认跳转本次运行详情；dry-run 下仅记录日志不真实推送）。",
   "sdk.ctx.interact.waitForApproval.detail": "notify.send · 推送可交互审批/表单并阻塞等待决策",
   "sdk.ctx.interact.waitForApproval.info":
-    "发送必达审批通知（绕过静默期与规则过滤），支持自定义动态表单字段（fields）以及最多 4 张附件（artifactId / data / qrText，支持 redactOnResolve 阅后脱敏），阻塞等待用户提交并返回 { action, values }。",
+    "发送必达审批通知（绕过静默期与规则过滤），支持自定义动态表单字段（fields）以及最多 4 个附件（图片 / 文件 / 二维码 / 外链，支持 artifactId / data / qrText / url 与 redactOnResolve 阅后脱敏），阻塞等待用户提交并返回 { action, values }。",
   "sdk.ctx.interact.requestApproval.detail": "notify.send · 发送异步审批并回调 onApproval",
   "sdk.ctx.interact.requestApproval.info":
-    "发送必达审批通知（支持动态表单与最多 4 张附件：artifactId / data / qrText，支持 redactOnResolve 阅后脱敏）后立即返回 approvalId，脚本无需常驻等待；动作配置 callback: true 时自动回调当前脚本的 onApproval(ctx, approval) 钩子（传入 action、values、payload，不污染 ctx.params），也可使用 runScript 触发其他脚本。",
+    "发送必达审批通知（支持动态表单与最多 4 个附件：artifactId / data / qrText / url，支持 redactOnResolve 阅后脱敏）后立即返回 approvalId，脚本无需常驻等待；动作配置 callback: true 时自动回调当前脚本的 onApproval(ctx, approval) 钩子（传入 action、values、payload，不污染 ctx.params），也可使用 runScript 触发其他脚本。",
   "sdk.ctx.ai.capabilities.detail": "() => Promise<ScriptAiCapabilities> · 免权限探测",
   "sdk.ctx.ai.capabilities.info":
     "免权限探测当前平台可用 AI 能力与配额（{ text, vision, remainingCalls, maxCallsPerRun, tiers }），供脚本做优雅降级。",
@@ -248,7 +248,7 @@ export const sdkZhCN = {
   "sdk.ctx.run.saveArtifact.detail":
     "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · 保存运行附件",
   "sdk.ctx.run.saveArtifact.info":
-    "保存关键截图、JSON 或 CSV 附件到本次运行目录，随历史清理策略自动过期删除（单文件上限 5 MB，单次最多 10 个）。",
+    "保存关键截图、JSON 或 CSV 附件到本次运行目录，随历史清理策略自动过期删除（单文件上限 16 MiB，单次最多 10 个 / 总计 64 MiB）。",
   "sdk.ctx.signal.aborted.detail": "boolean · 是否已中止",
   "sdk.ctx.signal.aborted.info": "用户手动停止或脚本超时后变为 true。",
   "sdk.ctx.signal.reason.detail": "unknown · 中止原因",

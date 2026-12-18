@@ -118,6 +118,7 @@ function SettingsWorkspace() {
     "ssh",
     "notifications",
     "runtime",
+    "data",
     "security",
     "audit",
     "about",

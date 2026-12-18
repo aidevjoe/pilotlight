@@ -364,13 +364,15 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
 
   export interface ApprovalArtifactAttachmentInput {
     artifactId: string;
+    kind?: "image" | "file";
     caption?: string;
     redactOnResolve?: boolean;
   }
 
   export interface ApprovalInlineAttachmentInput {
     data: Uint8Array | string;
-    mimeType?: ApprovalAttachmentMimeType;
+    mimeType?: ApprovalAttachmentMimeType | string;
+    kind?: "image" | "file";
     name?: string;
     caption?: string;
     redactOnResolve?: boolean;
@@ -382,10 +384,19 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     redactOnResolve?: boolean;
   }
 
+  export interface ApprovalUrlAttachmentInput {
+    url: string;
+    kind?: "image" | "file";
+    name?: string;
+    caption?: string;
+    redactOnResolve?: boolean;
+  }
+
   export type ApprovalAttachmentInput =
     | ApprovalArtifactAttachmentInput
     | ApprovalInlineAttachmentInput
-    | ApprovalQrCodeAttachmentInput;
+    | ApprovalQrCodeAttachmentInput
+    | ApprovalUrlAttachmentInput;
 
   export interface ApprovalWaitRequest {
     title: string;

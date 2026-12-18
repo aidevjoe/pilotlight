@@ -80,22 +80,6 @@ export function TaskHealthBoard({
     }
   };
 
-  const healthTone = useMemo((): {
-    tone: "success" | "warn" | "danger" | "neutral";
-    label: string;
-  } => {
-    if (!report || report.totals.totalRuns === 0) {
-      return { tone: "neutral", label: t("dashboard.health.statusIdle") };
-    }
-    if (report.totals.successRate >= 90 && report.totals.abnormalEnvCount === 0) {
-      return { tone: "success", label: t("dashboard.health.statusHealthy") };
-    }
-    if (report.totals.successRate >= 70) {
-      return { tone: "warn", label: t("dashboard.health.statusWarn") };
-    }
-    return { tone: "danger", label: t("dashboard.health.statusDanger") };
-  }, [report, t]);
-
   const maxDailyTotal = useMemo(() => {
     if (!report) return 1;
     return Math.max(1, ...report.dailyTrend.map((d) => d.total));
@@ -141,11 +125,6 @@ export function TaskHealthBoard({
         <span className="pl-row pl-gap-2 pl-flex-wrap">
           <TrendingUp size={15} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
           <span>{t("dashboard.health.title")}</span>
-          {!loading && (
-            <Badge tone={healthTone.tone} dot>
-              {healthTone.label}
-            </Badge>
-          )}
         </span>
       }
       action={

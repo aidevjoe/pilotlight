@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import type { NotificationChannelConfig, NotificationEvent } from "@pilot/contracts";
 import {
   BarkNotificationAdapter,
@@ -127,8 +127,24 @@ function makeMockReq(method: string, urlPath: string): IncomingMessage {
 function makeMockRes() {
   let headers: Record<string, string> = {};
   const chunks: Buffer[] = [];
-  const res = {
-    statusCode: 200,
+  let statusCode = 200;
+  const writable = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      callback();
+    },
+  });
+  Object.defineProperty(writable, "statusCode", {
+    get() {
+      return statusCode;
+    },
+    set(code: number) {
+      statusCode = code;
+    },
+    configurable: true,
+    enumerable: true,
+  });
+  const res = Object.assign(writable, {
     hasHeader(name: string) {
       const lower = name.toLowerCase();
       return Object.keys(headers).some((k) => k.toLowerCase() === lower);
@@ -138,28 +154,32 @@ function makeMockRes() {
       return res;
     },
     writeHead(code: number, hdrs?: Record<string, string>) {
-      res.statusCode = code;
+      statusCode = code;
       headers = { ...headers, ...(hdrs ?? {}) };
       return res;
     },
-    end(chunk?: string | Buffer) {
-      if (chunk !== undefined) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      return res;
-    },
-  } as unknown as ServerResponse;
+  }) as unknown as ServerResponse;
 
   return {
     res,
     get statusCode() {
-      return res.statusCode;
+      return statusCode;
     },
     get headers() {
       return headers;
     },
     get bodyBuffer() {
       return Buffer.concat(chunks);
+    },
+    waitForFinish() {
+      return new Promise<void>((resolve, reject) => {
+        if (writable.writableFinished) {
+          resolve();
+          return;
+        }
+        writable.once("finish", () => resolve());
+        writable.once("error", reject);
+      });
     },
     json<T = Record<string, unknown>>(): T {
       return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
@@ -235,11 +255,12 @@ describe("Approval attachments (P1 + P2)", () => {
     const qrAtt = record?.attachments?.[3];
     expect(qrAtt).toBeDefined();
     if (!qrAtt) throw new Error("Expected QR attachment");
-    const qrContent = await h.manager.getAttachmentContent(res.approvalId, qrAtt.attachmentId);
-    expect(qrContent.status).toBe("ok");
-    if (qrContent.status === "ok") {
-      expect(detectImageMimeFromBytes(qrContent.buffer)).toBe("image/png");
-      expect(qrContent.buffer.byteLength).toBeGreaterThan(200);
+    const qrTarget = await h.manager.getAttachmentStreamTarget(res.approvalId, qrAtt.attachmentId);
+    expect(qrTarget.status).toBe("ok");
+    if (qrTarget.status === "ok") {
+      const qrBuf = fs.readFileSync(qrTarget.absFile);
+      expect(detectImageMimeFromBytes(qrBuf)).toBe("image/png");
+      expect(qrBuf.byteLength).toBeGreaterThan(200);
     }
 
     // Dispatched notification carries all 4 attachments
@@ -362,6 +383,7 @@ describe("Approval attachments (P1 + P2)", () => {
         `${MOCK_ORIGIN}/api/approvals/${req.approvalId}/attachments/${redactAtt.attachmentId}`,
       ),
     );
+    await resBefore.waitForFinish();
     expect(handledBefore).toBe(true);
     expect(resBefore.statusCode).toBe(200);
     expect(resBefore.headers["Content-Type"]).toBe("image/png");
@@ -386,6 +408,7 @@ describe("Approval attachments (P1 + P2)", () => {
       "GET",
       new URL(`${MOCK_ORIGIN}/api/approvals/${req.approvalId}/attachments/${keepAtt.attachmentId}`),
     );
+    await resKeep.waitForFinish();
     expect(resKeep.statusCode).toBe(200);
     expect(resKeep.headers["Cache-Control"]).toBe("private, no-store");
     expect(resKeep.bodyBuffer.equals(TINY_PNG)).toBe(true);
@@ -433,7 +456,7 @@ describe("Approval attachments (P1 + P2)", () => {
     const cancelAttId = h.manager.getById(reqCancel.approvalId)?.attachments?.[0]?.attachmentId;
     if (!cancelAttId) throw new Error("Expected cancel attachment");
     h.manager.cancel(reqCancel.approvalId, "admin");
-    expect(await h.manager.getAttachmentContent(reqCancel.approvalId, cancelAttId)).toEqual({
+    expect(await h.manager.getAttachmentStreamTarget(reqCancel.approvalId, cancelAttId)).toEqual({
       status: "redacted",
     });
 
@@ -741,5 +764,162 @@ describe("Approval attachments (P1 + P2)", () => {
 
     manager.dispose();
     db.close();
+  });
+
+  it("supports kind='file', external url direct links, streaming Content-Disposition, and notification degradation", async () => {
+    const h = createHarness({
+      resolveRunArtifact(runId, artifactId) {
+        if (runId === "run-files" && artifactId === "art-csv") {
+          return {
+            name: "export.csv",
+            mimeType: "text/csv",
+            bytes: Buffer.from("id,name\n1,alice\n", "utf8"),
+          };
+        }
+        return undefined;
+      },
+    });
+    const ctx = {
+      approvalManager: h.manager,
+      notificationRepo: h.notificationRepo,
+    } as unknown as ControlPlaneContext;
+
+    const extImgUrl = ["https", "cdn.example.invalid/shot.png?v=1"].join("://");
+    const extPdfUrl = ["https", "files.example.invalid/docs/report.pdf"].join("://");
+    const bigPng = Buffer.concat([TINY_PNG, Buffer.alloc(2 * 1024 * 1024 + 64, 0)]);
+
+    // Reject non-http(s) url
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Bad URL",
+          body: "body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [{ url: ["file", "/etc/passwd"].join("://") }],
+        },
+        { scriptId: "demo.url", runId: "run-files" },
+      ),
+    ).rejects.toThrow(/http/i);
+
+    const req = await h.manager.requestApproval(
+      {
+        title: "Mixed files and URLs",
+        body: "Please review attachments",
+        actions: [{ id: "ok", label: "Approve" }],
+        attachments: [
+          { artifactId: "art-csv", kind: "file", caption: "CSV report" },
+          { data: bigPng, name: "large.png" },
+          { url: extImgUrl, name: "ext-shot.png" },
+          { url: extPdfUrl, redactOnResolve: true },
+        ],
+      },
+      { scriptId: "demo.url", runId: "run-files" },
+    );
+
+    const record = h.manager.getById(req.approvalId);
+    expect(record?.attachments).toHaveLength(4);
+    const csvAtt = record?.attachments?.[0];
+    const bigAtt = record?.attachments?.[1];
+    const extImgAtt = record?.attachments?.[2];
+    const extPdfAtt = record?.attachments?.[3];
+    if (!csvAtt || !bigAtt || !extImgAtt || !extPdfAtt) {
+      throw new Error("Expected 4 attachments");
+    }
+
+    expect(csvAtt.kind).toBe("file");
+    expect(bigAtt.kind).toBe("image");
+    expect(extImgAtt).toMatchObject({ kind: "image", url: extImgUrl, name: "ext-shot.png" });
+    expect(extPdfAtt).toMatchObject({ kind: "file", url: extPdfUrl, redactOnResolve: true });
+
+    // Local file stream route sends Content-Disposition: attachment
+    const resCsv = makeMockRes();
+    await routeApprovalRequests(
+      makeMockReq("GET", `/api/approvals/${req.approvalId}/attachments/${csvAtt.attachmentId}`),
+      resCsv.res,
+      ctx,
+      "GET",
+      new URL(`${MOCK_ORIGIN}/api/approvals/${req.approvalId}/attachments/${csvAtt.attachmentId}`),
+    );
+    await resCsv.waitForFinish();
+    expect(resCsv.statusCode).toBe(200);
+    expect(resCsv.headers["Content-Disposition"]).toContain("attachment");
+    expect(resCsv.headers["X-Content-Type-Options"]).toBe("nosniff");
+    expect(resCsv.bodyBuffer.toString("utf8")).toBe("id,name\n1,alice\n");
+
+    // External URL is not persisted locally and route returns 404
+    const resExt = makeMockRes();
+    await routeApprovalRequests(
+      makeMockReq("GET", `/api/approvals/${req.approvalId}/attachments/${extImgAtt.attachmentId}`),
+      resExt.res,
+      ctx,
+      "GET",
+      new URL(
+        `${MOCK_ORIGIN}/api/approvals/${req.approvalId}/attachments/${extImgAtt.attachmentId}`,
+      ),
+    );
+    expect(resExt.statusCode).toBe(404);
+
+    // Notification degrades local file & >2MB image to summary text and appends external URLs
+    expect(h.emittedNotifications).toHaveLength(1);
+    const notif = h.emittedNotifications[0];
+    expect(notif?.attachments ?? []).toHaveLength(0);
+    expect(notif?.body).toContain("export.csv");
+    expect(notif?.body).toContain("large.png");
+    expect(notif?.body).toContain(extImgUrl);
+    expect(notif?.body).toContain(extPdfUrl);
+
+    // Resolving redacts external url when redactOnResolve is true
+    await h.manager.resolve({
+      approvalId: req.approvalId,
+      action: "ok",
+      resolvedBy: "admin",
+      actorType: "admin",
+    });
+    const after = h.manager.getById(req.approvalId);
+    expect(after?.attachments?.[3]?.redacted).toBe(true);
+    expect(after?.attachments?.[3]?.url).toBeUndefined();
+
+    // Reject external url exceeding length limit or containing embedded credentials
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Oversized URL",
+          body: "body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [{ url: `https://files.example.invalid/${"x".repeat(2050)}` }],
+        },
+        { scriptId: "demo.url", runId: "run-files" },
+      ),
+    ).rejects.toThrow(/exceeds maximum length/i);
+
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Credential URL",
+          body: "body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [{ url: ["https", "user:pass@files.example.invalid/doc.pdf"].join("://") }],
+        },
+        { scriptId: "demo.url", runId: "run-files" },
+      ),
+    ).rejects.toThrow(/embedded credentials/i);
+
+    // Long approval body (>240 chars) must still preserve degraded attachment summary in notification
+    const longBody = "L".repeat(300);
+    await h.manager.requestApproval(
+      {
+        title: "Long body with file",
+        body: longBody,
+        actions: [{ id: "ok", label: "OK" }],
+        attachments: [{ url: extPdfUrl, name: "summary.pdf" }],
+      },
+      { scriptId: "demo.url", runId: "run-files-long" },
+    );
+    const lastNotif = h.emittedNotifications[h.emittedNotifications.length - 1];
+    expect(lastNotif?.body).toContain("summary.pdf");
+    expect(lastNotif?.body).toContain(extPdfUrl);
+
+    h.manager.dispose();
+    h.db.close();
   });
 });

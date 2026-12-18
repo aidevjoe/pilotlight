@@ -3,12 +3,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   EyeOff,
+  FileText,
   Image as ImageIcon,
   QrCode,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { Button } from "../ui/index.js";
 
@@ -16,19 +20,50 @@ export function buildApprovalAttachmentUrl(approvalId: string, attachmentId: str
   return `/api/approvals/${encodeURIComponent(approvalId)}/attachments/${encodeURIComponent(attachmentId)}`;
 }
 
+function getExternalHostname(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+async function downloadExternalImage(url: string, filename: string): Promise<void> {
+  try {
+    const res = await fetch(url, { referrerPolicy: "no-referrer" });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  } catch {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
 export function ApprovalAttachments({
   approvalId,
   attachments,
   isPending,
+  hasForm = false,
 }: {
   approvalId: string;
   attachments?: readonly ApprovalAttachmentPublicView[];
   isPending: boolean;
+  hasForm?: boolean;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -38,11 +73,22 @@ export function ApprovalAttachments({
     setExpanded(true);
     setLightboxId(null);
     setFailedIds({});
+    setDownloadingId(null);
   }, [approvalId]);
 
+  const mediaAttachments = useMemo(
+    () => (attachments ?? []).filter((a) => a.kind !== "file"),
+    [attachments],
+  );
+
+  const fileAttachments = useMemo(
+    () => (attachments ?? []).filter((a) => a.kind === "file"),
+    [attachments],
+  );
+
   const viewable = useMemo(
-    () => (attachments ?? []).filter((a) => !a.redacted && !failedIds[a.attachmentId]),
-    [attachments, failedIds],
+    () => mediaAttachments.filter((a) => !a.redacted && !failedIds[a.attachmentId]),
+    [mediaAttachments, failedIds],
   );
 
   const lightboxIndex = useMemo(
@@ -89,14 +135,22 @@ export function ApprovalAttachments({
     return (
       <div>
         <Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>
-          <ImageIcon size={13} />
+          {mediaAttachments.length > 0 ? <ImageIcon size={13} /> : <FileText size={13} />}
           {t("approvals.attachments.viewCollapsed", { count: attachments.length })}
         </Button>
       </div>
     );
   }
 
-  const isSingle = attachments.length === 1;
+  const isSingleMedia = mediaAttachments.length === 1;
+  // 当仅有 ≤2 张图且下方无表单时，收窄文件附件最大宽度以与图片区右缘齐平
+  const useCompactFilesWidth =
+    mediaAttachments.length === 2
+      ? !hasForm || fileAttachments.length === 1
+      : mediaAttachments.length < 2 && !hasForm && fileAttachments.length === 1;
+  const lightboxSrc = activeLightbox
+    ? (activeLightbox.url ?? buildApprovalAttachmentUrl(approvalId, activeLightbox.attachmentId))
+    : "";
 
   return (
     <div>
@@ -111,87 +165,212 @@ export function ApprovalAttachments({
         </div>
       )}
 
-      <div className={isSingle ? "pl-approval-att-single" : "pl-approval-att-grid"}>
-        {attachments.map((att) => {
-          const isQr = att.kind === "qrcode";
-          const isRedacted = Boolean(att.redacted);
-          const isFailed = Boolean(failedIds[att.attachmentId]);
+      {mediaAttachments.length > 0 && (
+        <div className={isSingleMedia ? "pl-approval-att-single" : "pl-approval-att-grid"}>
+          {mediaAttachments.map((att) => {
+            const isQr = att.kind === "qrcode";
+            const isRedacted = Boolean(att.redacted);
+            const isFailed = Boolean(failedIds[att.attachmentId]);
 
-          if (isRedacted || isFailed) {
+            if (isRedacted || isFailed) {
+              return (
+                <div
+                  key={att.attachmentId}
+                  className={
+                    isSingleMedia
+                      ? "pl-approval-att-placeholder pl-approval-att-placeholder--single"
+                      : "pl-approval-att-placeholder"
+                  }
+                >
+                  <div className="pl-approval-att-placeholder-body">
+                    {isRedacted ? <EyeOff size={16} /> : <ImageIcon size={16} />}
+                    <span>
+                      {isRedacted
+                        ? t("approvals.attachments.redacted")
+                        : t("approvals.attachments.loadFailed")}
+                    </span>
+                    {!isRedacted && isFailed && att.url && (
+                      <a
+                        href={att.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        referrerPolicy="no-referrer"
+                        className="pl-approval-att-file-action"
+                      >
+                        <ExternalLink size={13} />
+                        <span>{t("approvals.attachments.openLink")}</span>
+                      </a>
+                    )}
+                  </div>
+                  {att.caption && (
+                    <span className="muted pl-text-xs pl-approval-att-caption" title={att.caption}>
+                      <span className="pl-approval-att-caption-text">{att.caption}</span>
+                    </span>
+                  )}
+                </div>
+              );
+            }
+
+            const src = att.url ?? buildApprovalAttachmentUrl(approvalId, att.attachmentId);
+
             return (
-              <div
+              <figure
                 key={att.attachmentId}
                 className={
-                  isSingle
-                    ? "pl-approval-att-placeholder pl-approval-att-placeholder--single"
-                    : "pl-approval-att-placeholder"
+                  isSingleMedia
+                    ? "pl-approval-att-figure pl-approval-att-figure--single"
+                    : "pl-approval-att-figure"
                 }
               >
-                <div className="pl-approval-att-placeholder-body">
-                  {isRedacted ? <EyeOff size={16} /> : <ImageIcon size={16} />}
-                  <span>
-                    {isRedacted
-                      ? t("approvals.attachments.redacted")
-                      : t("approvals.attachments.loadFailed")}
+                <button
+                  type="button"
+                  className={
+                    isQr
+                      ? "pl-approval-att-trigger pl-approval-att-trigger--qr"
+                      : "pl-approval-att-trigger"
+                  }
+                  aria-label={att.caption || att.name}
+                  onClick={(e) => {
+                    lastTriggerRef.current = e.currentTarget;
+                    setLightboxId(att.attachmentId);
+                  }}
+                >
+                  <img
+                    src={src}
+                    alt={att.caption || att.name}
+                    loading="lazy"
+                    referrerPolicy={att.url ? "no-referrer" : undefined}
+                    className={
+                      isQr ? "pl-approval-att-img pl-approval-att-img--qr" : "pl-approval-att-img"
+                    }
+                    onError={() =>
+                      setFailedIds((prev) => ({
+                        ...prev,
+                        [att.attachmentId]: true,
+                      }))
+                    }
+                  />
+                  <span className="pl-approval-att-zoom-hint" aria-hidden="true">
+                    <ZoomIn size={13} />
                   </span>
+                </button>
+
+                {(att.caption || isQr) && (
+                  <figcaption
+                    className="muted pl-text-xs pl-approval-att-caption"
+                    title={att.caption || t("approvals.attachments.qrLabel")}
+                  >
+                    {isQr && <QrCode size={12} className="pl-approval-att-caption-icon" />}
+                    <span className="pl-approval-att-caption-text">
+                      {att.caption || t("approvals.attachments.qrLabel")}
+                    </span>
+                  </figcaption>
+                )}
+              </figure>
+            );
+          })}
+        </div>
+      )}
+
+      {fileAttachments.length > 0 && (
+        <div
+          className={[
+            "pl-approval-att-files",
+            mediaAttachments.length > 0 ? "pl-approval-att-files--spaced" : "",
+            useCompactFilesWidth ? "pl-approval-att-files--compact" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          {fileAttachments.map((att) => {
+            const isRedacted = Boolean(att.redacted);
+            const isExternal = Boolean(att.url);
+            const href = att.url ?? buildApprovalAttachmentUrl(approvalId, att.attachmentId);
+            const host = att.url ? getExternalHostname(att.url) : "";
+            const metaParts: string[] = [];
+            if (typeof att.sizeBytes === "number" && Number.isFinite(att.sizeBytes)) {
+              metaParts.push(formatBytes(att.sizeBytes));
+            }
+            if (host) {
+              metaParts.push(host);
+            }
+            if (att.caption) {
+              metaParts.push(att.caption);
+            }
+
+            if (isRedacted) {
+              return (
+                <div
+                  key={att.attachmentId}
+                  className="pl-approval-att-file-row pl-approval-att-file-row--redacted"
+                >
+                  <div className="pl-approval-att-file-icon">
+                    <EyeOff size={15} />
+                  </div>
+                  <div className="pl-approval-att-file-meta">
+                    <span className="pl-approval-att-file-name" title={att.name}>
+                      {att.name}
+                    </span>
+                    <span className="pl-approval-att-file-sub">
+                      {t("approvals.attachments.fileRedacted")}
+                    </span>
+                  </div>
                 </div>
-                {att.caption && (
-                  <span className="muted pl-text-xs pl-approval-att-caption">{att.caption}</span>
+              );
+            }
+
+            const metaText = metaParts.join(" · ");
+
+            return (
+              <div key={att.attachmentId} className="pl-approval-att-file-row">
+                <div className="pl-approval-att-file-icon">
+                  <FileText size={15} />
+                </div>
+                <div className="pl-approval-att-file-meta">
+                  <div className="pl-approval-att-file-title">
+                    <span className="pl-approval-att-file-name" title={att.name}>
+                      {att.name}
+                    </span>
+                    {isExternal && (
+                      <span className="pl-approval-att-ext-badge">
+                        {t("approvals.attachments.externalBadge")}
+                      </span>
+                    )}
+                  </div>
+                  {metaText && (
+                    <span className="pl-approval-att-file-sub" title={metaText}>
+                      {metaText}
+                    </span>
+                  )}
+                </div>
+                {isExternal ? (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    referrerPolicy="no-referrer"
+                    aria-label={t("approvals.attachments.openLink")}
+                    className="pl-approval-att-file-action"
+                  >
+                    <ExternalLink size={13} />
+                    <span>{t("approvals.attachments.openLink")}</span>
+                  </a>
+                ) : (
+                  <a
+                    href={href}
+                    download={att.name}
+                    aria-label={t("approvals.attachments.downloadFile")}
+                    className="pl-approval-att-file-action"
+                  >
+                    <Download size={13} />
+                    <span>{t("approvals.attachments.downloadFile")}</span>
+                  </a>
                 )}
               </div>
             );
-          }
-
-          const url = buildApprovalAttachmentUrl(approvalId, att.attachmentId);
-
-          return (
-            <figure
-              key={att.attachmentId}
-              className={
-                isSingle
-                  ? "pl-approval-att-figure pl-approval-att-figure--single"
-                  : "pl-approval-att-figure"
-              }
-            >
-              <button
-                type="button"
-                className={
-                  isQr
-                    ? "pl-approval-att-trigger pl-approval-att-trigger--qr"
-                    : "pl-approval-att-trigger"
-                }
-                aria-label={att.caption || att.name}
-                onClick={(e) => {
-                  lastTriggerRef.current = e.currentTarget;
-                  setLightboxId(att.attachmentId);
-                }}
-              >
-                <img
-                  src={url}
-                  alt={att.caption || att.name}
-                  loading="lazy"
-                  className={
-                    isQr ? "pl-approval-att-img pl-approval-att-img--qr" : "pl-approval-att-img"
-                  }
-                  onError={() =>
-                    setFailedIds((prev) => ({
-                      ...prev,
-                      [att.attachmentId]: true,
-                    }))
-                  }
-                />
-              </button>
-
-              {(att.caption || isQr) && (
-                <figcaption className="muted pl-text-xs pl-approval-att-caption">
-                  {isQr && <QrCode size={12} className="pl-approval-att-caption-icon" />}
-                  <span>{att.caption || t("approvals.attachments.qrLabel")}</span>
-                </figcaption>
-              )}
-            </figure>
-          );
-        })}
-      </div>
+          })}
+        </div>
+      )}
 
       {activeLightbox && (
         <div
@@ -220,17 +399,47 @@ export function ApprovalAttachments({
             </div>
 
             <div className="pl-row pl-gap-2 pl-items-center pl-shrink-0">
-              <a
-                href={buildApprovalAttachmentUrl(approvalId, activeLightbox.attachmentId)}
-                download={activeLightbox.name}
-                aria-label={t("approvals.attachments.download")}
-                className="pl-approval-lightbox-action"
-              >
-                <Download size={14} />
-                <span className="pl-approval-lightbox-action-label">
-                  {t("approvals.attachments.download")}
-                </span>
-              </a>
+              {activeLightbox.url ? (
+                (() => {
+                  const externalUrl = activeLightbox.url;
+                  const isDownloading = downloadingId === activeLightbox.attachmentId;
+                  return (
+                    <button
+                      type="button"
+                      disabled={isDownloading}
+                      aria-busy={isDownloading || undefined}
+                      aria-label={t("approvals.attachments.download")}
+                      className="pl-approval-lightbox-action"
+                      onClick={() => {
+                        if (isDownloading) return;
+                        setDownloadingId(activeLightbox.attachmentId);
+                        void downloadExternalImage(externalUrl, activeLightbox.name).finally(() => {
+                          setDownloadingId((prev) =>
+                            prev === activeLightbox.attachmentId ? null : prev,
+                          );
+                        });
+                      }}
+                    >
+                      <Download size={14} />
+                      <span className="pl-approval-lightbox-action-label">
+                        {t("approvals.attachments.download")}
+                      </span>
+                    </button>
+                  );
+                })()
+              ) : (
+                <a
+                  href={lightboxSrc}
+                  download={activeLightbox.name}
+                  aria-label={t("approvals.attachments.download")}
+                  className="pl-approval-lightbox-action"
+                >
+                  <Download size={14} />
+                  <span className="pl-approval-lightbox-action-label">
+                    {t("approvals.attachments.download")}
+                  </span>
+                </a>
+              )}
               <button
                 ref={closeBtnRef}
                 type="button"
@@ -251,8 +460,9 @@ export function ApprovalAttachments({
             }
           >
             <img
-              src={buildApprovalAttachmentUrl(approvalId, activeLightbox.attachmentId)}
+              src={lightboxSrc}
               alt={activeLightbox.caption || activeLightbox.name}
+              referrerPolicy={activeLightbox.url ? "no-referrer" : undefined}
               className={
                 activeLightbox.kind === "qrcode"
                   ? "pl-approval-lightbox-img pl-approval-lightbox-img--qr"

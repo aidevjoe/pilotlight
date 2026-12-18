@@ -20,6 +20,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
+import { MAX_APPROVAL_NOTIFY_INLINE_IMAGE_BYTES } from "@pilot/script-runner/limits";
 import type {
   ApprovalAsyncReceipt,
   ApprovalAsyncRequest,
@@ -44,6 +45,7 @@ const MAX_FIELD_STRING_CHARS = 2_000;
 const MAX_VALUES_BYTES = 16 * 1024;
 const MAX_APPROVALS_PER_RUN = 3;
 const PUSH_BODY_MAX_CHARS = 240;
+const PUSH_BODY_WITH_ATTACHMENTS_MAX_CHARS = 512;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const VALID_FIELD_TYPES = new Set<ApprovalFieldType>([
@@ -85,10 +87,10 @@ function mapLevelToSeverity(level?: "info" | "warn" | "error"): NotificationSeve
   return "info";
 }
 
-function truncateForPush(body: string): string {
+function truncateForPush(body: string, maxChars = PUSH_BODY_MAX_CHARS): string {
   const trimmed = body.trim();
-  if (trimmed.length <= PUSH_BODY_MAX_CHARS) return trimmed;
-  return `${trimmed.slice(0, PUSH_BODY_MAX_CHARS - 1)}…`;
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars - 1)}…`;
 }
 
 function validatePayload(raw: unknown): Record<string, unknown> | undefined {
@@ -527,10 +529,16 @@ export interface ApprovalManagerOptions {
   resolveRunArtifact?: ResolveRunArtifactFn;
 }
 
-export type ApprovalAttachmentReadResult =
-  | { status: "ok"; meta: ApprovalAttachmentMeta; buffer: Buffer }
+export type ApprovalAttachmentStreamTargetResult =
+  | { status: "ok"; meta: ApprovalAttachmentMeta; absFile: string; sizeBytes: number }
   | { status: "redacted" }
   | { status: "not_found" };
+
+function formatAttachmentBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /**
  * 交互式审批管理器：
@@ -538,7 +546,7 @@ export type ApprovalAttachmentReadResult =
  * - 模式 B（`requestApproval`）：发送异步审批并立即返回，用户点击含 `callback: true` 的动作时自动以 `onApproval(ctx, approval)` 回调原脚本（传入 `action` / `values` / `payload`，不污染 `ctx.params`），也支持通过 `runScript` 触发其他脚本；
  * - 所有审批通知通过 `bypassRules: true` 直通已启用渠道；带表单字段的审批省略通知栏快捷按钮，点击直达详情页填写；
  * - `password` 字段全链路脱敏：落库/SSE/审计仅保存 `"***"`，模式 A 与模式 B 均自动注册到沙箱脱敏器；
- * - 支持附带最多 4 张图片 / 运行产物 / 二维码附件，独立落盘存储并在需要时按 `redactOnResolve` 自动销毁敏感原图。
+ * - 支持附带最多 4 个图片 / 文件 / 运行产物 / 二维码 / 外链附件，本地附件独立落盘并支持流式下载与 `redactOnResolve` 自动清理。
  */
 export class ApprovalManager {
   private readonly waiters = new Map<string, PendingWaiter>();
@@ -561,10 +569,10 @@ export class ApprovalManager {
     return rec ? toApprovalPublicView(rec) : undefined;
   }
 
-  async getAttachmentContent(
+  async getAttachmentStreamTarget(
     approvalId: string,
     attachmentId: string,
-  ): Promise<ApprovalAttachmentReadResult> {
+  ): Promise<ApprovalAttachmentStreamTargetResult> {
     const rec = this.opts.approvalRepo.getById(approvalId);
     const meta = rec?.attachments?.find((a) => a.attachmentId === attachmentId);
     if (!meta) {
@@ -573,14 +581,14 @@ export class ApprovalManager {
     if (meta.redacted) {
       return { status: "redacted" };
     }
-    if (!this.opts.attachmentStore) {
+    if (!meta.relPath || !this.opts.attachmentStore) {
       return { status: "not_found" };
     }
-    const buffer = await this.opts.attachmentStore.readContent(meta, approvalId);
-    if (!buffer) {
+    const resolved = await this.opts.attachmentStore.resolveLocalFile(meta, approvalId);
+    if (!resolved) {
       return { status: "not_found" };
     }
-    return { status: "ok", meta, buffer };
+    return { status: "ok", meta, absFile: resolved.absFile, sizeBytes: resolved.sizeBytes };
   }
 
   async cleanupOrphanAttachments(opts?: { maxMtimeMs?: number }): Promise<number> {
@@ -671,9 +679,38 @@ export class ApprovalManager {
   ): void {
     const hashPath = `/#/approvals/${encodeURIComponent(record.approvalId)}`;
     const hasFields = Boolean(record.fields && record.fields.length > 0);
+    const degradedLines: string[] = [];
+    for (const att of record.attachments ?? []) {
+      if (att.redacted) continue;
+      if (att.url) {
+        degradedLines.push(`- ${att.name}: ${att.url}`);
+      } else if (
+        att.kind === "file" ||
+        (att.sizeBytes !== undefined && att.sizeBytes > MAX_APPROVAL_NOTIFY_INLINE_IMAGE_BYTES)
+      ) {
+        const sizePart =
+          att.sizeBytes !== undefined ? ` (${formatAttachmentBytes(att.sizeBytes)})` : "";
+        degradedLines.push(`- ${att.name}${sizePart}`);
+      }
+    }
+    let body: string;
+    if (degradedLines.length > 0) {
+      const summary = degradedLines.join("\n");
+      const baseBudget = Math.max(
+        60,
+        Math.min(PUSH_BODY_MAX_CHARS, PUSH_BODY_WITH_ATTACHMENTS_MAX_CHARS - summary.length - 2),
+      );
+      const baseBody = truncateForPush(record.body, baseBudget);
+      body = truncateForPush(
+        baseBody ? `${baseBody}\n\n${summary}` : summary,
+        PUSH_BODY_WITH_ATTACHMENTS_MAX_CHARS,
+      );
+    } else {
+      body = truncateForPush(record.body);
+    }
     this.opts.eventBus.emit("notification:emit", {
       title: record.title,
-      body: truncateForPush(record.body),
+      body,
       severity: record.severity,
       ...(record.runId ? { runId: record.runId } : {}),
       ...(record.targetKind ? { targetKind: record.targetKind } : {}),

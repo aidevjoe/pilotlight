@@ -153,32 +153,27 @@ export function ApprovalFormFields({
 
   if (fields.length === 0) return null;
 
+  const useGridLayout = fields.length >= 3;
+
   return (
-    <div
-      className="pl-flex-col pl-gap-3"
-      style={{
-        marginTop: 12,
-        padding: "12px 14px",
-        borderRadius: 10,
-        background: "var(--bg-subtle)",
-        border: "1px solid var(--border-subtle)",
-      }}
-    >
+    <div className={useGridLayout ? "pl-approval-form pl-approval-form--grid" : "pl-approval-form"}>
       {fields.map((field) => {
         const val = values[field.id];
         const err = errors[field.id];
 
         if (field.type === "boolean") {
           return (
-            <div key={field.id} className="pl-flex-col pl-gap-1">
+            <div
+              key={field.id}
+              data-approval-field-id={field.id}
+              className="pl-flex-col pl-gap-1 pl-approval-form-span-full"
+            >
               <div className="pl-between pl-gap-2">
                 <div className="pl-flex-col pl-min-w-0">
                   <span className="pl-font-medium pl-text-sm">
                     {field.label}
                     {field.required && (
-                      <span className="text-danger" style={{ marginLeft: 4 }}>
-                        *
-                      </span>
+                      <span className="text-danger pl-approval-required-mark">*</span>
                     )}
                   </span>
                   {field.description && (
@@ -211,39 +206,29 @@ export function ApprovalFormFields({
           };
 
           return (
-            <div key={field.id} className="pl-field">
+            <div
+              key={field.id}
+              data-approval-field-id={field.id}
+              className="pl-field pl-approval-form-span-full"
+            >
               <span className="pl-label">
                 {field.label}
-                {field.required && (
-                  <span className="text-danger" style={{ marginLeft: 4 }}>
-                    *
-                  </span>
-                )}
+                {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
               <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-                {(field.options ?? []).map((opt) => {
+                {(field.options ?? []).map((opt, idx) => {
                   const active = selected.has(opt.value);
                   return (
                     <button
                       key={opt.value}
                       type="button"
                       disabled={disabled}
+                      aria-pressed={active}
+                      data-approval-field-control={idx === 0 ? field.id : undefined}
                       onClick={() => toggleOpt(opt.value)}
-                      style={{
-                        padding: "5px 10px",
-                        borderRadius: 999,
-                        fontSize: "var(--text-xs)",
-                        fontWeight: active ? 600 : 400,
-                        cursor: disabled ? "not-allowed" : "pointer",
-                        border: active
-                          ? "1px solid var(--accent)"
-                          : "1px solid var(--border-default)",
-                        background: active
-                          ? "color-mix(in srgb, var(--accent) 14%, transparent)"
-                          : "var(--bg-elevated)",
-                        color: active ? "var(--accent)" : "var(--text-primary)",
-                        transition: "all 0.15s ease",
-                      }}
+                      className={
+                        active ? "pl-approval-chip pl-approval-chip--active" : "pl-approval-chip"
+                      }
                     >
                       {opt.label}
                     </button>
@@ -258,18 +243,15 @@ export function ApprovalFormFields({
 
         if (field.type === "select") {
           return (
-            <label key={field.id} className="pl-field">
+            <label key={field.id} data-approval-field-id={field.id} className="pl-field">
               <span className="pl-label">
                 {field.label}
-                {field.required && (
-                  <span className="text-danger" style={{ marginLeft: 4 }}>
-                    *
-                  </span>
-                )}
+                {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
               <select
                 className="pl-select"
                 disabled={disabled}
+                data-approval-field-control={field.id}
                 value={typeof val === "string" ? val : val == null ? "" : String(val)}
                 onChange={(e) => onChange(field.id, e.target.value)}
               >
@@ -290,23 +272,23 @@ export function ApprovalFormFields({
 
         if (field.type === "textarea") {
           return (
-            <label key={field.id} className="pl-field">
+            <label
+              key={field.id}
+              data-approval-field-id={field.id}
+              className="pl-field pl-approval-form-span-full"
+            >
               <span className="pl-label">
                 {field.label}
-                {field.required && (
-                  <span className="text-danger" style={{ marginLeft: 4 }}>
-                    *
-                  </span>
-                )}
+                {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
               <textarea
-                className="pl-input"
+                className="pl-input pl-approval-field-textarea"
                 rows={3}
                 disabled={disabled}
+                data-approval-field-control={field.id}
                 placeholder={field.placeholder}
                 value={typeof val === "string" ? val : val == null ? "" : String(val)}
                 onChange={(e) => onChange(field.id, e.target.value)}
-                style={{ resize: "vertical", minHeight: 72 }}
               />
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
               {err && <span className="text-danger pl-text-xs">{err}</span>}
@@ -317,26 +299,22 @@ export function ApprovalFormFields({
         if (field.type === "password") {
           const isShown = Boolean(revealed[field.id]);
           return (
-            <label key={field.id} className="pl-field">
+            <label key={field.id} data-approval-field-id={field.id} className="pl-field">
               <span className="pl-label">
-                <Lock size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                <Lock size={11} className="pl-approval-pw-lock-icon" />
                 {field.label}
-                {field.required && (
-                  <span className="text-danger" style={{ marginLeft: 4 }}>
-                    *
-                  </span>
-                )}
+                {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
-              <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+              <div className="pl-approval-pw-wrap">
                 <input
                   type={isShown ? "text" : "password"}
-                  className="pl-input mono"
+                  className="pl-input mono pl-approval-pw-input"
                   disabled={disabled}
                   autoComplete="off"
+                  data-approval-field-control={field.id}
                   placeholder={field.placeholder}
                   value={typeof val === "string" ? val : val == null ? "" : String(val)}
                   onChange={(e) => onChange(field.id, e.target.value)}
-                  style={{ width: "100%", paddingRight: 36 }}
                 />
                 <button
                   type="button"
@@ -345,17 +323,7 @@ export function ApprovalFormFields({
                     isShown ? t("approvals.form.hideSecret") : t("approvals.form.showSecret")
                   }
                   onClick={() => setRevealed((prev) => ({ ...prev, [field.id]: !prev[field.id] }))}
-                  style={{
-                    position: "absolute",
-                    right: 8,
-                    background: "none",
-                    border: "none",
-                    color: "var(--text-muted)",
-                    cursor: "pointer",
-                    padding: 4,
-                    display: "inline-flex",
-                    alignItems: "center",
-                  }}
+                  className="pl-approval-pw-toggle"
                 >
                   {isShown ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
@@ -368,20 +336,17 @@ export function ApprovalFormFields({
 
         if (field.type === "number") {
           return (
-            <label key={field.id} className="pl-field">
+            <label key={field.id} data-approval-field-id={field.id} className="pl-field">
               <span className="pl-label">
                 {field.label}
-                {field.required && (
-                  <span className="text-danger" style={{ marginLeft: 4 }}>
-                    *
-                  </span>
-                )}
+                {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
               <input
                 type="number"
                 step="any"
                 className="pl-input mono"
                 disabled={disabled}
+                data-approval-field-control={field.id}
                 placeholder={field.placeholder}
                 value={val === undefined || val === null ? "" : String(val)}
                 onChange={(e) => onChange(field.id, e.target.value)}
@@ -394,19 +359,16 @@ export function ApprovalFormFields({
 
         // Default: text
         return (
-          <label key={field.id} className="pl-field">
+          <label key={field.id} data-approval-field-id={field.id} className="pl-field">
             <span className="pl-label">
               {field.label}
-              {field.required && (
-                <span className="text-danger" style={{ marginLeft: 4 }}>
-                  *
-                </span>
-              )}
+              {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
             </span>
             <input
               type="text"
               className="pl-input"
               disabled={disabled}
+              data-approval-field-control={field.id}
               placeholder={field.placeholder}
               value={typeof val === "string" ? val : val == null ? "" : String(val)}
               onChange={(e) => onChange(field.id, e.target.value)}
@@ -460,38 +422,29 @@ export function ApprovalResponseSummary({
   const entries = Object.entries(responseValues);
 
   return (
-    <div
-      style={{
-        marginTop: 8,
-        padding: "8px 12px",
-        borderRadius: 8,
-        background: "var(--bg-subtle)",
-        fontSize: "var(--text-xs)",
-      }}
-    >
-      <div className="muted pl-font-medium" style={{ marginBottom: 6 }}>
+    <div className="pl-approval-response-summary">
+      <div className="muted pl-font-medium pl-approval-response-title">
         {t("approvals.form.responseValuesTitle")}
       </div>
-      <div className="pl-flex-col pl-gap-1">
+      <dl className="pl-approval-response-list">
         {entries.map(([key, val]) => {
           const spec = fieldMap.get(key);
           return (
-            <div key={key} className="pl-row pl-gap-2 pl-items-baseline pl-flex-wrap">
-              <span className="muted" style={{ minWidth: 80 }}>
-                {spec?.label ?? key}:
-              </span>
-              <span
+            <div key={key} className="pl-approval-response-row">
+              <dt className="muted pl-approval-response-label">{spec?.label ?? key}</dt>
+              <dd
                 className={
-                  spec?.type === "number" || spec?.type === "password" ? "mono" : undefined
+                  spec?.type === "number" || spec?.type === "password"
+                    ? "mono pl-approval-response-val"
+                    : "pl-approval-response-val"
                 }
-                style={{ wordBreak: "break-word" }}
               >
                 {formatValue(key, val)}
-              </span>
+              </dd>
             </div>
           );
         })}
-      </div>
+      </dl>
     </div>
   );
 }

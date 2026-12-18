@@ -81,7 +81,19 @@ self.addEventListener("push", (e) => {
 });
 
 async function focusOrOpenUrl(rawUrl) {
-  const targetUrl = new URL(rawUrl, self.location.origin).href;
+  let parsedTarget;
+  try {
+    parsedTarget = new URL(rawUrl, self.location.origin);
+  } catch {
+    parsedTarget = new URL("/#/dashboard", self.location.origin);
+  }
+  const targetUrl = parsedTarget.href;
+  if (parsedTarget.origin !== self.location.origin) {
+    if (self.clients.openWindow) {
+      await self.clients.openWindow(targetUrl);
+    }
+    return;
+  }
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const client of clients) {
     let sameOrigin = false;

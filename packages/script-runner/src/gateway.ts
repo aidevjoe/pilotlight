@@ -58,6 +58,8 @@ import {
   MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
   MAX_APPROVAL_ATTACHMENTS,
   MAX_APPROVAL_CAPTION_CHARS,
+  MAX_APPROVAL_TOTAL_BYTES,
+  MAX_APPROVAL_URL_CHARS,
   MAX_ARTIFACT_FILE_BYTES,
 } from "./worker/limits.js";
 
@@ -94,8 +96,8 @@ export const MAX_RUN_OUTPUT_BYTES = 64 * 1024;
 export const MAX_ENV_VALUE_BYTES = 64 * 1024;
 /** 单次运行最多保存的附件数量。 */
 export const MAX_RUN_ARTIFACTS_COUNT = 10;
-/** 单次运行所有附件累计最大字节数（20 MB）。 */
-export const MAX_RUN_ARTIFACTS_TOTAL_BYTES = 20 * 1024 * 1024;
+/** 单次运行所有附件累计最大字节数（64 MiB）。 */
+export const MAX_RUN_ARTIFACTS_TOTAL_BYTES = 64 * 1024 * 1024;
 
 function sanitizeJsonValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
@@ -2321,6 +2323,7 @@ export class CapabilityGateway {
     if (raw.length > MAX_APPROVAL_ATTACHMENTS) {
       throw new Error(`${method}() supports at most ${MAX_APPROVAL_ATTACHMENTS} attachments`);
     }
+    let totalInlineBytes = 0;
     return raw.map((item, idx) => {
       if (!item || typeof item !== "object") {
         throw new Error(`${method}() attachment[${idx}] must be an object`);
@@ -2332,30 +2335,68 @@ export class CapabilityGateway {
           : undefined;
       const redactOnResolve =
         typeof obj.redactOnResolve === "boolean" ? obj.redactOnResolve : undefined;
+      const rawKind = obj.kind === "image" || obj.kind === "file" ? obj.kind : undefined;
+      const name = typeof obj.name === "string" ? this.redactText(obj.name.trim()) : undefined;
       const common = {
         ...(caption ? { caption } : {}),
         ...(redactOnResolve !== undefined ? { redactOnResolve } : {}),
       };
-      if (typeof obj.artifactId === "string") {
+      const hasArtifact = obj.artifactId !== undefined;
+      const hasQr = obj.qrText !== undefined;
+      const hasUrl = obj.url !== undefined;
+      const hasData = obj.data !== undefined;
+      const modeCount = Number(hasArtifact) + Number(hasQr) + Number(hasUrl) + Number(hasData);
+      if (modeCount !== 1) {
+        throw new Error(
+          `${method}() attachment[${idx}] must provide exactly one of artifactId, qrText, url, or data`,
+        );
+      }
+      if (hasArtifact) {
+        if (typeof obj.artifactId !== "string") {
+          throw new Error(`${method}() attachment[${idx}].artifactId must be a string`);
+        }
         return {
           artifactId: obj.artifactId.trim(),
+          ...(rawKind ? { kind: rawKind } : {}),
           ...common,
         };
       }
-      if (typeof obj.qrText === "string") {
+      if (hasQr) {
+        if (typeof obj.qrText !== "string") {
+          throw new Error(`${method}() attachment[${idx}].qrText must be a string`);
+        }
         return {
           qrText: this.redactText(obj.qrText),
           ...common,
         };
       }
+      if (hasUrl) {
+        if (typeof obj.url !== "string") {
+          throw new Error(`${method}() attachment[${idx}].url must be a string`);
+        }
+        const trimmedUrl = this.redactText(obj.url.trim());
+        if (trimmedUrl.length > MAX_APPROVAL_URL_CHARS) {
+          throw new Error(
+            `${method}() attachment[${idx}] url exceeds maximum length (${MAX_APPROVAL_URL_CHARS} chars)`,
+          );
+        }
+        return {
+          url: trimmedUrl,
+          ...(rawKind ? { kind: rawKind } : {}),
+          ...(name ? { name } : {}),
+          ...common,
+        };
+      }
       const rawData = obj.data;
       let data: Uint8Array | string;
+      let estimatedBytes = 0;
       if (rawData instanceof Uint8Array) {
         if (rawData.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
           throw new Error(
             `${method}() attachment[${idx}] (${rawData.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
           );
         }
+        estimatedBytes = rawData.byteLength;
         data = rawData;
       } else if (rawData && typeof rawData === "object" && "__bytesBase64" in rawData) {
         const decoded = new Uint8Array(
@@ -2369,6 +2410,7 @@ export class CapabilityGateway {
             `${method}() attachment[${idx}] (${decoded.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
           );
         }
+        estimatedBytes = decoded.byteLength;
         data = decoded;
       } else if (typeof rawData === "string") {
         if (rawData.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
@@ -2376,19 +2418,29 @@ export class CapabilityGateway {
             `${method}() attachment[${idx}] exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
           );
         }
+        const commaIdx = rawData.indexOf(",");
+        const b64Len =
+          rawData.startsWith("data:") && commaIdx >= 0
+            ? rawData.length - commaIdx - 1
+            : rawData.length;
+        estimatedBytes = Math.floor((b64Len * 3) / 4);
         data = rawData;
       } else {
         throw new Error(
-          `${method}() attachment[${idx}] must provide one of artifactId, qrText, or data`,
+          `${method}() attachment[${idx}] must provide exactly one of artifactId, qrText, url, or data`,
         );
       }
-      const name = typeof obj.name === "string" ? this.redactText(obj.name.trim()) : undefined;
+      totalInlineBytes += estimatedBytes;
+      if (totalInlineBytes > MAX_APPROVAL_TOTAL_BYTES) {
+        throw new Error(
+          `${method}() total inline attachments size (${totalInlineBytes} bytes) exceeds maximum limit (${MAX_APPROVAL_TOTAL_BYTES} bytes)`,
+        );
+      }
       const mimeType = typeof obj.mimeType === "string" ? obj.mimeType.trim() : undefined;
       return {
         data,
-        ...(mimeType
-          ? { mimeType: mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif" }
-          : {}),
+        ...(mimeType ? { mimeType } : {}),
+        ...(rawKind ? { kind: rawKind } : {}),
         ...(name ? { name } : {}),
         ...common,
       };

@@ -470,24 +470,28 @@ export interface ApprovalActionOption {
 export type ApprovalAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
 export interface ApprovalArtifactAttachmentInput {
-  /** 引用本次运行通过 `ctx.run.saveArtifact()` 保存的图片附件 ID */
+  /** 引用本次运行通过 `ctx.run.saveArtifact()` 保存的图片或文件附件 ID */
   artifactId: string;
-  /** 可选图注（最多 200 字） */
+  /** 可选附件类型；省略时按内容魔数自动识别图片，非图片默认归类为 `"file"`（仅下载） */
+  kind?: "image" | "file";
+  /** 可选图注或说明（最多 200 字） */
   caption?: string;
-  /** 审批结束后是否自动删除原图（默认 false；适合验证码/登录二维码等敏感图片） */
+  /** 审批结束后是否自动删除原图/原文件（默认 false；适合验证码/登录二维码等敏感附件） */
   redactOnResolve?: boolean;
 }
 
 export interface ApprovalInlineAttachmentInput {
-  /** 原始图片字节（`Uint8Array`）、纯 base64 字符串或 `data:image/...;base64,...` Data URL */
+  /** 原始字节（`Uint8Array`）、纯 base64 字符串或 `data:...;base64,...` Data URL */
   data: Uint8Array | string;
-  /** 可选 MIME 类型（不传时按图片魔数自动识别，仅支持 png/jpeg/webp/gif） */
-  mimeType?: ApprovalAttachmentMimeType;
+  /** 可选 MIME 类型（不传时按图片魔数或扩展名识别；`file` 类型不强制为图片） */
+  mimeType?: ApprovalAttachmentMimeType | string;
+  /** 可选附件类型；省略时按魔数识别图片，非图片需显式传 `"file"` */
+  kind?: "image" | "file";
   /** 可选展示文件名 */
   name?: string;
-  /** 可选图注（最多 200 字） */
+  /** 可选图注或说明（最多 200 字） */
   caption?: string;
-  /** 审批结束后是否自动删除原图（默认 false） */
+  /** 审批结束后是否自动删除原图/原文件（默认 false） */
   redactOnResolve?: boolean;
 }
 
@@ -500,8 +504,24 @@ export interface ApprovalQrCodeAttachmentInput {
   redactOnResolve?: boolean;
 }
 
+export interface ApprovalUrlAttachmentInput {
+  /** 外部 HTTP/HTTPS 直链（不落盘、不由服务端代理转发） */
+  url: string;
+  /** 可选附件类型；省略时按路径后缀推断图片，其余默认为 `"file"` */
+  kind?: "image" | "file";
+  /** 可选展示文件名 */
+  name?: string;
+  /** 可选图注或说明（最多 200 字） */
+  caption?: string;
+  /** 审批结束后是否自动移除该链接/临时文件（默认 false；适合带签名或时效性的临时下载链接、临时文件等用完即删场景） */
+  redactOnResolve?: boolean;
+}
+
 export type ApprovalAttachmentInput =
-  ApprovalArtifactAttachmentInput | ApprovalInlineAttachmentInput | ApprovalQrCodeAttachmentInput;
+  | ApprovalArtifactAttachmentInput
+  | ApprovalInlineAttachmentInput
+  | ApprovalQrCodeAttachmentInput
+  | ApprovalUrlAttachmentInput;
 
 export interface ApprovalWaitRequest {
   title: string;
@@ -511,7 +531,7 @@ export interface ApprovalWaitRequest {
   actions: readonly ApprovalActionOption[];
   /** 可选：交互式表单字段定义（最多 12 个；填写后通过 `result.values` 返回） */
   fields?: readonly ApprovalFieldSpec[];
-  /** 可选：附带图片/运行附件/二维码（最多 4 张，单张 ≤ 2 MiB，总计 ≤ 5 MiB） */
+  /** 可选：附带图片/文件/运行附件/二维码/外链（最多 4 个；内联 data 单个 ≤ 16 MiB，总计 ≤ 32 MiB） */
   attachments?: readonly ApprovalAttachmentInput[];
   /** 等待超时毫秒数（默认 300000 即 5 分钟，最大 3600000 即 1 小时） */
   timeoutMs?: number;
@@ -572,7 +592,7 @@ export interface ApprovalAsyncRequest {
   actions: readonly ApprovalAsyncActionOption[];
   /** 可选：交互式表单字段定义（最多 12 个；回调时通过 `approval.values` 传入） */
   fields?: readonly ApprovalFieldSpec[];
-  /** 可选：附带图片/运行附件/二维码（最多 4 张，单张 ≤ 2 MiB，总计 ≤ 5 MiB） */
+  /** 可选：附带图片/文件/运行附件/二维码/外链（最多 4 个；内联 data 单个 ≤ 16 MiB，总计 ≤ 32 MiB） */
   attachments?: readonly ApprovalAttachmentInput[];
   /** 可选：透传给回调脚本的业务上下文快照（仅用于异步回调，上限 16 KB；回调时通过 `approval.payload` 传入，不污染 `ctx.params`） */
   payload?: Record<string, unknown>;
@@ -843,7 +863,7 @@ export interface ScriptRunInfo {
   setOutput(data: Record<string, unknown>): void;
   /**
    * 保存本次运行的附件（关键截图、JSON/CSV 文本或二进制数据）。
-   * 附件随运行历史过期策略自动清理；单文件上限 5 MB，单次运行最多 10 个 / 总计 20 MB。
+   * 附件随运行历史过期策略自动清理；单文件上限 16 MiB，单次运行最多 10 个 / 总计 64 MiB。
    */
   saveArtifact(
     name: string,

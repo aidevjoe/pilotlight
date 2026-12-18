@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AppLocale,
@@ -589,7 +590,7 @@ export async function routeApprovalRequests(
   if (method === "GET" && attachmentMatch) {
     const approvalId = safeDecodeURIComponent(attachmentMatch[1] ?? "", "approvalId");
     const attachmentId = safeDecodeURIComponent(attachmentMatch[2] ?? "", "attachmentId");
-    const found = await ctx.approvalManager.getAttachmentContent(approvalId, attachmentId);
+    const found = await ctx.approvalManager.getAttachmentStreamTarget(approvalId, attachmentId);
     if (found.status === "redacted") {
       sendJson(res, 410, {
         error: "ATTACHMENT_REDACTED",
@@ -609,14 +610,28 @@ export async function routeApprovalRequests(
       /['()*]/g,
       (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
     );
+    const disposition = found.meta.kind === "file" ? "attachment" : "inline";
     res.writeHead(200, {
-      "Content-Type": found.meta.mimeType,
-      "Content-Length": String(found.buffer.byteLength),
+      "Content-Type": found.meta.mimeType || "application/octet-stream",
+      "Content-Length": String(found.sizeBytes),
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
-      "Content-Disposition": `inline; filename="${safeFileName}"; filename*=UTF-8''${rfc5987Name}`,
+      "Content-Disposition": `${disposition}; filename="${safeFileName}"; filename*=UTF-8''${rfc5987Name}`,
     });
-    res.end(found.buffer);
+    const stream = fs.createReadStream(found.absFile);
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+      }
+    });
+    stream.on("error", () => {
+      if (!res.headersSent) {
+        sendJson(res, 404, { error: "NOT_FOUND", message: "Approval attachment not found" });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
     return true;
   }
 

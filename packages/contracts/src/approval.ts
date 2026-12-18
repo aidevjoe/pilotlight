@@ -69,7 +69,7 @@ export interface ApprovalCallbackContext {
   selfCallback?: boolean;
 }
 
-export type ApprovalAttachmentKind = "image" | "qrcode";
+export type ApprovalAttachmentKind = "image" | "qrcode" | "file";
 
 export type ApprovalAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
@@ -78,15 +78,17 @@ export interface ApprovalAttachmentMeta {
   attachmentId: string;
   /** 展示文件名 */
   name: string;
-  /** 图片 MIME 类型 */
-  mimeType: ApprovalAttachmentMimeType;
-  /** 图片字节大小 */
-  sizeBytes: number;
-  /** 可选图注（最多 200 字） */
+  /** MIME 类型（本地附件必填；外链 `url` 附件可省略） */
+  mimeType?: string;
+  /** 字节大小（本地附件必填；外链 `url` 附件可省略） */
+  sizeBytes?: number;
+  /** 可选图注或说明（最多 200 字） */
   caption?: string;
-  /** 附件视觉类型：`qrcode` 在前端暗黑模式下会添加白色静区与像素化渲染 */
+  /** 附件类型：`qrcode` 在暗黑模式下添加白色静区与像素化渲染；`file` 仅提供下载不内联预览 */
   kind: ApprovalAttachmentKind;
-  /** 审批结束后是否自动删除磁盘原图（默认 false） */
+  /** 外部直链 URL（仅外链附件使用，不落盘、不由服务端代理；审批结束后若 `redactOnResolve` 为 true 会移除） */
+  url?: string;
+  /** 审批结束后是否自动删除磁盘原图/临时文件或移除外链（默认 false；适合用完即删场景） */
   redactOnResolve?: boolean;
   /** 是否已在审批结束后被自动清除 */
   redacted?: boolean;

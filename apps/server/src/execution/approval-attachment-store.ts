@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import {
+  type ApprovalAttachmentKind,
   type ApprovalAttachmentMeta,
   type ApprovalAttachmentMimeType,
   type NotificationAttachment,
@@ -12,8 +13,10 @@ import {
   MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
   MAX_APPROVAL_ATTACHMENTS,
   MAX_APPROVAL_CAPTION_CHARS,
+  MAX_APPROVAL_NOTIFY_INLINE_IMAGE_BYTES,
   MAX_APPROVAL_QR_TEXT_CHARS,
   MAX_APPROVAL_TOTAL_BYTES,
+  MAX_APPROVAL_URL_CHARS,
 } from "@pilot/script-runner/limits";
 import type { ApprovalAttachmentInput } from "@pilot/script-sdk";
 import QRCode from "qrcode";
@@ -21,11 +24,31 @@ import QRCode from "qrcode";
 const SAFE_ID_RE = /^[a-zA-Z0-9._-]+$/;
 const DATA_URL_RE = /^data:([^;,\s]+);base64,(.+)$/i;
 
-const MIME_TO_EXT: Readonly<Record<ApprovalAttachmentMimeType, string>> = {
+const IMAGE_MIME_TO_EXT: Readonly<Record<ApprovalAttachmentMimeType, string>> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/webp": ".webp",
   "image/gif": ".gif",
+};
+
+const IMAGE_EXT_SET = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+
+const FILE_EXT_TO_MIME: Readonly<Record<string, string>> = {
+  ".pdf": "application/pdf",
+  ".txt": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".7z": "application/x-7z-compressed",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 
 export interface ResolvedRunArtifact {
@@ -55,6 +78,57 @@ function sanitizeDisplayName(raw: string | undefined, fallback: string): string 
     return fallback;
   }
   return trimmed.slice(0, 120);
+}
+
+function sanitizeFileExt(name: string): string {
+  const ext = path.extname(name).toLowerCase();
+  if (/^\.[a-z0-9]{1,10}$/.test(ext)) {
+    return ext;
+  }
+  return ".bin";
+}
+
+function sanitizeMimeType(explicit: string | undefined, name: string): string {
+  if (explicit) {
+    const clean = explicit
+      .trim()
+      .replace(/[\r\n]/g, "")
+      .slice(0, 128);
+    if (clean && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(;.*)?$/i.test(clean)) {
+      return clean;
+    }
+  }
+  const ext = path.extname(name).toLowerCase();
+  return FILE_EXT_TO_MIME[ext] ?? "application/octet-stream";
+}
+
+function validateExternalUrl(rawUrl: string, index: number): URL {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new ValidationError(`Approval attachment[${index}] url must not be empty`);
+  }
+  if (trimmed.length > MAX_APPROVAL_URL_CHARS) {
+    throw new ValidationError(
+      `Approval attachment[${index}] url exceeds maximum length (${MAX_APPROVAL_URL_CHARS} chars)`,
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ValidationError(`Approval attachment[${index}] url is not a valid URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ValidationError(
+      `Approval attachment[${index}] url must use http: or https: protocol`,
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new ValidationError(
+      `Approval attachment[${index}] url must not contain embedded credentials`,
+    );
+  }
+  return parsed;
 }
 
 /**
@@ -104,18 +178,20 @@ export function detectImageMimeFromBytes(
   return undefined;
 }
 
-function decodeInlineImage(
+function decodeInlineBytes(
   rawData: Uint8Array | string,
   explicitMime: string | undefined,
+  requireImage: boolean,
   index: number,
-): { bytes: Uint8Array; mimeType: ApprovalAttachmentMimeType } {
-  if (explicitMime?.toLowerCase().includes("svg")) {
+): { bytes: Uint8Array; declaredMime?: string } {
+  if (requireImage && explicitMime?.toLowerCase().includes("svg")) {
     throw new ValidationError(
       `Approval attachment[${index}] rejects SVG images for security reasons; use PNG, JPEG, WebP, or GIF`,
     );
   }
 
   let bytes: Uint8Array;
+  let declaredMime = explicitMime;
   if (rawData instanceof Uint8Array) {
     bytes = rawData;
   } else if (typeof rawData === "string") {
@@ -126,12 +202,13 @@ function decodeInlineImage(
     let b64 = trimmed;
     const dataUrlMatch = DATA_URL_RE.exec(trimmed);
     if (dataUrlMatch) {
-      const declaredMime = (dataUrlMatch[1] ?? "").toLowerCase();
-      if (declaredMime.includes("svg")) {
+      const matchedMime = (dataUrlMatch[1] ?? "").toLowerCase();
+      if (requireImage && matchedMime.includes("svg")) {
         throw new ValidationError(
           `Approval attachment[${index}] rejects SVG data URLs for security reasons`,
         );
       }
+      declaredMime = declaredMime ?? matchedMime;
       b64 = dataUrlMatch[2] ?? "";
     }
     if (b64.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
@@ -148,21 +225,14 @@ function decodeInlineImage(
   }
 
   if (bytes.byteLength === 0) {
-    throw new ValidationError(`Approval attachment[${index}] image data is empty`);
+    throw new ValidationError(`Approval attachment[${index}] data is empty`);
   }
   if (bytes.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
     throw new ValidationError(
       `Approval attachment[${index}] (${bytes.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
     );
   }
-
-  const detected = detectImageMimeFromBytes(bytes);
-  if (!detected) {
-    throw new ValidationError(
-      `Approval attachment[${index}] has unsupported or invalid image format (only PNG, JPEG, WebP, GIF are supported)`,
-    );
-  }
-  return { bytes, mimeType: detected };
+  return { bytes, declaredMime };
 }
 
 async function renderQrCodePng(qrText: string, index: number): Promise<Uint8Array> {
@@ -190,9 +260,9 @@ async function renderQrCodePng(qrText: string, index: number): Promise<Uint8Arra
 
 /**
  * 审批附件独立磁盘存储管理器：
- * - 文件落盘到 `<runtimeDir>/approval-artifacts/<approvalId>/<attachmentId><ext>`
- * - 与 `RunArtifactStore` 解耦，避免运行记录先被清理导致异步审批缺图
- * - 支持 `redactOnResolve` 自动销毁敏感原图、历史清理级联删目录以及启动孤儿目录清理
+ * - 本地文件落盘到 `<runtimeDir>/approval-artifacts/<approvalId>/<attachmentId><ext>`
+ * - 外链 `url` 仅保存元数据，不落盘、不由服务端代理
+ * - 支持 `kind: "image" | "qrcode" | "file"`、`redactOnResolve` 自动清理以及流式读取定位
  */
 export class ApprovalAttachmentStore {
   readonly rootDir: string;
@@ -221,17 +291,30 @@ export class ApprovalAttachmentStore {
       );
     }
 
-    const prepared: Array<{
-      attachmentId: string;
-      name: string;
-      mimeType: ApprovalAttachmentMimeType;
-      bytes: Uint8Array;
-      caption?: string;
-      kind: "image" | "qrcode";
-      redactOnResolve?: boolean;
-    }> = [];
+    type PreparedItem =
+      | {
+          mode: "local";
+          attachmentId: string;
+          name: string;
+          mimeType: string;
+          ext: string;
+          bytes: Uint8Array;
+          caption?: string;
+          kind: ApprovalAttachmentKind;
+          redactOnResolve?: boolean;
+        }
+      | {
+          mode: "url";
+          attachmentId: string;
+          name: string;
+          url: string;
+          caption?: string;
+          kind: "image" | "file";
+          redactOnResolve?: boolean;
+        };
 
-    let totalBytes = 0;
+    const prepared: PreparedItem[] = [];
+    let totalInlineBytes = 0;
 
     for (let i = 0; i < inputs.length; i++) {
       const item = inputs[i];
@@ -244,21 +327,52 @@ export class ApprovalAttachmentStore {
           ? item.caption.trim().slice(0, MAX_APPROVAL_CAPTION_CHARS)
           : undefined;
       const redactOnResolve = item.redactOnResolve === true ? true : undefined;
+      const explicitKind =
+        "kind" in item && (item.kind === "image" || item.kind === "file") ? item.kind : undefined;
 
       const hasArtifact = "artifactId" in item && typeof item.artifactId === "string";
       const hasQr = "qrText" in item && typeof item.qrText === "string";
       const hasData = "data" in item && item.data !== undefined;
-      const modeCount = Number(hasArtifact) + Number(hasQr) + Number(hasData);
+      const hasUrl = "url" in item && typeof item.url === "string";
+      const modeCount = Number(hasArtifact) + Number(hasQr) + Number(hasData) + Number(hasUrl);
       if (modeCount !== 1) {
         throw new ValidationError(
-          `Approval attachment[${i}] must specify exactly one of artifactId, data, or qrText`,
+          `Approval attachment[${i}] must specify exactly one of artifactId, data, qrText, or url`,
         );
       }
 
+      const attachmentId = `att-${randomBytes(6).toString("hex")}`;
+
+      if (hasUrl) {
+        const parsed = validateExternalUrl((item as { url: string }).url, i);
+        const rawPathExt = path.extname(parsed.pathname).toLowerCase();
+        const inferredKind: "image" | "file" =
+          explicitKind ?? (IMAGE_EXT_SET.has(rawPathExt) ? "image" : "file");
+        let urlFileName = "";
+        try {
+          urlFileName = decodeURIComponent(path.basename(parsed.pathname));
+        } catch {
+          urlFileName = path.basename(parsed.pathname);
+        }
+        const fallbackName = urlFileName || parsed.hostname || `link-${i + 1}`;
+        const name = sanitizeDisplayName((item as { name?: string }).name, fallbackName);
+        prepared.push({
+          mode: "url",
+          attachmentId,
+          name,
+          url: parsed.toString(),
+          ...(caption ? { caption } : {}),
+          kind: inferredKind,
+          ...(redactOnResolve ? { redactOnResolve: true } : {}),
+        });
+        continue;
+      }
+
       let bytes: Uint8Array;
-      let mimeType: ApprovalAttachmentMimeType;
+      let mimeType: string;
+      let ext: string;
       let name: string;
-      let kind: "image" | "qrcode" = "image";
+      let kind: ApprovalAttachmentKind = "image";
 
       if (hasArtifact) {
         const artifactId = (item as { artifactId: string }).artifactId.trim();
@@ -276,48 +390,75 @@ export class ApprovalAttachmentStore {
             `Approval attachment[${i}] artifact '${artifactId}' not found in current run`,
           );
         }
-        if (artifact.bytes.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
-          throw new ValidationError(
-            `Approval attachment[${i}] artifact '${artifact.name}' (${artifact.bytes.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
-          );
-        }
-        const detected = detectImageMimeFromBytes(artifact.bytes);
-        if (!detected) {
+        bytes = artifact.bytes;
+        const detectedImage = detectImageMimeFromBytes(bytes);
+        if (explicitKind === "image" && !detectedImage) {
           throw new ValidationError(
             `Approval attachment[${i}] artifact '${artifact.name}' is not a supported image (PNG, JPEG, WebP, GIF)`,
           );
         }
-        bytes = artifact.bytes;
-        mimeType = detected;
-        name = sanitizeDisplayName(artifact.name, `attachment-${i + 1}${MIME_TO_EXT[detected]}`);
+        if (explicitKind !== "file" && detectedImage) {
+          kind = "image";
+          mimeType = detectedImage;
+          ext = IMAGE_MIME_TO_EXT[detectedImage];
+          name = sanitizeDisplayName(artifact.name, `attachment-${i + 1}${ext}`);
+        } else {
+          kind = "file";
+          name = sanitizeDisplayName(artifact.name, `file-${i + 1}`);
+          mimeType = sanitizeMimeType(artifact.mimeType, name);
+          ext = sanitizeFileExt(name);
+        }
       } else if (hasQr) {
         bytes = await renderQrCodePng((item as { qrText: string }).qrText, i);
         mimeType = "image/png";
+        ext = ".png";
         name = `qrcode-${i + 1}.png`;
         kind = "qrcode";
       } else {
-        const inline = item as { data: Uint8Array | string; mimeType?: string; name?: string };
-        const decoded = decodeInlineImage(inline.data, inline.mimeType, i);
+        const inline = item as {
+          data: Uint8Array | string;
+          mimeType?: string;
+          name?: string;
+          kind?: "image" | "file";
+        };
+        const isFileMode = explicitKind === "file";
+        const decoded = decodeInlineBytes(inline.data, inline.mimeType, !isFileMode, i);
         bytes = decoded.bytes;
-        mimeType = decoded.mimeType;
-        name = sanitizeDisplayName(inline.name, `image-${i + 1}${MIME_TO_EXT[mimeType]}`);
-      }
-
-      totalBytes += bytes.byteLength;
-      if (totalBytes > MAX_APPROVAL_TOTAL_BYTES) {
-        throw new ValidationError(
-          `Total approval attachments size (${totalBytes} bytes) exceeds maximum limit (${MAX_APPROVAL_TOTAL_BYTES} bytes)`,
-        );
+        totalInlineBytes += bytes.byteLength;
+        if (totalInlineBytes > MAX_APPROVAL_TOTAL_BYTES) {
+          throw new ValidationError(
+            `Total inline approval attachments size (${totalInlineBytes} bytes) exceeds maximum limit (${MAX_APPROVAL_TOTAL_BYTES} bytes)`,
+          );
+        }
+        if (isFileMode) {
+          kind = "file";
+          name = sanitizeDisplayName(inline.name, `file-${i + 1}`);
+          mimeType = sanitizeMimeType(decoded.declaredMime, name);
+          ext = sanitizeFileExt(name);
+        } else {
+          const detected = detectImageMimeFromBytes(bytes);
+          if (!detected) {
+            throw new ValidationError(
+              `Approval attachment[${i}] has unsupported or invalid image format (only PNG, JPEG, WebP, GIF are supported; pass kind: "file" for non-image files)`,
+            );
+          }
+          kind = "image";
+          mimeType = detected;
+          ext = IMAGE_MIME_TO_EXT[detected];
+          name = sanitizeDisplayName(inline.name, `image-${i + 1}${ext}`);
+        }
       }
 
       prepared.push({
-        attachmentId: `att-${randomBytes(6).toString("hex")}`,
+        mode: "local",
+        attachmentId,
         name,
         mimeType,
+        ext,
         bytes,
         ...(caption ? { caption } : {}),
         kind,
-        ...(redactOnResolve ? { redactOnResolve } : {}),
+        ...(redactOnResolve ? { redactOnResolve: true } : {}),
       });
     }
 
@@ -327,14 +468,27 @@ export class ApprovalAttachmentStore {
       throw new ValidationError("Resolved approval attachment directory escapes storage root");
     }
 
+    const hasLocal = prepared.some((p) => p.mode === "local");
     const metas: ApprovalAttachmentMeta[] = [];
     const notificationAttachments: NotificationAttachment[] = [];
 
     try {
-      await fsp.mkdir(absDir, { recursive: true });
+      if (hasLocal) {
+        await fsp.mkdir(absDir, { recursive: true });
+      }
       for (const item of prepared) {
-        const ext = MIME_TO_EXT[item.mimeType];
-        const fileName = `${item.attachmentId}${ext}`;
+        if (item.mode === "url") {
+          metas.push({
+            attachmentId: item.attachmentId,
+            name: item.name,
+            ...(item.caption ? { caption: item.caption } : {}),
+            kind: item.kind,
+            url: item.url,
+            ...(item.redactOnResolve ? { redactOnResolve: true } : {}),
+          });
+          continue;
+        }
+        const fileName = `${item.attachmentId}${item.ext}`;
         const relPath = path.posix.join(dirSegment, fileName);
         const absFile = path.resolve(absDir, fileName);
         if (!absFile.startsWith(`${this.rootDir}${path.sep}`)) {
@@ -351,26 +505,33 @@ export class ApprovalAttachmentStore {
           ...(item.redactOnResolve ? { redactOnResolve: true } : {}),
           relPath,
         });
-        notificationAttachments.push({
-          name: item.name,
-          mimeType: item.mimeType,
-          bytes: item.bytes,
-          sizeBytes: item.bytes.byteLength,
-          ...(item.caption ? { caption: item.caption } : {}),
-        });
+        if (
+          (item.kind === "image" || item.kind === "qrcode") &&
+          item.bytes.byteLength <= MAX_APPROVAL_NOTIFY_INLINE_IMAGE_BYTES
+        ) {
+          notificationAttachments.push({
+            name: item.name,
+            mimeType: item.mimeType as ApprovalAttachmentMimeType,
+            bytes: item.bytes,
+            sizeBytes: item.bytes.byteLength,
+            ...(item.caption ? { caption: item.caption } : {}),
+          });
+        }
       }
     } catch (err) {
-      await fsp.rm(absDir, { recursive: true, force: true }).catch(() => {});
+      if (hasLocal) {
+        await fsp.rm(absDir, { recursive: true, force: true }).catch(() => {});
+      }
       throw err;
     }
 
     return { metas, notificationAttachments };
   }
 
-  async readContent(
+  async resolveLocalFile(
     meta: ApprovalAttachmentMeta,
     expectedApprovalId?: string,
-  ): Promise<Buffer | null> {
+  ): Promise<{ absFile: string; sizeBytes: number } | null> {
     if (meta.redacted || !meta.relPath) {
       return null;
     }
@@ -390,7 +551,9 @@ export class ApprovalAttachmentStore {
       return null;
     }
     try {
-      return await fsp.readFile(absFile);
+      const stat = await fsp.stat(absFile);
+      if (!stat.isFile()) return null;
+      return { absFile, sizeBytes: stat.size };
     } catch {
       return null;
     }
@@ -414,7 +577,7 @@ export class ApprovalAttachmentStore {
           filesToRemove.push(absFile);
         }
       }
-      const { relPath: _removed, ...rest } = meta;
+      const { relPath: _removedRelPath, url: _removedUrl, ...rest } = meta;
       return {
         ...rest,
         redacted: true,

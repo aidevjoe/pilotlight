@@ -134,6 +134,20 @@ describe("deep-link helpers", () => {
       fullUrl: `${TEST_ORIGIN}/#/devices/pixel-9`,
     });
 
+    const externalEvent: NotificationEvent = {
+      title: "External link",
+      body: "Open doc",
+      severity: "info",
+      actionUrl: "https://external.example.invalid/report",
+      runId: "run-55",
+      ts: Date.now(),
+    };
+    expect(resolveNotificationActionUrl(externalEvent, TEST_ORIGIN)).toEqual({
+      hashPath: "/#/history/run-55",
+      fullUrl: "https://external.example.invalid/report",
+      isExternal: true,
+    });
+
     expect(resolveVapidSubject(`${TEST_ORIGIN}/subpath`)).toBe(TEST_ORIGIN);
     expect(resolveVapidSubject(TEST_LOCAL_HTTP)).toBe("mailto:noreply@pilotlight.local");
     expect(resolveVapidSubject("")).toBe("mailto:noreply@pilotlight.local");

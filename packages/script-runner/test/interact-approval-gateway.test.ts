@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CapabilityGateway, InMemoryEnvHandle, InMemoryInteractHandle } from "../src/gateway.js";
+import {
+  MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
+  MAX_APPROVAL_URL_CHARS,
+} from "../src/worker/limits.js";
 
 describe("CapabilityGateway interact approvals", () => {
   it("preserves action.callback and redacts secrets in payload, fields, and runScript.params", async () => {
@@ -219,11 +223,112 @@ describe("CapabilityGateway interact approvals", () => {
           title: "Oversized base64 string",
           body: "Body",
           actions: [{ id: "ok", label: "OK" }],
-          attachments: [{ data: "A".repeat(4 * 1024 * 1024), mimeType: "image/png" }],
+          attachments: [
+            { data: "A".repeat(MAX_APPROVAL_ATTACHMENT_STRING_CHARS + 1), mimeType: "image/png" },
+          ],
         },
       },
     });
     expect(oversizedStr.ok).toBe(false);
     expect(oversizedStr.error?.message).toContain("exceeds maximum size");
+  });
+
+  it("validates url/file attachments, rejects multi-mode items, oversized urls, and >32 MiB cumulative inline bytes", async () => {
+    const interact = new InMemoryInteractHandle();
+    const env = new InMemoryEnvHandle([
+      { id: "env-1", name: "LINK_TOKEN", value: "secret-link-token-777" },
+    ]);
+    const gateway = new CapabilityGateway({
+      manifest: {
+        id: "demo.attachments.v2",
+        permissions: ["notify.send", "env.read"],
+        allowedEnv: ["LINK_TOKEN"],
+      },
+      env,
+      interact,
+    });
+
+    await gateway.handleRequest({
+      id: "env-1",
+      method: "env.get",
+      params: { name: "LINK_TOKEN" },
+    });
+
+    const okRes = await gateway.handleRequest({
+      id: "att-url-ok",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Review report",
+          body: "See link",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [
+            {
+              url: "https://files.example.invalid/report.pdf?t=secret-link-token-777",
+              kind: "file",
+              name: "report.pdf",
+            },
+          ],
+        },
+      },
+    });
+    expect(okRes.ok).toBe(true);
+    expect(interact.approvalAsyncs[0]?.attachments?.[0]).toEqual({
+      url: "https://files.example.invalid/report.pdf?t=***",
+      kind: "file",
+      name: "report.pdf",
+    });
+
+    const multiMode = await gateway.handleRequest({
+      id: "att-multi-mode",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Ambiguous",
+          body: "Body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [{ artifactId: "art-1", url: "https://files.example.invalid/a.png" }],
+        },
+      },
+    });
+    expect(multiMode.ok).toBe(false);
+    expect(multiMode.error?.message).toContain("exactly one");
+
+    const longUrl = await gateway.handleRequest({
+      id: "att-long-url",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Long URL",
+          body: "Body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [
+            { url: `https://files.example.invalid/${"a".repeat(MAX_APPROVAL_URL_CHARS)}` },
+          ],
+        },
+      },
+    });
+    expect(longUrl.ok).toBe(false);
+    expect(longUrl.error?.message).toContain("exceeds maximum length");
+
+    const chunk12MiB = new Uint8Array(12 * 1024 * 1024);
+    const overTotal = await gateway.handleRequest({
+      id: "att-over-total",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Too large total",
+          body: "Body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [
+            { data: chunk12MiB, kind: "file", name: "a.bin" },
+            { data: chunk12MiB, kind: "file", name: "b.bin" },
+            { data: chunk12MiB, kind: "file", name: "c.bin" },
+          ],
+        },
+      },
+    });
+    expect(overTotal.ok).toBe(false);
+    expect(overTotal.error?.message).toContain("total inline attachments size");
   });
 });

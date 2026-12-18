@@ -1,6 +1,6 @@
 import type { ApprovalActionSpec, ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
 import { Clock, ExternalLink, FileCode2, XCircle } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import type { BadgeTone } from "../../lib/labels.js";
 import { Badge, Button } from "../ui/index.js";
@@ -14,6 +14,85 @@ import {
   validateApprovalFormFields,
 } from "./ApprovalFormFields.js";
 import { formatRelativeCreated, formatRemainingExpires } from "./approvalTime.js";
+
+const BODY_URL_RE = /https?:\/\/[^\s<>"'`\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+/gi;
+const TRAILING_PUNCT_RE = /[.,;:!?'"]+$/;
+
+export type ApprovalBodySegment =
+  | { type: "text"; text: string; start: number }
+  | { type: "link"; text: string; href: string; start: number };
+
+function trimMatchedUrl(raw: string): { url: string; trailing: string } {
+  let url = raw;
+  let trailing = "";
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (last === ")" || last === "]" || last === "}") {
+      const open = last === ")" ? "(" : last === "]" ? "[" : "{";
+      let openCount = 0;
+      let closeCount = 0;
+      for (const ch of url) {
+        if (ch === open) openCount += 1;
+        else if (ch === last) closeCount += 1;
+      }
+      if (closeCount > openCount) {
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+        continue;
+      }
+      break;
+    }
+    const punctMatch = TRAILING_PUNCT_RE.exec(url);
+    if (punctMatch) {
+      trailing = punctMatch[0] + trailing;
+      url = url.slice(0, -punctMatch[0].length);
+      continue;
+    }
+    break;
+  }
+  return { url, trailing };
+}
+
+/** 将审批正文拆分为纯文本与安全的 http(s) 外链片段，自动剥离句末标点与不成对闭括号。 */
+export function splitApprovalBodySegments(body: string): ApprovalBodySegment[] {
+  const segments: ApprovalBodySegment[] = [];
+  let cursor = 0;
+  const regex = new RegExp(BODY_URL_RE.source, "gi");
+
+  let match: RegExpExecArray | null = regex.exec(body);
+  while (match !== null) {
+    const start = match.index;
+    const raw = match[0];
+    if (start > cursor) {
+      segments.push({ type: "text", text: body.slice(cursor, start), start: cursor });
+    }
+    const { url, trailing } = trimMatchedUrl(raw);
+    let validHref: string | undefined;
+    try {
+      const parsed = new URL(url);
+      if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname) {
+        validHref = parsed.toString();
+      }
+    } catch {
+      validHref = undefined;
+    }
+    if (validHref) {
+      segments.push({ type: "link", text: url, href: validHref, start });
+      if (trailing) {
+        segments.push({ type: "text", text: trailing, start: start + url.length });
+      }
+    } else {
+      segments.push({ type: "text", text: raw, start });
+    }
+    cursor = start + raw.length;
+    match = regex.exec(body);
+  }
+
+  if (cursor < body.length) {
+    segments.push({ type: "text", text: body.slice(cursor), start: cursor });
+  }
+  return segments;
+}
 
 function statusTone(status: ApprovalStatus): BadgeTone {
   switch (status) {
@@ -65,6 +144,7 @@ export function ApprovalItemContent({
   const fieldsRef = useRef(item.fields);
   fieldsRef.current = item.fields;
 
+  const formContainerRef = useRef<HTMLDivElement | null>(null);
   const [formValues, setFormValues] = useState<ApprovalFormValues>(() =>
     buildInitialFieldValues(item.fields),
   );
@@ -96,6 +176,21 @@ export function ApprovalItemContent({
       if (!check.valid) {
         setFormErrors(check.errors);
         onValidationError?.(t("approvals.form.fixErrors"));
+        const firstInvalid = item.fields.find((f) => Boolean(check.errors[f.id]));
+        if (firstInvalid && formContainerRef.current) {
+          const esc =
+            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+              ? CSS.escape(firstInvalid.id)
+              : firstInvalid.id.replace(/["\\]/g, "\\$&");
+          const control = formContainerRef.current.querySelector<HTMLElement>(
+            `[data-approval-field-control="${esc}"]`,
+          );
+          const fieldBox = formContainerRef.current.querySelector<HTMLElement>(
+            `[data-approval-field-id="${esc}"]`,
+          );
+          (fieldBox ?? control)?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+          control?.focus?.();
+        }
         return;
       }
       setFormErrors({});
@@ -123,6 +218,7 @@ export function ApprovalItemContent({
   const { runId, triggeredRunId } = item;
   const showSourceRunBtn = Boolean(runId && runId !== currentRunId);
   const showTriggeredRunBtn = Boolean(triggeredRunId && triggeredRunId !== currentRunId);
+  const showCancelBtn = item.status === "pending";
 
   return (
     <div className="pl-flex-col pl-gap-3">
@@ -196,23 +292,44 @@ export function ApprovalItemContent({
           </div>
         </div>
 
-        {(showSourceRunBtn || showTriggeredRunBtn) && (
-          <div className="pl-row pl-gap-1-5 pl-shrink-0">
+        {(showSourceRunBtn || showTriggeredRunBtn || showCancelBtn) && (
+          <div className="pl-row pl-gap-1 pl-shrink-0 pl-approval-header-tools">
             {showSourceRunBtn && runId && (
-              <Button size="sm" variant="ghost" onClick={() => onNavigateRun(runId)} title={runId}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t("approvals.sourceRun")}
+                title={`${t("approvals.sourceRun")} (${runId})`}
+                onClick={() => onNavigateRun(runId)}
+              >
                 <ExternalLink size={13} />
-                {t("approvals.sourceRun")}
+                <span className="pl-approval-header-tool-label">{t("approvals.sourceRun")}</span>
               </Button>
             )}
             {showTriggeredRunBtn && triggeredRunId && (
               <Button
                 size="sm"
                 variant="ghost"
+                aria-label={t("approvals.triggeredRun")}
+                title={`${t("approvals.triggeredRun")} (${triggeredRunId})`}
                 onClick={() => onNavigateRun(triggeredRunId)}
-                title={triggeredRunId}
               >
                 <ExternalLink size={13} />
-                {t("approvals.triggeredRun")}
+                <span className="pl-approval-header-tool-label">{t("approvals.triggeredRun")}</span>
+              </Button>
+            )}
+            {showCancelBtn && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="muted"
+                disabled={busy}
+                aria-label={t("approvals.cancelBtn")}
+                title={t("approvals.cancelBtn")}
+                onClick={() => onRequestCancel(item)}
+              >
+                <XCircle size={13} />
+                <span className="pl-approval-header-tool-label">{t("approvals.cancelBtn")}</span>
               </Button>
             )}
           </div>
@@ -220,19 +337,23 @@ export function ApprovalItemContent({
       </div>
 
       {item.body && (
-        <div
-          style={{
-            padding: "10px 14px",
-            borderRadius: 8,
-            background: "var(--bg-sunken)",
-            border: "1px solid var(--border-subtle)",
-            fontSize: "var(--text-sm)",
-            lineHeight: 1.55,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-          }}
-        >
-          {item.body}
+        <div className="pl-approval-body">
+          {splitApprovalBodySegments(item.body).map((seg) =>
+            seg.type === "link" ? (
+              <a
+                key={`link-${seg.start}`}
+                href={seg.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                className="pl-approval-body-link"
+              >
+                {seg.text}
+              </a>
+            ) : (
+              <Fragment key={`text-${seg.start}`}>{seg.text}</Fragment>
+            ),
+          )}
         </div>
       )}
 
@@ -241,22 +362,25 @@ export function ApprovalItemContent({
           approvalId={item.approvalId}
           attachments={item.attachments}
           isPending={item.status === "pending"}
+          hasForm={item.status === "pending" && hasFields}
         />
       )}
 
       {item.status === "pending" ? (
         <>
           {hasFields && item.fields && (
-            <ApprovalFormFields
-              fields={item.fields}
-              values={formValues}
-              errors={formErrors}
-              disabled={busy}
-              onChange={handleFieldChange}
-            />
+            <div ref={formContainerRef}>
+              <ApprovalFormFields
+                fields={item.fields}
+                values={formValues}
+                errors={formErrors}
+                disabled={busy}
+                onChange={handleFieldChange}
+              />
+            </div>
           )}
-          <div>
-            <div className="pl-row pl-gap-2 pl-flex-wrap">
+          {item.actions.length > 0 && (
+            <div className="pl-approval-actions">
               {item.actions.map((action) => (
                 <Button
                   key={action.id}
@@ -274,19 +398,8 @@ export function ApprovalItemContent({
                   {action.label}
                 </Button>
               ))}
-              <Button
-                size="sm"
-                variant="ghost"
-                className="muted"
-                disabled={busy}
-                onClick={() => onRequestCancel(item)}
-                style={{ marginLeft: "auto" }}
-              >
-                <XCircle size={13} />
-                {t("approvals.cancelBtn")}
-              </Button>
             </div>
-          </div>
+          )}
         </>
       ) : (
         <div className="muted" style={{ fontSize: "var(--text-sm)" }}>

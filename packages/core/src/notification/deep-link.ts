@@ -62,7 +62,7 @@ export function resolveNotificationHashPath(event: NotificationEvent): string | 
 export function resolveNotificationActionUrl(
   event: NotificationEvent,
   publicBaseUrl?: string,
-): { hashPath?: string; fullUrl?: string } {
+): { hashPath?: string; fullUrl?: string; isExternal?: boolean } {
   const hashPath = resolveNotificationHashPath(event);
   const base = normalizePublicBaseUrl(publicBaseUrl);
 
@@ -70,6 +70,7 @@ export function resolveNotificationActionUrl(
     return {
       ...(hashPath ? { hashPath } : {}),
       fullUrl: event.actionUrl.trim(),
+      isExternal: true,
     };
   }
 

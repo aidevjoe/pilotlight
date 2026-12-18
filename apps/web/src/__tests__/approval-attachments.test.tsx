@@ -128,4 +128,150 @@ describe("ApprovalAttachments", () => {
     expect(el.querySelector("img")).toBeNull();
     expect(el.textContent).toContain("Login QR");
   });
+
+  it("renders file attachments as download bars without img preview and handles redacted files", () => {
+    const extPdfUrl = ["https", "files.example.invalid/docs/spec.pdf"].join("://");
+    const attachments: ApprovalAttachmentPublicView[] = [
+      {
+        attachmentId: "att-file-local",
+        name: "report.csv",
+        mimeType: "text/csv",
+        sizeBytes: 2048,
+        kind: "file",
+        caption: "Daily export",
+      },
+      {
+        attachmentId: "att-file-ext",
+        name: "spec.pdf",
+        kind: "file",
+        url: extPdfUrl,
+      },
+      {
+        attachmentId: "att-file-redacted",
+        name: "secret.zip",
+        kind: "file",
+        redactOnResolve: true,
+        redacted: true,
+      },
+    ];
+
+    const el = mount(
+      <I18nProvider>
+        <ApprovalAttachments approvalId="apr-3" attachments={attachments} isPending />
+      </I18nProvider>,
+    );
+
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.textContent).toContain("report.csv");
+    expect(el.textContent).toContain("2.0 KB");
+    expect(el.textContent).toContain("spec.pdf");
+    expect(el.textContent).toContain("files.example.invalid");
+    expect(el.textContent).toContain("secret.zip");
+
+    const links = el.querySelectorAll("a");
+    expect(links).toHaveLength(2);
+    expect(links[0]?.getAttribute("href")).toBe("/api/approvals/apr-3/attachments/att-file-local");
+    expect(links[0]?.getAttribute("download")).toBe("report.csv");
+    expect(links[1]?.getAttribute("href")).toBe(extPdfUrl);
+    expect(links[1]?.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
+
+  it("uses referrerPolicy=no-referrer for external images and falls back to window.open on CORS error", async () => {
+    const extImgUrl = ["https", "cdn.example.invalid/assets/banner.png"].join("://");
+    const origFetch = globalThis.fetch;
+    const origOpen = window.open;
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    const openCalls: Array<{ url: string; target?: string; features?: string }> = [];
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ url: String(input), init });
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    window.open = ((url?: string | URL, target?: string, features?: string) => {
+      openCalls.push({ url: String(url ?? ""), target, features });
+      return null;
+    }) as typeof window.open;
+
+    try {
+      const attachments: ApprovalAttachmentPublicView[] = [
+        {
+          attachmentId: "att-ext-img",
+          name: "banner.png",
+          kind: "image",
+          url: extImgUrl,
+          caption: "External banner",
+        },
+      ];
+
+      const el = mount(
+        <I18nProvider>
+          <ApprovalAttachments approvalId="apr-4" attachments={attachments} isPending />
+        </I18nProvider>,
+      );
+
+      const img = el.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(extImgUrl);
+      expect(img?.getAttribute("referrerpolicy")).toBe("no-referrer");
+
+      act(() => {
+        img?.click();
+      });
+
+      const dialog = el.querySelector('[role="dialog"]');
+      expect(dialog).not.toBeNull();
+      const downloadBtn = dialog?.querySelector("button.pl-approval-lightbox-action") as
+        | HTMLButtonElement
+        | undefined;
+      expect(downloadBtn).not.toBeUndefined();
+
+      await act(async () => {
+        downloadBtn?.click();
+        await Promise.resolve();
+      });
+
+      expect(fetchCalls).toHaveLength(1);
+      expect(fetchCalls[0]?.url).toBe(extImgUrl);
+      expect(fetchCalls[0]?.init?.referrerPolicy).toBe("no-referrer");
+      expect(openCalls).toHaveLength(1);
+      expect(openCalls[0]).toEqual({
+        url: extImgUrl,
+        target: "_blank",
+        features: "noopener,noreferrer",
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+      window.open = origOpen;
+    }
+  });
+
+  it("renders a fallback external link when an external image fails to load", () => {
+    const extImgUrl = ["https", "cdn.example.invalid/assets/broken.png"].join("://");
+    const attachments: ApprovalAttachmentPublicView[] = [
+      {
+        attachmentId: "att-ext-broken",
+        name: "broken.png",
+        kind: "image",
+        url: extImgUrl,
+        caption: "Broken external image",
+      },
+    ];
+
+    const el = mount(
+      <I18nProvider>
+        <ApprovalAttachments approvalId="apr-5" attachments={attachments} isPending />
+      </I18nProvider>,
+    );
+
+    const img = el.querySelector("img");
+    expect(img).not.toBeNull();
+    act(() => {
+      img?.dispatchEvent(new Event("error"));
+    });
+
+    expect(el.querySelector("img")).toBeNull();
+    const fallbackLink = el.querySelector("a.pl-approval-att-file-action");
+    expect(fallbackLink).not.toBeNull();
+    expect(fallbackLink?.getAttribute("href")).toBe(extImgUrl);
+    expect(fallbackLink?.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
 });

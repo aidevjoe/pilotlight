@@ -49,6 +49,8 @@ import {
   MAX_APPROVAL_ATTACHMENT_BYTES,
   MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
   MAX_APPROVAL_ATTACHMENTS,
+  MAX_APPROVAL_TOTAL_BYTES,
+  MAX_APPROVAL_URL_CHARS,
   MAX_ARTIFACT_FILE_BYTES,
 } from "./limits.js";
 import { buildReadOpts, matchesNodeLocal, matchPattern } from "./matcher.js";
@@ -437,15 +439,27 @@ function encodeApprovalRequestAttachments<T extends { attachments?: readonly unk
   if (request.attachments.length > MAX_APPROVAL_ATTACHMENTS) {
     throw new Error(`${methodName}() supports at most ${MAX_APPROVAL_ATTACHMENTS} attachments`);
   }
+  let totalInlineBytes = 0;
   const encoded = request.attachments.map((item, idx) => {
     if (!item || typeof item !== "object") {
       return item;
     }
     const obj = item as Record<string, unknown>;
+    if (typeof obj.url === "string" && obj.url.trim().length > MAX_APPROVAL_URL_CHARS) {
+      throw new Error(
+        `${methodName}() attachment[${idx}] url exceeds maximum length (${MAX_APPROVAL_URL_CHARS} chars)`,
+      );
+    }
     if (obj.data instanceof Uint8Array) {
       if (obj.data.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
         throw new Error(
           `${methodName}() attachment[${idx}] (${obj.data.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+        );
+      }
+      totalInlineBytes += obj.data.byteLength;
+      if (totalInlineBytes > MAX_APPROVAL_TOTAL_BYTES) {
+        throw new Error(
+          `${methodName}() total inline attachments size (${totalInlineBytes} bytes) exceeds maximum limit (${MAX_APPROVAL_TOTAL_BYTES} bytes)`,
         );
       }
       return {
@@ -453,10 +467,23 @@ function encodeApprovalRequestAttachments<T extends { attachments?: readonly unk
         data: { __bytesBase64: Buffer.from(obj.data).toString("base64") },
       };
     }
-    if (typeof obj.data === "string" && obj.data.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
-      throw new Error(
-        `${methodName}() attachment[${idx}] exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
-      );
+    if (typeof obj.data === "string") {
+      if (obj.data.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
+        throw new Error(
+          `${methodName}() attachment[${idx}] exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+        );
+      }
+      const commaIdx = obj.data.indexOf(",");
+      const b64Len =
+        obj.data.startsWith("data:") && commaIdx >= 0
+          ? obj.data.length - commaIdx - 1
+          : obj.data.length;
+      totalInlineBytes += Math.floor((b64Len * 3) / 4);
+      if (totalInlineBytes > MAX_APPROVAL_TOTAL_BYTES) {
+        throw new Error(
+          `${methodName}() total inline attachments size (${totalInlineBytes} bytes) exceeds maximum limit (${MAX_APPROVAL_TOTAL_BYTES} bytes)`,
+        );
+      }
     }
     return obj;
   });

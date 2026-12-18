@@ -920,7 +920,11 @@ export class WebPushNotificationAdapter implements NotificationChannelAdapter {
 
     const subject = resolveVapidSubject(this.getPublicBaseUrl?.());
     const vapid = this.webPushRepo.getOrCreateVapidKeys(generateVapidKeyPair, subject);
-    const { hashPath } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const { hashPath, fullUrl, isExternal } = resolveNotificationActionUrl(
+      event,
+      this.getPublicBaseUrl?.(),
+    );
+    const targetUrl = (isExternal ? fullUrl : undefined) ?? hashPath ?? "/#/dashboard";
 
     const imageCount = resolveAllImageAttachments(event.attachments).length;
     const imageHint =
@@ -932,7 +936,7 @@ export class WebPushNotificationAdapter implements NotificationChannelAdapter {
       title: truncateWebPushText(event.title, 120),
       body: truncateWebPushText(rawBody, WEB_PUSH_MAX_BODY_CHARS),
       severity: event.severity,
-      url: hashPath ?? "/#/dashboard",
+      url: targetUrl,
       tag: event.dedupKey || event.runId || `pilot-${event.ts}`,
       ...(event.runId ? { runId: event.runId } : {}),
       ...(event.actions && event.actions.length > 0
