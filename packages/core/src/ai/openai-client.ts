@@ -19,17 +19,21 @@ export class AiServiceError extends Error {
   readonly code: AiErrorCode;
   readonly status?: number;
   readonly failover: boolean;
+  readonly usage?: AiTokenUsage;
+  readonly model?: string;
 
   constructor(
     code: AiErrorCode,
     message: string,
-    options?: { status?: number; failover?: boolean },
+    options?: { status?: number; failover?: boolean; usage?: AiTokenUsage; model?: string },
   ) {
     super(message);
     this.name = "AiServiceError";
     this.code = code;
     this.status = options?.status;
     this.failover = options?.failover ?? false;
+    this.usage = options?.usage;
+    this.model = options?.model;
   }
 }
 
@@ -63,6 +67,7 @@ export interface OpenAiChatRequest {
 export interface OpenAiChatResponse {
   text: string;
   reasoning?: string;
+  finishReason?: string;
   model: string;
   usage?: AiTokenUsage;
   durationMs: number;
@@ -255,11 +260,10 @@ function resolveReasoningEffortParam(
   if (requested === "low" || requested === "medium" || requested === "high") {
     return requested;
   }
-  // provider 标记为普通非思考模型且未显式要求思考强度时，无需额外发送 reasoning_effort
-  if (requested === undefined && provider.reasoningMode === "no_thinking") {
-    return undefined;
-  }
-  if (requested === "off") {
+  // 调用方显式要求关闭思考，或模型配置为「关闭思考 (no_thinking)」且未显式指定思考强度时，主动发送 reasoning_effort='none'（不支持时由 400 自动回退并缓存）
+  const shouldDisableThinking =
+    requested === "off" || (requested === undefined && provider.reasoningMode === "no_thinking");
+  if (shouldDisableThinking) {
     // OpenAI o1/o3/o4 系列仅接受 low/medium/high，直接降为最小思考档 low，避免必现 400 往返
     if (OPENAI_O_SERIES_MODEL_RE.test(provider.model.trim())) {
       return "low";
@@ -450,7 +454,7 @@ export async function callOpenAiCompatibleChat(
 
     let parsed: {
       model?: unknown;
-      choices?: Array<{ message?: unknown }>;
+      choices?: Array<{ message?: unknown; finish_reason?: unknown }>;
       usage?: {
         prompt_tokens?: unknown;
         completion_tokens?: unknown;
@@ -477,6 +481,10 @@ export async function callOpenAiCompatibleChat(
     }
 
     const extracted = extractMessageContentAndReasoning(choice.message);
+    const finishReason =
+      typeof choice.finish_reason === "string" && choice.finish_reason.trim()
+        ? choice.finish_reason.trim()
+        : undefined;
     const usage: AiTokenUsage | undefined = parsed.usage
       ? {
           ...(typeof parsed.usage.prompt_tokens === "number"
@@ -494,6 +502,7 @@ export async function callOpenAiCompatibleChat(
     return {
       text: extracted.text.trim(),
       ...(extracted.reasoning ? { reasoning: extracted.reasoning } : {}),
+      ...(finishReason ? { finishReason } : {}),
       model:
         typeof parsed.model === "string" && parsed.model.trim()
           ? parsed.model.trim()

@@ -121,4 +121,41 @@ export class PatrolRepository {
       .run(clean, `${clean}:%`);
     return Number(res.changes ?? 0);
   }
+
+  /**
+   * 删除指定活动 ID 在所有目标下的巡检状态。
+   */
+  deleteByActivityId(activityId: string): number {
+    const clean = activityId.trim();
+    if (!clean) {
+      return 0;
+    }
+    const res = this.db.raw.prepare("DELETE FROM patrol_states WHERE activity_id = ?").run(clean);
+    return Number(res.changes ?? 0);
+  }
+
+  /**
+   * 按脚本前缀清理不再属于有效冷却活动集合的残留巡检状态。
+   */
+  pruneByActivityPrefix(prefix: string, keepActivityIds: ReadonlySet<string>): number {
+    const clean = prefix.trim();
+    if (!clean) {
+      return 0;
+    }
+    if (keepActivityIds.size === 0) {
+      return this.deleteByActivityPrefix(clean);
+    }
+    const rows = this.db.raw
+      .prepare(
+        "SELECT DISTINCT activity_id FROM patrol_states WHERE activity_id = ? OR activity_id LIKE ?",
+      )
+      .all(clean, `${clean}:%`) as Array<{ activity_id: string }>;
+    let removed = 0;
+    for (const row of rows) {
+      if (!keepActivityIds.has(row.activity_id)) {
+        removed += this.deleteByActivityId(row.activity_id);
+      }
+    }
+    return removed;
+  }
 }

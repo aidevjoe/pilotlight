@@ -89,6 +89,8 @@ export interface ConsoleConfig {
   statusPushIntervalMs: number;
   autoCheckUpdates: boolean;
   ignoredUpdateVersion: string;
+  /** 已忽略更新提醒的脚本版本映射（scriptId -> 被忽略的 SemVer 版本号）。 */
+  ignoredScriptVersions: Record<string, string>;
   /** 管理后台与系统通知语言（由后台设置同步，默认 en-US）。 */
   locale: AppLocale;
   /** 对外访问根地址（如 https://pilot.example.com），用于通知外链跳转；留空时仅 PWA 使用相对路径。 */
@@ -211,6 +213,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     statusPushIntervalMs: 150,
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
+    ignoredScriptVersions: {},
     locale: DEFAULT_LOCALE,
     publicBaseUrl: "",
   },

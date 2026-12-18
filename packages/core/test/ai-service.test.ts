@@ -999,4 +999,283 @@ describe("@pilot/core AiService & OpenAI-compatible client", () => {
     expect(afterExplicitPass?.lastTestOk).toBe(true);
     expect(afterExplicitPass?.lastTestError).toBeUndefined();
   });
+
+  it("records token usage and appends finish_reason/reasoning diagnostics when json parsing fails on empty content", async () => {
+    addProvider(repo, {
+      name: "Truncated Reasoning",
+      baseUrl: buildUrl("trunc.example.test", "v1"),
+      apiKey: "sk-trunc",
+      model: "deepseek-v4.1-flash",
+      reasoningMode: "no_thinking",
+    });
+
+    const auditEvents: Array<{
+      ok: boolean;
+      errorCode?: string;
+      errorMessage?: string;
+      usage?: { totalTokens?: number };
+    }> = [];
+    const payloads: Array<Record<string, unknown>> = [];
+    const fetchMock: typeof fetch = async (_input, init) => {
+      payloads.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return jsonResponse({
+        model: "deepseek-v4.1-flash",
+        choices: [
+          {
+            finish_reason: "length",
+            message: {
+              reasoning_content: "Thinking through the release note in detail...",
+              content: "",
+            },
+          },
+        ],
+        usage: { prompt_tokens: 1800, completion_tokens: 900, total_tokens: 2700 },
+      });
+    };
+
+    const service = new AiService({
+      repo,
+      fetchImpl: fetchMock,
+      onInvoke: (ev) => auditEvents.push(ev),
+    });
+
+    await expect(
+      service.ask({
+        prompt: "Summarize release",
+        json: true,
+        maxTokens: 900,
+        runId: "run-trunc-1",
+        scriptId: "joe.opengym-auto-update",
+      }),
+    ).rejects.toMatchObject({
+      code: "AI_INVALID_RESPONSE",
+      message: expect.stringMatching(/finish_reason=length.*reasoning_chars=\d+.*maxTokens/i),
+    });
+
+    // Model configured as no_thinking should actively send reasoning_effort='none', and retry once with expanded max_tokens on finish_reason='length'
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]?.reasoning_effort).toBe("none");
+    expect(payloads[0]?.max_tokens).toBe(900);
+    expect(payloads[1]?.max_tokens).toBe(4096);
+
+    // Failed attempt after HTTP 200 still persists real accumulated token consumption across both attempts
+    const usage = repo.getUsageSummary();
+    expect(usage.allTime.calls).toBe(1);
+    expect(usage.allTime.okCalls).toBe(0);
+    expect(usage.allTime.promptTokens).toBe(3600);
+    expect(usage.allTime.completionTokens).toBe(1800);
+    expect(usage.allTime.totalTokens).toBe(5400);
+    expect(auditEvents[0]).toMatchObject({
+      ok: false,
+      errorCode: "AI_INVALID_RESPONSE",
+      errorMessage: expect.stringMatching(/finish_reason=length.*reasoning_chars=\d+/i),
+      usage: { promptTokens: 3600, completionTokens: 1800, totalTokens: 5400 },
+    });
+  });
+
+  it("retries once with expanded max_tokens and reasoning_effort='none' when finish_reason='length' truncates output", async () => {
+    addProvider(repo, {
+      name: "Auto Retry Truncated",
+      baseUrl: buildUrl("retry-trunc.example.test", "v1"),
+      apiKey: "sk-retry",
+      model: "deepseek-r1",
+    });
+
+    const payloads: Array<Record<string, unknown>> = [];
+    const fetchMock: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      payloads.push(body);
+      if (payloads.length === 1) {
+        return jsonResponse({
+          model: "deepseek-r1",
+          choices: [
+            {
+              finish_reason: "length",
+              message: {
+                reasoning_content: "Long chain of thought that hit the limit",
+                content: '{"partial":',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 900, total_tokens: 1000 },
+        });
+      }
+      return jsonResponse({
+        model: "deepseek-r1",
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: '{"ok":true}',
+            },
+          },
+        ],
+        usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+      });
+    };
+
+    const service = new AiService({ repo, fetchImpl: fetchMock });
+    const res = await service.ask<{ ok: boolean }>({
+      prompt: "Return ok JSON",
+      json: true,
+      maxTokens: 900,
+    });
+
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]?.max_tokens).toBe(900);
+    expect(payloads[1]?.max_tokens).toBe(4096);
+    expect(payloads[1]?.reasoning_effort).toBe("none");
+    expect(res.json).toEqual({ ok: true });
+    expect(res.usage).toEqual({ promptTokens: 200, completionTokens: 920, totalTokens: 1120 });
+  });
+
+  it("strips and extracts unclosed <think> blocks truncated by max_tokens", async () => {
+    addProvider(repo, {
+      name: "Unclosed Think",
+      baseUrl: buildUrl("unclosed-think.example.test", "v1"),
+      apiKey: "sk-unclosed",
+      model: "deepseek-r1",
+    });
+
+    const fetchMock: typeof fetch = async () =>
+      jsonResponse({
+        model: "deepseek-r1",
+        choices: [
+          {
+            finish_reason: "length",
+            message: {
+              content: "<think>Step 1: reading 5800 chars of release notes and cut off mid-thought",
+            },
+          },
+        ],
+        usage: { prompt_tokens: 1500, completion_tokens: 900, total_tokens: 2400 },
+      });
+
+    const service = new AiService({ repo, fetchImpl: fetchMock });
+    await expect(
+      service.ask({ prompt: "Summarize", json: true, maxTokens: 900 }),
+    ).rejects.toMatchObject({
+      code: "AI_INVALID_RESPONSE",
+      message: expect.stringMatching(
+        /Model returned empty output when JSON was expected \(finish_reason=length, reasoning_chars=\d+; reasoning likely exhausted maxTokens\)/,
+      ),
+    });
+  });
+
+  it("retains lifetime cumulative token usage in ai_usage_daily after pruning 30-day logs and filters breakdowns by window", () => {
+    const now = new Date(2026, 5, 15, 14, 0, 0).getTime();
+    const dayMs = 86_400_000;
+
+    // 45 days ago (older than 30-day raw log retention)
+    repo.recordUsage({
+      providerId: "p-old",
+      providerName: "Legacy Provider",
+      model: "legacy-model",
+      method: "ask",
+      scriptId: "acme.old",
+      promptTokens: 1000,
+      completionTokens: 500,
+      totalTokens: 1500,
+      durationMs: 200,
+      ok: true,
+      createdAt: now - 45 * dayMs,
+    });
+
+    // 15 days ago (within last30d, outside last7d)
+    repo.recordUsage({
+      providerId: "p-mid",
+      providerName: "Mid Provider",
+      model: "mid-model",
+      method: "ask",
+      scriptId: "acme.mid",
+      promptTokens: 300,
+      completionTokens: 200,
+      totalTokens: 500,
+      durationMs: 150,
+      ok: true,
+      createdAt: now - 15 * dayMs,
+    });
+
+    // 3 days ago (within last7d, not today)
+    repo.recordUsage({
+      providerId: "p-recent",
+      providerName: "Recent Provider",
+      model: "recent-model",
+      method: "vision",
+      scriptId: "acme.recent",
+      promptTokens: 200,
+      completionTokens: 100,
+      totalTokens: 300,
+      durationMs: 180,
+      ok: false,
+      errorCode: "AI_TIMEOUT",
+      createdAt: now - 3 * dayMs,
+    });
+
+    // Today
+    repo.recordUsage({
+      providerId: "p-recent",
+      providerName: "Recent Provider",
+      model: "recent-model",
+      method: "ask",
+      scriptId: "acme.today",
+      promptTokens: 80,
+      completionTokens: 40,
+      totalTokens: 120,
+      durationMs: 90,
+      ok: true,
+      createdAt: now,
+    });
+
+    // Prune raw logs older than 30 days — legacy row is deleted from ai_usage_logs
+    const pruned = repo.pruneOldUsage(30);
+    expect(pruned).toBeGreaterThanOrEqual(1);
+
+    const allSummary = repo.getUsageSummary(now, "allTime");
+    expect(allSummary.today).toEqual({
+      calls: 1,
+      okCalls: 1,
+      promptTokens: 80,
+      completionTokens: 40,
+      totalTokens: 120,
+    });
+    expect(allSummary.last7d).toEqual({
+      calls: 2,
+      okCalls: 1,
+      promptTokens: 280,
+      completionTokens: 140,
+      totalTokens: 420,
+    });
+    expect(allSummary.last30d).toEqual({
+      calls: 3,
+      okCalls: 2,
+      promptTokens: 580,
+      completionTokens: 340,
+      totalTokens: 920,
+    });
+    expect(allSummary.allTime).toEqual({
+      calls: 4,
+      okCalls: 3,
+      promptTokens: 1580,
+      completionTokens: 840,
+      totalTokens: 2420,
+    });
+    expect(allSummary.window).toBe("allTime");
+    expect(allSummary.sinceDate).toBe("2026-05-01");
+    expect(allSummary.byProvider.map((p) => p.providerId)).toEqual(["p-old", "p-mid", "p-recent"]);
+    expect(allSummary.byScript.map((s) => s.scriptId)).toEqual([
+      "acme.old",
+      "acme.mid",
+      "acme.recent",
+      "acme.today",
+    ]);
+
+    // Switching breakdown window to today returns only today's provider & script
+    const todaySummary = repo.getUsageSummary(now, "today");
+    expect(todaySummary.window).toBe("today");
+    expect(todaySummary.byProvider).toHaveLength(1);
+    expect(todaySummary.byProvider[0]?.providerId).toBe("p-recent");
+    expect(todaySummary.byProvider[0]?.totalTokens).toBe(120);
+    expect(todaySummary.byScript.map((s) => s.scriptId)).toEqual(["acme.today"]);
+  });
 });

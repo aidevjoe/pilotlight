@@ -44,6 +44,8 @@ export interface NotificationAttachment {
   url?: string;
   /** 字节大小 */
   sizeBytes?: number;
+  /** 可选图片说明（用于审批多图推送的图注展示） */
+  caption?: string;
 }
 
 export interface NotificationEvent {

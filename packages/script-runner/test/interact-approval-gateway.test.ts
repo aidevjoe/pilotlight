@@ -116,4 +116,114 @@ describe("CapabilityGateway interact approvals", () => {
     expect(waitRes.ok).toBe(true);
     expect(gateway.redactText("OTP is 987654")).toBe("OTP is ***");
   });
+
+  it("decodes base64 attachment payloads, redacts secrets in caption/qrText, and enforces max 4 attachments", async () => {
+    const interact = new InMemoryInteractHandle();
+    const env = new InMemoryEnvHandle([
+      { id: "env-1", name: "LOGIN_SECRET", value: "top-secret-ticket-888" },
+    ]);
+    const gateway = new CapabilityGateway({
+      manifest: {
+        id: "demo.attachments",
+        permissions: ["notify.send", "env.read"],
+        allowedEnv: ["LOGIN_SECRET"],
+      },
+      env,
+      interact,
+    });
+
+    await gateway.handleRequest({
+      id: "env-1",
+      method: "env.get",
+      params: { name: "LOGIN_SECRET" },
+    });
+
+    const sampleBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const res = await gateway.handleRequest({
+      id: "att-1",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Scan to login",
+          body: "Confirm login",
+          actions: [{ id: "done", label: "Done" }],
+          attachments: [
+            {
+              artifactId: "art-1",
+              caption: "Receipt for top-secret-ticket-888",
+              redactOnResolve: true,
+            },
+            {
+              data: { __bytesBase64: Buffer.from(sampleBytes).toString("base64") },
+              mimeType: "image/png",
+              name: "captcha.png",
+              caption: "Captcha image",
+            },
+            {
+              qrText: "ticket=top-secret-ticket-888",
+              caption: "QR for top-secret-ticket-888",
+            },
+          ],
+        },
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(interact.approvalAsyncs).toHaveLength(1);
+    const forwarded = interact.approvalAsyncs[0]?.attachments;
+    expect(forwarded).toHaveLength(3);
+    expect(forwarded?.[0]).toEqual({
+      artifactId: "art-1",
+      caption: "Receipt for ***",
+      redactOnResolve: true,
+    });
+    expect(forwarded?.[1]).toMatchObject({
+      mimeType: "image/png",
+      name: "captcha.png",
+      caption: "Captcha image",
+    });
+    const inlineAtt = forwarded?.[1] as { data?: Uint8Array } | undefined;
+    expect(inlineAtt?.data).toBeInstanceOf(Uint8Array);
+    expect(Array.from(inlineAtt?.data ?? [])).toEqual(Array.from(sampleBytes));
+    expect(forwarded?.[2]).toEqual({
+      qrText: "ticket=***",
+      caption: "QR for ***",
+    });
+
+    const tooMany = await gateway.handleRequest({
+      id: "att-2",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Too many",
+          body: "Body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [
+            { qrText: "1" },
+            { qrText: "2" },
+            { qrText: "3" },
+            { qrText: "4" },
+            { qrText: "5" },
+          ],
+        },
+      },
+    });
+    expect(tooMany.ok).toBe(false);
+    expect(tooMany.error?.message).toContain("at most 4 attachments");
+
+    const oversizedStr = await gateway.handleRequest({
+      id: "att-3",
+      method: "interact.requestApproval",
+      params: {
+        request: {
+          title: "Oversized base64 string",
+          body: "Body",
+          actions: [{ id: "ok", label: "OK" }],
+          attachments: [{ data: "A".repeat(4 * 1024 * 1024), mimeType: "image/png" }],
+        },
+      },
+    });
+    expect(oversizedStr.ok).toBe(false);
+    expect(oversizedStr.error?.message).toContain("exceeds maximum size");
+  });
 });

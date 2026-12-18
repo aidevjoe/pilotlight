@@ -77,7 +77,7 @@ const MAX_SANITIZE_DEPTH = 4;
 const SENSITIVE_KEY_RE =
   /password|passwd|secret|token|cookie|authorization|apikey|api_key|appcode|app_code|privatekey|private_key|credential|rawvalue|raw_value/i;
 
-/** 白名单元数据键：虽然名字含 token/secret，但只记录非敏感标识或布尔开关。 */
+/** 白名单元数据键：虽然名字含 token/secret，但只记录非敏感标识、布尔开关或 LLM Token 计数。 */
 const SAFE_METADATA_KEYS = new Set([
   "tokenId",
   "tokenName",
@@ -85,6 +85,14 @@ const SAFE_METADATA_KEYS = new Set([
   "secretRotated",
   "hasSecret",
   "changedFields",
+  "promptTokens",
+  "completionTokens",
+  "totalTokens",
+  "maxTokens",
+  "prompt_tokens",
+  "completion_tokens",
+  "total_tokens",
+  "max_tokens",
 ]);
 
 function truncateString(raw: string | undefined, maxLen: number): string | undefined {

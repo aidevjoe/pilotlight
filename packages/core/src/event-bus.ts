@@ -24,6 +24,11 @@ export interface PilotEventMap {
   "device:action": DeviceActionEvent;
   "human:intervention": HumanInterventionEvent;
   "approval:updated": ApprovalPublicView;
+  "script:updated": {
+    scriptId: string;
+    action: "installed" | "rolled_back" | "deleted";
+    version?: string;
+  };
   "notification:emit": NotificationEvent;
 }
 

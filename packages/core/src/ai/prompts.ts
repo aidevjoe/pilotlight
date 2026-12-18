@@ -36,19 +36,29 @@ export function buildJsonConstraintInstruction(schema?: Record<string, unknown>)
 }
 
 /**
- * 剥离推理模型（如 DeepSeek-R1 / QwQ）可能输出的 `<think>...</think>` 思考块。
+ * 剥离推理模型（如 DeepSeek-R1 / QwQ）可能输出的 `<think>...</think>` 思考块
+ * （同时兼容因 max_tokens 截断导致未闭合的 `<think>...` 尾部块）。
  */
 export function stripReasoningBlocks(text: string): string {
-  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/gi, "")
+    .trim();
 }
 
 /**
- * 提取 `<think>...</think>` 标签内的推理过程（如有），便于调试保留。
+ * 提取 `<think>...</think>`（含未闭合截断块）内的推理过程（如有），便于调试与错误诊断。
  */
 export function extractThinkReasoning(text: string): string | undefined {
   const matches = [...text.matchAll(/<think>([\s\S]*?)<\/think>/gi)]
     .map((m) => m[1]?.trim() ?? "")
     .filter(Boolean);
+  const withoutClosed = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const unclosedMatch = /<think>([\s\S]*)$/i.exec(withoutClosed);
+  const unclosed = unclosedMatch?.[1]?.trim();
+  if (unclosed) {
+    matches.push(unclosed);
+  }
   if (matches.length === 0) return undefined;
   return matches.join("\n\n");
 }

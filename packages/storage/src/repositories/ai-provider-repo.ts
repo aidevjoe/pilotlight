@@ -11,6 +11,7 @@ import {
   type AiUsageProviderBreakdown,
   type AiUsageScriptBreakdown,
   type AiUsageSummary,
+  type AiUsageWindowKey,
   type AiUsageWindowStats,
   DEFAULT_AI_ROUTING_CONFIG,
   makeAiModelEntryId,
@@ -206,6 +207,14 @@ function toWindowStats(row?: UsageAggRow): AiUsageWindowStats {
     completionTokens: Number(row?.completion_tokens ?? 0),
     totalTokens: Number(row?.total_tokens ?? 0),
   };
+}
+
+function formatLocalDay(tsMs: number): string {
+  const d = new Date(tsMs);
+  const yyyy = String(d.getFullYear());
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 export class AiProviderRepository {
@@ -455,29 +464,64 @@ export class AiProviderRepository {
       Math.floor(input.totalTokens ?? 0),
     );
     const createdAt = input.createdAt ?? Date.now();
-    this.db.raw
-      .prepare(`
-        INSERT INTO ai_usage_logs (
-          provider_id, provider_name, model, method, run_id, script_id,
-          prompt_tokens, completion_tokens, total_tokens, duration_ms, ok, error_code, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        input.providerId,
-        input.providerName,
-        input.model,
-        input.method,
-        input.runId ?? null,
-        input.scriptId ?? null,
-        promptTokens,
-        completionTokens,
-        totalTokens,
-        Math.max(0, Math.floor(input.durationMs)),
-        input.ok ? 1 : 0,
-        input.errorCode ?? null,
-        createdAt,
-      );
+    const okInt = input.ok ? 1 : 0;
+    const day = formatLocalDay(createdAt);
+    const scriptKey = input.scriptId?.trim() ?? "";
+
+    this.db.withTransaction(() => {
+      this.db.raw
+        .prepare(`
+          INSERT INTO ai_usage_logs (
+            provider_id, provider_name, model, method, run_id, script_id,
+            prompt_tokens, completion_tokens, total_tokens, duration_ms, ok, error_code, created_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          input.providerId,
+          input.providerName,
+          input.model,
+          input.method,
+          input.runId ?? null,
+          scriptKey || null,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          Math.max(0, Math.floor(input.durationMs)),
+          okInt,
+          input.errorCode ?? null,
+          createdAt,
+        );
+
+      this.db.raw
+        .prepare(`
+          INSERT INTO ai_usage_daily (
+            day, provider_id, provider_name, model, script_id,
+            calls, ok_calls, prompt_tokens, completion_tokens, total_tokens, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+          ON CONFLICT(day, provider_id, model, script_id) DO UPDATE SET
+            provider_name = excluded.provider_name,
+            calls = ai_usage_daily.calls + 1,
+            ok_calls = ai_usage_daily.ok_calls + excluded.ok_calls,
+            prompt_tokens = ai_usage_daily.prompt_tokens + excluded.prompt_tokens,
+            completion_tokens = ai_usage_daily.completion_tokens + excluded.completion_tokens,
+            total_tokens = ai_usage_daily.total_tokens + excluded.total_tokens,
+            updated_at = MAX(ai_usage_daily.updated_at, excluded.updated_at)
+        `)
+        .run(
+          day,
+          input.providerId,
+          input.providerName,
+          input.model,
+          scriptKey,
+          okInt,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          createdAt,
+        );
+    }, "IMMEDIATE");
 
     this.usageWriteCount += 1;
     if (this.usageWriteCount % 100 === 0) {
@@ -507,68 +551,126 @@ export class AiProviderRepository {
     return toWindowStats(row);
   }
 
-  getUsageSummary(nowMs = Date.now()): AiUsageSummary {
+  getUsageSummary(nowMs = Date.now(), window: AiUsageWindowKey = "allTime"): AiUsageSummary {
     const startOfToday = new Date(nowMs);
     startOfToday.setHours(0, 0, 0, 0);
-    const todayCutoff = startOfToday.getTime();
-    const last7dCutoff = nowMs - 7 * 86_400_000;
+    const startOfTodayMs = startOfToday.getTime();
+    const y = startOfToday.getFullYear();
+    const m = startOfToday.getMonth();
+    const d = startOfToday.getDate();
+    const todayDay = formatLocalDay(startOfTodayMs);
+    const last7dDay = formatLocalDay(new Date(y, m, d - 6).getTime());
+    const last30dDay = formatLocalDay(new Date(y, m, d - 29).getTime());
 
-    const queryWindow = (sinceMs?: number): AiUsageWindowStats => {
+    const queryWindow = (sinceDay?: string): AiUsageWindowStats => {
       const sql =
-        sinceMs !== undefined
-          ? `SELECT COUNT(*) AS calls, SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-             COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-             COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-             COALESCE(SUM(total_tokens), 0) AS total_tokens
-             FROM ai_usage_logs WHERE created_at >= ?`
-          : `SELECT COUNT(*) AS calls, SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-             COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-             COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-             COALESCE(SUM(total_tokens), 0) AS total_tokens
-             FROM ai_usage_logs`;
+        sinceDay !== undefined
+          ? `SELECT
+               COALESCE(SUM(calls), 0) AS calls,
+               COALESCE(SUM(ok_calls), 0) AS ok_calls,
+               COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+               COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+               COALESCE(SUM(total_tokens), 0) AS total_tokens
+             FROM ai_usage_daily WHERE day >= ?`
+          : `SELECT
+               COALESCE(SUM(calls), 0) AS calls,
+               COALESCE(SUM(ok_calls), 0) AS ok_calls,
+               COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+               COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+               COALESCE(SUM(total_tokens), 0) AS total_tokens
+             FROM ai_usage_daily`;
       const row = (
-        sinceMs !== undefined
-          ? this.db.raw.prepare(sql).get(sinceMs)
+        sinceDay !== undefined
+          ? this.db.raw.prepare(sql).get(sinceDay)
           : this.db.raw.prepare(sql).get()
       ) as UsageAggRow | undefined;
       return toWindowStats(row);
     };
 
-    const providerRows = this.db.queryAll<
-      UsageAggRow & { provider_id: string; provider_name: string; model: string }
-    >(
-      `SELECT provider_id, provider_name, model,
-         COUNT(*) AS calls,
-         SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-         COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-         COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens
-       FROM ai_usage_logs
-       WHERE created_at >= ?
-       GROUP BY provider_id, model
-       ORDER BY total_tokens DESC, calls DESC
-       LIMIT 10`,
-      last7dCutoff,
-    );
+    const breakdownSinceDay =
+      window === "today"
+        ? todayDay
+        : window === "last7d"
+          ? last7dDay
+          : window === "last30d"
+            ? last30dDay
+            : undefined;
 
-    const scriptRows = this.db.queryAll<
-      UsageAggRow & { script_id: string; script_name: string | null }
-    >(
-      `SELECT u.script_id,
-         MAX(s.name) AS script_name,
-         COUNT(*) AS calls,
-         SUM(CASE WHEN u.ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-         COALESCE(SUM(u.prompt_tokens), 0) AS prompt_tokens,
-         COALESCE(SUM(u.completion_tokens), 0) AS completion_tokens,
-         COALESCE(SUM(u.total_tokens), 0) AS total_tokens
-       FROM ai_usage_logs u
-       LEFT JOIN scripts s ON s.script_id = u.script_id
-       WHERE u.created_at >= ? AND u.script_id IS NOT NULL AND u.script_id != ''
-       GROUP BY u.script_id
-       ORDER BY total_tokens DESC, calls DESC
-       LIMIT 10`,
-      last7dCutoff,
-    );
+    const providerSql = breakdownSinceDay
+      ? `SELECT provider_id, MAX(provider_name) AS provider_name, model,
+           COALESCE(SUM(calls), 0) AS calls,
+           COALESCE(SUM(ok_calls), 0) AS ok_calls,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(total_tokens), 0) AS total_tokens
+         FROM ai_usage_daily
+         WHERE day >= ?
+         GROUP BY provider_id, model
+         ORDER BY total_tokens DESC, calls DESC
+         LIMIT 10`
+      : `SELECT provider_id, MAX(provider_name) AS provider_name, model,
+           COALESCE(SUM(calls), 0) AS calls,
+           COALESCE(SUM(ok_calls), 0) AS ok_calls,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(total_tokens), 0) AS total_tokens
+         FROM ai_usage_daily
+         GROUP BY provider_id, model
+         ORDER BY total_tokens DESC, calls DESC
+         LIMIT 10`;
+
+    const providerRows = breakdownSinceDay
+      ? this.db.queryAll<
+          UsageAggRow & { provider_id: string; provider_name: string; model: string }
+        >(providerSql, breakdownSinceDay)
+      : this.db.queryAll<
+          UsageAggRow & { provider_id: string; provider_name: string; model: string }
+        >(providerSql);
+
+    const scriptSql = breakdownSinceDay
+      ? `SELECT u.script_id,
+           MAX(s.name) AS script_name,
+           COALESCE(SUM(u.calls), 0) AS calls,
+           COALESCE(SUM(u.ok_calls), 0) AS ok_calls,
+           COALESCE(SUM(u.prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(u.completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(u.total_tokens), 0) AS total_tokens
+         FROM ai_usage_daily u
+         LEFT JOIN scripts s ON s.script_id = u.script_id
+         WHERE u.day >= ? AND u.script_id != ''
+         GROUP BY u.script_id
+         ORDER BY total_tokens DESC, calls DESC
+         LIMIT 10`
+      : `SELECT u.script_id,
+           MAX(s.name) AS script_name,
+           COALESCE(SUM(u.calls), 0) AS calls,
+           COALESCE(SUM(u.ok_calls), 0) AS ok_calls,
+           COALESCE(SUM(u.prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(u.completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(u.total_tokens), 0) AS total_tokens
+         FROM ai_usage_daily u
+         LEFT JOIN scripts s ON s.script_id = u.script_id
+         WHERE u.script_id != ''
+         GROUP BY u.script_id
+         ORDER BY total_tokens DESC, calls DESC
+         LIMIT 10`;
+
+    const scriptRows = breakdownSinceDay
+      ? this.db.queryAll<UsageAggRow & { script_id: string; script_name: string | null }>(
+          scriptSql,
+          breakdownSinceDay,
+        )
+      : this.db.queryAll<UsageAggRow & { script_id: string; script_name: string | null }>(
+          scriptSql,
+        );
+
+    const sinceRow = this.db.raw
+      .prepare("SELECT MIN(day) AS first_day FROM ai_usage_daily")
+      .get() as { first_day?: string | null } | undefined;
+    const sinceDate =
+      typeof sinceRow?.first_day === "string" && sinceRow.first_day.trim()
+        ? sinceRow.first_day.trim()
+        : undefined;
 
     const byProvider: AiUsageProviderBreakdown[] = providerRows.map((r) => ({
       providerId: String(r.provider_id),
@@ -590,9 +692,12 @@ export class AiProviderRepository {
     });
 
     return {
-      today: queryWindow(todayCutoff),
-      last7d: queryWindow(last7dCutoff),
+      today: queryWindow(todayDay),
+      last7d: queryWindow(last7dDay),
+      last30d: queryWindow(last30dDay),
       allTime: queryWindow(),
+      window,
+      ...(sinceDate ? { sinceDate } : {}),
       byProvider,
       byScript,
     };

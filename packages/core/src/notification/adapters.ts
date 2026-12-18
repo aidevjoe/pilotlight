@@ -26,10 +26,12 @@ const tAdapter = createMessageCatalog({
   "en-US": {
     "notify.adapter.screenshotLink": "Screenshot: {url}",
     "notify.adapter.openApproval": "Open in Pilotlight",
+    "notify.adapter.imageCountHint": "[{count} image(s) attached]",
   },
   "zh-CN": {
     "notify.adapter.screenshotLink": "截图: {url}",
     "notify.adapter.openApproval": "前往控制台处理",
+    "notify.adapter.imageCountHint": "[含 {count} 张图片]",
   },
 });
 
@@ -103,6 +105,7 @@ export function buildFeishuApprovalCard(input: {
   actions: Array<{ action: string; title: string; style?: "primary" | "default" | "danger" }>;
   fullUrl?: string;
   locale?: AppLocale;
+  images?: Array<{ imageKey: string; alt?: string }>;
 }): Record<string, unknown> {
   const buttons: Array<Record<string, unknown>> = input.actions.slice(0, 3).map((a) => ({
     tag: "button",
@@ -127,22 +130,31 @@ export function buildFeishuApprovalCard(input: {
       },
     });
   }
+  const elements: Array<Record<string, unknown>> = [
+    {
+      tag: "div",
+      text: { tag: "lark_md", content: input.body || input.title },
+    },
+  ];
+  for (const img of input.images ?? []) {
+    elements.push({
+      tag: "img",
+      img_key: img.imageKey,
+      mode: "fit_horizontal",
+      alt: { tag: "plain_text", content: img.alt || input.title },
+    });
+  }
+  elements.push({
+    tag: "action",
+    actions: buttons,
+  });
   return {
     config: { wide_screen_mode: true },
     header: {
       title: { tag: "plain_text", content: input.title },
       template: feishuHeaderTemplate(input.severity),
     },
-    elements: [
-      {
-        tag: "div",
-        text: { tag: "lark_md", content: input.body || input.title },
-      },
-      {
-        tag: "action",
-        actions: buttons,
-      },
-    ],
+    elements,
   };
 }
 
@@ -186,6 +198,7 @@ interface ResolvedImageAttachment {
   bytes?: Uint8Array;
   base64?: string;
   url?: string;
+  caption?: string;
 }
 
 function asString(value: unknown, fieldName: string): string {
@@ -201,10 +214,11 @@ function appendActionLinkIfMissing(body: string, fullUrl?: string): string {
   return `${body}\n${fullUrl}`;
 }
 
-function resolveFirstImageAttachment(
+function resolveAllImageAttachments(
   attachments?: readonly NotificationAttachment[],
-): ResolvedImageAttachment | undefined {
-  if (!attachments || attachments.length === 0) return undefined;
+): ResolvedImageAttachment[] {
+  if (!attachments || attachments.length === 0) return [];
+  const out: ResolvedImageAttachment[] = [];
   for (const att of attachments) {
     if (
       !att ||
@@ -226,17 +240,20 @@ function resolveFirstImageAttachment(
       base64 = Buffer.from(bytes).toString("base64");
     }
     const url = typeof att.url === "string" && att.url.trim() ? att.url.trim() : undefined;
+    const caption =
+      typeof att.caption === "string" && att.caption.trim() ? att.caption.trim() : undefined;
     if (bytes || url) {
-      return {
+      out.push({
         name: att.name || "screenshot.png",
         mimeType: att.mimeType,
         bytes,
         base64,
         url,
-      };
+        ...(caption ? { caption } : {}),
+      });
     }
   }
-  return undefined;
+  return out;
 }
 
 async function fetchWithTimeout(
@@ -287,10 +304,12 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "bark" as const;
   private readonly fetchImpl: typeof fetch;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -349,9 +368,15 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
     if (fullUrl) {
       body.url = fullUrl;
     }
-    const image = resolveFirstImageAttachment(event.attachments);
+    const images = resolveAllImageAttachments(event.attachments);
+    const image = images[0];
     if (image?.url) {
       body.image = image.url;
+    } else if (images.length > 0) {
+      const hint = tAdapter(this.getLocale?.(), "notify.adapter.imageCountHint", {
+        count: images.length,
+      });
+      body.body = `${String(body.body ?? "").trim()}\n${hint}`.trim();
     }
 
     await postJson(this.fetchImpl, url, body);
@@ -477,6 +502,26 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
     const approvalId =
       typeof event.pushData?.approvalId === "string" ? event.pushData.approvalId.trim() : "";
     const hasFields = event.metadata?.hasFields === true;
+    const images = resolveAllImageAttachments(event.attachments);
+    const uploadableImages = images.filter((img) => Boolean(img.bytes));
+    let uploadedImages: Array<{ imageKey: string; alt?: string }> = [];
+    if (uploadableImages.length > 0 && appId && appSecret) {
+      try {
+        const token = await this.getTenantAccessToken(openApiBase, appId, appSecret);
+        const keys: Array<{ imageKey: string; alt?: string }> = [];
+        for (const img of uploadableImages) {
+          try {
+            const imageKey = await this.uploadImage(openApiBase, token, img);
+            keys.push({ imageKey, alt: img.caption || img.name });
+          } catch {
+            // 单张图片上传失败不阻断其他图片或主消息
+          }
+        }
+        uploadedImages = keys;
+      } catch {
+        // 获取 token 失败时降级为纯文本/无图卡片
+      }
+    }
 
     if (
       approvalId &&
@@ -496,6 +541,7 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
             actions: event.actions,
             fullUrl,
             locale: this.getLocale?.(),
+            ...(uploadedImages.length > 0 ? { images: uploadedImages } : {}),
           }),
         };
         this.attachSignature(cardPayload, secret);
@@ -507,18 +553,19 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
     }
 
     const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
-    const image = resolveFirstImageAttachment(event.attachments);
-    if (image?.bytes && appId && appSecret) {
+    const image = images[0];
+    if (uploadedImages.length > 0) {
       try {
-        const token = await this.getTenantAccessToken(openApiBase, appId, appSecret);
-        const imageKey = await this.uploadImage(openApiBase, token, image);
         const postPayload: Record<string, unknown> = {
           msg_type: "post",
           content: {
             post: {
               zh_cn: {
                 title: `[${event.severity.toUpperCase()}] ${event.title}`,
-                content: [[{ tag: "text", text: bodyText }], [{ tag: "img", image_key: imageKey }]],
+                content: [
+                  [{ tag: "text", text: bodyText }],
+                  ...uploadedImages.map((img) => [{ tag: "img", image_key: img.imageKey }]),
+                ],
               },
             },
           },
@@ -527,7 +574,7 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
         await postJson(this.fetchImpl, webhookUrl, postPayload);
         return;
       } catch {
-        // 上传失败时自动降级为纯文本推送，确保核心告警不丢失
+        // 富文本发送失败时自动降级为纯文本推送，确保核心告警不丢失
       }
     }
 
@@ -535,6 +582,10 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
     if (image?.url) {
       textLines.push(
         tAdapter(this.getLocale?.(), "notify.adapter.screenshotLink", { url: image.url }),
+      );
+    } else if (images.length > 0) {
+      textLines.push(
+        tAdapter(this.getLocale?.(), "notify.adapter.imageCountHint", { count: images.length }),
       );
     }
     const payload: Record<string, unknown> = {
@@ -553,10 +604,12 @@ export class DingTalkNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "dingtalk" as const;
   private readonly fetchImpl: typeof fetch;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -576,10 +629,14 @@ export class DingTalkNotificationAdapter implements NotificationChannelAdapter {
 
     const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
     const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
-    const image = resolveFirstImageAttachment(event.attachments);
-    const mdText = image?.url
-      ? `### [${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}\n\n![${image.name}](${image.url})`
-      : `### [${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}`;
+    const images = resolveAllImageAttachments(event.attachments);
+    const image = images[0];
+    const imageSuffix = image?.url
+      ? `\n\n![${image.name}](${image.url})`
+      : images.length > 0
+        ? `\n\n${tAdapter(this.getLocale?.(), "notify.adapter.imageCountHint", { count: images.length })}`
+        : "";
+    const mdText = `### [${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}${imageSuffix}`;
 
     await postJson(this.fetchImpl, webhookUrl, {
       msgtype: "markdown",
@@ -618,17 +675,19 @@ export class WeComNotificationAdapter implements NotificationChannelAdapter {
       },
     });
 
-    const image = resolveFirstImageAttachment(event.attachments);
-    if (image?.bytes && image.bytes.byteLength <= MAX_INLINE_IMAGE_BYTES) {
-      const base64 = image.base64 ?? Buffer.from(image.bytes).toString("base64");
-      const md5 = createHash("md5").update(image.bytes).digest("hex");
-      try {
-        await postJson(this.fetchImpl, webhookUrl, {
-          msgtype: "image",
-          image: { base64, md5 },
-        });
-      } catch {
-        // 文本主告警已成功送达，图片追加失败不阻断整体状态
+    const images = resolveAllImageAttachments(event.attachments);
+    for (const image of images) {
+      if (image.bytes && image.bytes.byteLength <= MAX_INLINE_IMAGE_BYTES) {
+        const base64 = image.base64 ?? Buffer.from(image.bytes).toString("base64");
+        const md5 = createHash("md5").update(image.bytes).digest("hex");
+        try {
+          await postJson(this.fetchImpl, webhookUrl, {
+            msgtype: "image",
+            image: { base64, md5 },
+          });
+        } catch {
+          // 文本主告警已成功送达，单张图片追加失败不阻断其余图片与整体状态
+        }
       }
     }
   }
@@ -644,6 +703,47 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
     this.getLocale = options.getLocale;
+  }
+
+  private async sendTelegramPhoto(
+    apiBase: string,
+    botToken: string,
+    chatId: string,
+    image: ResolvedImageAttachment,
+    caption: string,
+    replyMarkup?: Record<string, unknown>,
+  ): Promise<void> {
+    if (image.bytes) {
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      if (caption) {
+        form.append("caption", caption.slice(0, TELEGRAM_MAX_CAPTION_LEN));
+      }
+      if (replyMarkup) {
+        form.append("reply_markup", JSON.stringify(replyMarkup));
+      }
+      const blob = new Blob([Uint8Array.from(image.bytes)], { type: image.mimeType });
+      form.append("photo", blob, image.name);
+      const res = await fetchWithTimeout(
+        this.fetchImpl,
+        `${apiBase}/bot${botToken}/sendPhoto`,
+        { method: "POST", body: form },
+        15_000,
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+      }
+      return;
+    }
+    if (image.url) {
+      await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendPhoto`, {
+        chat_id: chatId,
+        photo: image.url,
+        ...(caption ? { caption: caption.slice(0, TELEGRAM_MAX_CAPTION_LEN) } : {}),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      });
+    }
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -665,13 +765,21 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
     );
     const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     const fullText = `[${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}`;
-    const image = resolveFirstImageAttachment(event.attachments);
+    const images = resolveAllImageAttachments(event.attachments);
+    const primaryImage = images[0];
 
-    if (image?.bytes) {
-      const fitsCaption = fullText.length <= TELEGRAM_MAX_CAPTION_LEN;
-      const caption = fitsCaption
-        ? fullText
-        : `[${event.severity.toUpperCase()}] ${event.title}`.slice(0, TELEGRAM_MAX_CAPTION_LEN);
+    if (primaryImage && (primaryImage.bytes || primaryImage.url)) {
+      const basePrimaryText =
+        primaryImage.caption && !fullText.includes(primaryImage.caption)
+          ? `${fullText}\n${primaryImage.caption}`
+          : fullText;
+      const fitsCaption = basePrimaryText.length <= TELEGRAM_MAX_CAPTION_LEN;
+      const primaryCaption = fitsCaption
+        ? basePrimaryText
+        : (primaryImage.caption
+            ? `[${event.severity.toUpperCase()}] ${event.title}\n${primaryImage.caption}`
+            : `[${event.severity.toUpperCase()}] ${event.title}`
+          ).slice(0, TELEGRAM_MAX_CAPTION_LEN);
 
       if (!fitsCaption) {
         await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendMessage`, {
@@ -682,23 +790,28 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
       }
 
       try {
-        const form = new FormData();
-        form.append("chat_id", chatId);
-        form.append("caption", caption);
-        if (fitsCaption && replyMarkup) {
-          form.append("reply_markup", JSON.stringify(replyMarkup));
-        }
-        const blob = new Blob([Uint8Array.from(image.bytes)], { type: image.mimeType });
-        form.append("photo", blob, image.name);
-        const res = await fetchWithTimeout(
-          this.fetchImpl,
-          `${apiBase}/bot${botToken}/sendPhoto`,
-          { method: "POST", body: form },
-          15_000,
+        await this.sendTelegramPhoto(
+          apiBase,
+          botToken,
+          chatId,
+          primaryImage,
+          primaryCaption,
+          fitsCaption ? replyMarkup : undefined,
         );
-        if (!res.ok) {
-          const text = await res.text().catch(() => "");
-          throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+        // 追加发送其余图片（第 2..N 张），单张失败不阻断整体投递
+        for (const extra of images.slice(1)) {
+          if (!extra.bytes && !extra.url) continue;
+          try {
+            await this.sendTelegramPhoto(
+              apiBase,
+              botToken,
+              chatId,
+              extra,
+              extra.caption || extra.name,
+            );
+          } catch {
+            // ignore secondary image failure
+          }
         }
         return;
       } catch {
@@ -707,28 +820,6 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
           return;
         }
         // sendPhoto 失败时自动降级为 sendMessage
-      }
-    } else if (image?.url) {
-      const fitsCaption = fullText.length <= TELEGRAM_MAX_CAPTION_LEN;
-      if (!fitsCaption) {
-        await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendMessage`, {
-          chat_id: chatId,
-          text: fullText,
-          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-        });
-      }
-      try {
-        await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendPhoto`, {
-          chat_id: chatId,
-          photo: image.url,
-          caption: fitsCaption
-            ? fullText
-            : `[${event.severity.toUpperCase()}] ${event.title}`.slice(0, TELEGRAM_MAX_CAPTION_LEN),
-          ...(fitsCaption && replyMarkup ? { reply_markup: replyMarkup } : {}),
-        });
-        return;
-      } catch {
-        if (!fitsCaption) return;
       }
     }
 
@@ -778,6 +869,7 @@ export class WebhookNotificationAdapter implements NotificationChannelAdapter {
               name: att.name,
               mimeType: att.mimeType,
               ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+              ...(att.caption ? { caption: att.caption } : {}),
               ...(att.url ? { url: att.url } : {}),
               ...(base64 ? { base64 } : {}),
             };
@@ -799,11 +891,13 @@ export class WebPushNotificationAdapter implements NotificationChannelAdapter {
   private readonly fetchImpl: typeof fetch;
   private readonly webPushRepo?: WebPushRepository;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.webPushRepo = options.webPushRepo;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -828,9 +922,15 @@ export class WebPushNotificationAdapter implements NotificationChannelAdapter {
     const vapid = this.webPushRepo.getOrCreateVapidKeys(generateVapidKeyPair, subject);
     const { hashPath } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
 
+    const imageCount = resolveAllImageAttachments(event.attachments).length;
+    const imageHint =
+      imageCount > 0
+        ? tAdapter(this.getLocale?.(), "notify.adapter.imageCountHint", { count: imageCount })
+        : "";
+    const rawBody = imageHint ? `${event.body.trim()}\n${imageHint}`.trim() : event.body;
     const payload = JSON.stringify({
       title: truncateWebPushText(event.title, 120),
-      body: truncateWebPushText(event.body, WEB_PUSH_MAX_BODY_CHARS),
+      body: truncateWebPushText(rawBody, WEB_PUSH_MAX_BODY_CHARS),
       severity: event.severity,
       url: hashPath ?? "/#/dashboard",
       tag: event.dedupKey || event.runId || `pilot-${event.ts}`,

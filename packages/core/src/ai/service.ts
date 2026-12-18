@@ -35,7 +35,31 @@ const TINY_TEST_PNG = Uint8Array.from(
   ),
 );
 
-const THINKING_MIN_PROTOCOL_TOKENS = 2048;
+const THINKING_MIN_PROTOCOL_TOKENS = 4096;
+const MAX_TRUNCATION_RETRY_TOKENS = 8192;
+
+function mergeTokenUsage(a?: AiTokenUsage, b?: AiTokenUsage): AiTokenUsage | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const promptTokens =
+    a.promptTokens !== undefined || b.promptTokens !== undefined
+      ? (a.promptTokens ?? 0) + (b.promptTokens ?? 0)
+      : undefined;
+  const completionTokens =
+    a.completionTokens !== undefined || b.completionTokens !== undefined
+      ? (a.completionTokens ?? 0) + (b.completionTokens ?? 0)
+      : undefined;
+  const totalTokens =
+    a.totalTokens !== undefined || b.totalTokens !== undefined
+      ? (a.totalTokens ?? 0) + (b.totalTokens ?? 0)
+      : undefined;
+  const merged: AiTokenUsage = {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
 
 export interface AiAskInput {
   prompt: string;
@@ -118,6 +142,7 @@ export interface AiInvokeAuditEvent {
   usage?: AiTokenUsage;
   failoverFrom?: string[];
   errorCode?: string;
+  errorMessage?: string;
 }
 
 export interface AiServiceOptions {
@@ -359,10 +384,17 @@ export class AiService {
     const promptPreview = (options.promptPreview ?? "").trim().slice(0, 120);
     const hasImage = Boolean(options.hasImage);
     let candidates: AiResolvedModelTarget[];
+    const formatAuditErrorMessage = (err: unknown): string | undefined => {
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      const trimmed = raw.trim();
+      if (!trimmed) return undefined;
+      return trimmed.length > 300 ? `${trimmed.slice(0, 299)}…` : trimmed;
+    };
     try {
       candidates = this.resolveCandidates(options);
     } catch (err) {
       const errCode = err instanceof AiServiceError ? err.code : "AI_PROVIDER_ERROR";
+      const errMessage = formatAuditErrorMessage(err);
       this.safeEmitInvokeAudit({
         method: options.method,
         ok: false,
@@ -373,6 +405,7 @@ export class AiService {
         promptPreview,
         durationMs: Math.max(0, Date.now() - startedAll),
         errorCode: errCode,
+        ...(errMessage ? { errorMessage: errMessage } : {}),
       });
       throw err;
     }
@@ -421,11 +454,16 @@ export class AiService {
       } catch (err) {
         lastError = err;
         const errCode = err instanceof AiServiceError ? err.code : "AI_PROVIDER_ERROR";
+        const errUsage = err instanceof AiServiceError ? err.usage : undefined;
+        const errModel = err instanceof AiServiceError ? err.model : undefined;
+        const errMessage = formatAuditErrorMessage(err);
         this.safeRecordUsage({
           target,
+          model: errModel,
           method: options.method,
           runId: options.runId,
           scriptId: options.scriptId,
+          usage: errUsage,
           durationMs: Math.max(0, Date.now() - attemptStart),
           ok: false,
           errorCode: errCode,
@@ -437,15 +475,17 @@ export class AiService {
             ok: false,
             providerId: target.providerId,
             providerName: target.providerName,
-            model: target.model,
+            model: errModel ?? target.model,
             runId: options.runId,
             scriptId: options.scriptId,
             hasImage,
             ...(options.imageBytes !== undefined ? { imageBytes: options.imageBytes } : {}),
             promptPreview,
             durationMs: Math.max(0, Date.now() - startedAll),
+            ...(errUsage ? { usage: errUsage } : {}),
             ...(failoverFrom.length > 0 ? { failoverFrom } : {}),
             errorCode: "ABORTED",
+            ...(errMessage ? { errorMessage: errMessage } : {}),
           });
           throw err;
         }
@@ -459,15 +499,17 @@ export class AiService {
             ok: false,
             providerId: target.providerId,
             providerName: target.providerName,
-            model: target.model,
+            model: errModel ?? target.model,
             runId: options.runId,
             scriptId: options.scriptId,
             hasImage,
             ...(options.imageBytes !== undefined ? { imageBytes: options.imageBytes } : {}),
             promptPreview,
             durationMs: Math.max(0, Date.now() - startedAll),
+            ...(errUsage ? { usage: errUsage } : {}),
             ...(failoverFrom.length > 0 ? { failoverFrom } : {}),
             errorCode: errCode,
+            ...(errMessage ? { errorMessage: errMessage } : {}),
           });
           throw err;
         }
@@ -476,20 +518,25 @@ export class AiService {
     }
 
     const finalCode = lastError instanceof AiServiceError ? lastError.code : "AI_PROVIDER_ERROR";
+    const finalUsage = lastError instanceof AiServiceError ? lastError.usage : undefined;
+    const finalModel = lastError instanceof AiServiceError ? lastError.model : undefined;
+    const finalMessage = formatAuditErrorMessage(lastError);
     this.safeEmitInvokeAudit({
       method: options.method,
       ok: false,
       providerId: lastTarget?.providerId,
       providerName: lastTarget?.providerName,
-      model: lastTarget?.model,
+      model: finalModel ?? lastTarget?.model,
       runId: options.runId,
       scriptId: options.scriptId,
       hasImage,
       ...(options.imageBytes !== undefined ? { imageBytes: options.imageBytes } : {}),
       promptPreview,
       durationMs: Math.max(0, Date.now() - startedAll),
+      ...(finalUsage ? { usage: finalUsage } : {}),
       ...(failoverFrom.length > 0 ? { failoverFrom } : {}),
       errorCode: finalCode,
+      ...(finalMessage ? { errorMessage: finalMessage } : {}),
     });
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
@@ -524,6 +571,155 @@ export class AiService {
     return base;
   }
 
+  private computeTruncationRetry(
+    currentMaxTokens: number | undefined,
+    currentReasoning: AiReasoningEffort | undefined,
+    requestedReasoning: AiReasoningEffort | undefined,
+    hasReasoningOutput: boolean,
+  ): { maxTokens: number | undefined; reasoning: AiReasoningEffort | undefined } | null {
+    const nextMaxTokens =
+      currentMaxTokens !== undefined && currentMaxTokens < MAX_TRUNCATION_RETRY_TOKENS
+        ? Math.min(
+            MAX_TRUNCATION_RETRY_TOKENS,
+            Math.max(currentMaxTokens * 2, THINKING_MIN_PROTOCOL_TOKENS),
+          )
+        : currentMaxTokens;
+    const canDisableReasoning =
+      hasReasoningOutput &&
+      currentReasoning !== "off" &&
+      requestedReasoning !== "medium" &&
+      requestedReasoning !== "high";
+    const nextReasoning = canDisableReasoning ? "off" : currentReasoning;
+    if (nextMaxTokens === currentMaxTokens && nextReasoning === currentReasoning) {
+      return null;
+    }
+    return { maxTokens: nextMaxTokens, reasoning: nextReasoning };
+  }
+
+  private async invokeChatWithTruncationRetry<
+    TPayload extends { durationMs: number; usage?: AiTokenUsage },
+  >(
+    params: {
+      candidate: AiResolvedModelTarget;
+      systemPrompt: string;
+      userPrompt: string;
+      image?: { bytes: Uint8Array; mimeType?: string };
+      jsonMode: boolean;
+      requestedReasoning?: AiReasoningEffort;
+      initialReasoning?: AiReasoningEffort;
+      temperature?: number;
+      initialMaxTokens?: number;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
+    parse: (res: Awaited<ReturnType<typeof callOpenAiCompatibleChat>>) => TPayload,
+    shouldRetryEmptyText = false,
+  ): Promise<{
+    payload: TPayload;
+    model: string;
+    usage?: AiTokenUsage;
+    durationMs: number;
+  }> {
+    let currentMaxTokens = params.initialMaxTokens;
+    let currentReasoning = params.initialReasoning;
+    let totalUsage: AiTokenUsage | undefined;
+    let totalDurationMs = 0;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await callOpenAiCompatibleChat({
+        provider: this.toChatTarget(params.candidate),
+        systemPrompt: params.systemPrompt,
+        userPrompt: params.userPrompt,
+        image: params.image,
+        jsonMode: params.jsonMode,
+        reasoning: currentReasoning,
+        temperature: params.temperature,
+        maxTokens: currentMaxTokens,
+        timeoutMs: params.timeoutMs,
+        signal: params.signal,
+        fetchImpl: this.fetchImpl,
+      });
+      totalUsage = mergeTokenUsage(totalUsage, res.usage);
+      totalDurationMs += res.durationMs;
+
+      const isTruncated = res.finishReason === "length";
+      if (attempt === 0 && isTruncated && shouldRetryEmptyText && !stripReasoningBlocks(res.text)) {
+        const retry = this.computeTruncationRetry(
+          currentMaxTokens,
+          currentReasoning,
+          params.requestedReasoning,
+          Boolean(res.reasoning),
+        );
+        if (retry) {
+          currentMaxTokens = retry.maxTokens;
+          currentReasoning = retry.reasoning;
+          continue;
+        }
+      }
+
+      try {
+        const payload = parse(res);
+        return {
+          payload: {
+            ...payload,
+            durationMs: totalDurationMs,
+            ...(totalUsage ? { usage: totalUsage } : {}),
+          },
+          model: res.model,
+          usage: totalUsage,
+          durationMs: totalDurationMs,
+        };
+      } catch (err) {
+        if (attempt === 0 && isTruncated) {
+          const retry = this.computeTruncationRetry(
+            currentMaxTokens,
+            currentReasoning,
+            params.requestedReasoning,
+            Boolean(res.reasoning),
+          );
+          if (retry) {
+            currentMaxTokens = retry.maxTokens;
+            currentReasoning = retry.reasoning;
+            continue;
+          }
+        }
+        if (err instanceof AiServiceError) {
+          throw err;
+        }
+        const baseMsg = err instanceof Error ? err.message : String(err);
+        throw new AiServiceError(
+          "AI_INVALID_RESPONSE",
+          this.formatInvalidJsonMessage(baseMsg, res),
+          { failover: true, usage: totalUsage, model: res.model },
+        );
+      }
+    }
+
+    throw new AiServiceError("AI_INVALID_RESPONSE", "AI request exhausted retries", {
+      failover: true,
+      usage: totalUsage,
+    });
+  }
+
+  private formatInvalidJsonMessage(
+    baseMessage: string,
+    res: { finishReason?: string; reasoning?: string },
+  ): string {
+    const details: string[] = [];
+    if (res.finishReason) {
+      details.push(`finish_reason=${res.finishReason}`);
+    }
+    if (res.reasoning) {
+      details.push(`reasoning_chars=${res.reasoning.length}`);
+    }
+    if (details.length === 0) return baseMessage;
+    const hint =
+      res.finishReason === "length" && res.reasoning
+        ? "; reasoning likely exhausted maxTokens"
+        : "";
+    return `${baseMessage} (${details.join(", ")}${hint})`;
+  }
+
   private toChatTarget(target: AiResolvedModelTarget) {
     return {
       name: target.displayName,
@@ -536,10 +732,19 @@ export class AiService {
     };
   }
 
-  async ask<T = unknown>(input: AiAskInput): Promise<AiAskOutput<T>> {
+  private async runAskOrVision<T>(
+    method: "ask" | "vision",
+    input: AiAskInput & { image?: Uint8Array; mimeType?: string },
+  ): Promise<AiAskOutput<T>> {
     const prompt = String(input.prompt ?? "").trim();
     if (!prompt) {
-      throw new AiServiceError("AI_PROVIDER_ERROR", "AI prompt must not be empty");
+      throw new AiServiceError(
+        "AI_PROVIDER_ERROR",
+        method === "vision" ? "AI vision prompt must not be empty" : "AI prompt must not be empty",
+      );
+    }
+    if (method === "vision" && (!input.image || input.image.byteLength === 0)) {
+      throw new AiServiceError("AI_PROVIDER_ERROR", "AI vision requires non-empty image bytes");
     }
     const wantsJson = Boolean(input.json || input.jsonSchema);
     const systemPrompt = this.composeSystemPrompt(input.system, wantsJson, input.jsonSchema);
@@ -547,66 +752,63 @@ export class AiService {
 
     const { result, target, failoverFrom } = await this.executeWithFailover(
       {
-        method: "ask",
-        requiresVision: false,
+        method,
+        requiresVision: method === "vision",
         tier: input.tier,
         providerId: input.providerId,
         runId: input.runId,
         scriptId: input.scriptId,
-        hasImage: false,
+        hasImage: method === "vision",
+        ...(input.image ? { imageBytes: input.image.byteLength } : {}),
         promptPreview: prompt,
         signal: input.signal,
       },
-      async (candidate) => {
-        const res = await callOpenAiCompatibleChat({
-          provider: this.toChatTarget(candidate),
-          systemPrompt,
-          userPrompt: prompt,
-          jsonMode: wantsJson,
-          reasoning: input.reasoning,
-          temperature: input.temperature,
-          maxTokens: this.resolveEffectiveMaxTokens(input.maxTokens, candidate, input.reasoning),
-          timeoutMs: input.timeoutMs ?? candidate.timeoutMs ?? routing.defaultTimeoutMs,
-          signal: input.signal,
-          fetchImpl: this.fetchImpl,
-        });
-        const cleanedText = stripReasoningBlocks(res.text);
-        let parsedJson: T | undefined;
-        if (wantsJson) {
-          try {
-            parsedJson = extractJsonFromModelOutput<T>(res.text);
-          } catch (parseErr) {
-            throw new AiServiceError(
-              "AI_INVALID_RESPONSE",
-              parseErr instanceof Error ? parseErr.message : String(parseErr),
-              { failover: true },
-            );
-          }
-          if (input.jsonSchema) {
-            const schemaErr = validateJsonAgainstSchema(parsedJson, input.jsonSchema);
-            if (schemaErr) {
-              throw new AiServiceError(
-                "AI_INVALID_RESPONSE",
-                `AI JSON output failed schema validation: ${schemaErr}`,
-                { failover: true },
-              );
-            }
-          }
-        }
-        return {
-          payload: {
-            text: cleanedText,
-            ...(wantsJson ? { json: parsedJson } : {}),
-            ...(res.reasoning ? { reasoning: res.reasoning } : {}),
-            model: res.model,
-            durationMs: res.durationMs,
-            ...(res.usage ? { usage: res.usage } : {}),
+      (candidate) =>
+        this.invokeChatWithTruncationRetry(
+          {
+            candidate,
+            systemPrompt,
+            userPrompt: prompt,
+            ...(input.image ? { image: { bytes: input.image, mimeType: input.mimeType } } : {}),
+            jsonMode: wantsJson,
+            requestedReasoning: input.reasoning,
+            initialReasoning: input.reasoning,
+            temperature: input.temperature,
+            initialMaxTokens: this.resolveEffectiveMaxTokens(
+              input.maxTokens,
+              candidate,
+              input.reasoning,
+            ),
+            timeoutMs: input.timeoutMs ?? candidate.timeoutMs ?? routing.defaultTimeoutMs,
+            signal: input.signal,
           },
-          model: res.model,
-          usage: res.usage,
-          durationMs: res.durationMs,
-        };
-      },
+          (res) => {
+            const cleanedText = stripReasoningBlocks(res.text);
+            let parsedJson: T | undefined;
+            if (wantsJson) {
+              parsedJson = extractJsonFromModelOutput<T>(res.text);
+              if (input.jsonSchema) {
+                const schemaErr = validateJsonAgainstSchema(parsedJson, input.jsonSchema);
+                if (schemaErr) {
+                  throw new AiServiceError(
+                    "AI_INVALID_RESPONSE",
+                    `AI JSON output failed schema validation: ${schemaErr}`,
+                    { failover: true, usage: res.usage, model: res.model },
+                  );
+                }
+              }
+            }
+            return {
+              text: cleanedText,
+              ...(wantsJson ? { json: parsedJson } : {}),
+              ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+              model: res.model,
+              durationMs: res.durationMs,
+              ...(res.usage ? { usage: res.usage } : {}),
+            };
+          },
+          !wantsJson,
+        ),
     );
 
     return {
@@ -617,90 +819,12 @@ export class AiService {
     };
   }
 
+  async ask<T = unknown>(input: AiAskInput): Promise<AiAskOutput<T>> {
+    return this.runAskOrVision<T>("ask", input);
+  }
+
   async vision<T = unknown>(input: AiVisionInput): Promise<AiAskOutput<T>> {
-    const prompt = String(input.prompt ?? "").trim();
-    if (!prompt) {
-      throw new AiServiceError("AI_PROVIDER_ERROR", "AI vision prompt must not be empty");
-    }
-    if (!input.image || input.image.byteLength === 0) {
-      throw new AiServiceError("AI_PROVIDER_ERROR", "AI vision requires non-empty image bytes");
-    }
-    const wantsJson = Boolean(input.json || input.jsonSchema);
-    const systemPrompt = this.composeSystemPrompt(input.system, wantsJson, input.jsonSchema);
-    const routing = this.repo.getRoutingConfig();
-
-    const { result, target, failoverFrom } = await this.executeWithFailover(
-      {
-        method: "vision",
-        requiresVision: true,
-        tier: input.tier,
-        providerId: input.providerId,
-        runId: input.runId,
-        scriptId: input.scriptId,
-        hasImage: true,
-        imageBytes: input.image.byteLength,
-        promptPreview: prompt,
-        signal: input.signal,
-      },
-      async (candidate) => {
-        const res = await callOpenAiCompatibleChat({
-          provider: this.toChatTarget(candidate),
-          systemPrompt,
-          userPrompt: prompt,
-          image: { bytes: input.image, mimeType: input.mimeType },
-          jsonMode: wantsJson,
-          reasoning: input.reasoning,
-          temperature: input.temperature,
-          maxTokens: this.resolveEffectiveMaxTokens(input.maxTokens, candidate, input.reasoning),
-          timeoutMs: input.timeoutMs ?? candidate.timeoutMs ?? routing.defaultTimeoutMs,
-          signal: input.signal,
-          fetchImpl: this.fetchImpl,
-        });
-        const cleanedText = stripReasoningBlocks(res.text);
-        let parsedJson: T | undefined;
-        if (wantsJson) {
-          try {
-            parsedJson = extractJsonFromModelOutput<T>(res.text);
-          } catch (parseErr) {
-            throw new AiServiceError(
-              "AI_INVALID_RESPONSE",
-              parseErr instanceof Error ? parseErr.message : String(parseErr),
-              { failover: true },
-            );
-          }
-          if (input.jsonSchema) {
-            const schemaErr = validateJsonAgainstSchema(parsedJson, input.jsonSchema);
-            if (schemaErr) {
-              throw new AiServiceError(
-                "AI_INVALID_RESPONSE",
-                `AI JSON output failed schema validation: ${schemaErr}`,
-                { failover: true },
-              );
-            }
-          }
-        }
-        return {
-          payload: {
-            text: cleanedText,
-            ...(wantsJson ? { json: parsedJson } : {}),
-            ...(res.reasoning ? { reasoning: res.reasoning } : {}),
-            model: res.model,
-            durationMs: res.durationMs,
-            ...(res.usage ? { usage: res.usage } : {}),
-          },
-          model: res.model,
-          usage: res.usage,
-          durationMs: res.durationMs,
-        };
-      },
-    );
-
-    return {
-      ...result,
-      providerId: target.providerId,
-      providerName: target.providerName,
-      ...(failoverFrom.length > 0 ? { failoverFrom } : {}),
-    };
+    return this.runAskOrVision<T>("vision", input);
   }
 
   async locate(input: AiLocateInput): Promise<AiLocateOutput> {
@@ -743,44 +867,43 @@ export class AiService {
         promptPreview: targetDesc,
         signal: input.signal,
       },
-      async (candidate) => {
+      (candidate) => {
         const locateReasoning =
           input.reasoning ?? (candidate.reasoningMode === "auto" ? "off" : undefined);
-        const res = await callOpenAiCompatibleChat({
-          provider: this.toChatTarget(candidate),
-          systemPrompt: LOCATE_SYSTEM_PROMPT,
-          userPrompt,
-          image: { bytes: input.image, mimeType: input.mimeType },
-          jsonMode: true,
-          reasoning: locateReasoning,
-          temperature: 0,
-          maxTokens: this.resolveEffectiveMaxTokens(undefined, candidate, locateReasoning, 512),
-          timeoutMs: input.timeoutMs ?? candidate.timeoutMs ?? routing.defaultTimeoutMs,
-          signal: input.signal,
-          fetchImpl: this.fetchImpl,
-        });
-        let located: ReturnType<typeof parseLocateResult>;
-        try {
-          located = parseLocateResult(res.text, effectiveScreenSize, input.minConfidence ?? 0.5);
-        } catch (parseErr) {
-          throw new AiServiceError(
-            "AI_INVALID_RESPONSE",
-            parseErr instanceof Error ? parseErr.message : String(parseErr),
-            { failover: true },
-          );
-        }
-        return {
-          payload: {
-            ...located,
-            ...(res.reasoning ? { reasoning: res.reasoning } : {}),
-            model: res.model,
-            durationMs: res.durationMs,
-            ...(res.usage ? { usage: res.usage } : {}),
+        return this.invokeChatWithTruncationRetry(
+          {
+            candidate,
+            systemPrompt: LOCATE_SYSTEM_PROMPT,
+            userPrompt,
+            image: { bytes: input.image, mimeType: input.mimeType },
+            jsonMode: true,
+            requestedReasoning: input.reasoning,
+            initialReasoning: locateReasoning,
+            temperature: 0,
+            initialMaxTokens: this.resolveEffectiveMaxTokens(
+              undefined,
+              candidate,
+              locateReasoning,
+              512,
+            ),
+            timeoutMs: input.timeoutMs ?? candidate.timeoutMs ?? routing.defaultTimeoutMs,
+            signal: input.signal,
           },
-          model: res.model,
-          usage: res.usage,
-          durationMs: res.durationMs,
-        };
+          (res) => {
+            const located = parseLocateResult(
+              res.text,
+              effectiveScreenSize,
+              input.minConfidence ?? 0.5,
+            );
+            return {
+              ...located,
+              ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+              model: res.model,
+              durationMs: res.durationMs,
+              ...(res.usage ? { usage: res.usage } : {}),
+            };
+          },
+        );
       },
     );
 

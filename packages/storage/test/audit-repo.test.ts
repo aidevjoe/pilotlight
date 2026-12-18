@@ -122,6 +122,12 @@ describe("@pilot/storage AuditRepository", () => {
         authorization: "Bearer raw-secret",
         safeField: "ok",
       },
+      usage: {
+        promptTokens: 1200,
+        completionTokens: 450,
+        totalTokens: 1650,
+      },
+      maxTokens: 2048,
       longText: "a".repeat(800),
     });
 
@@ -139,6 +145,12 @@ describe("@pilot/storage AuditRepository", () => {
     expect(nested.cookie).toBe("[REDACTED]");
     expect(nested.authorization).toBe("[REDACTED]");
     expect(nested.safeField).toBe("ok");
+    expect(cleaned.usage).toEqual({
+      promptTokens: 1200,
+      completionTokens: 450,
+      totalTokens: 1650,
+    });
+    expect(cleaned.maxTokens).toBe(2048);
     expect((cleaned.longText as string).length).toBeLessThanOrEqual(512);
 
     // Oversized detail payload gets safely truncated instead of throwing or bloating SQLite

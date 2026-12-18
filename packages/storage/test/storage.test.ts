@@ -557,6 +557,12 @@ describe("@pilot/storage config validation", () => {
     expect(() => repo.saveConfig({ console: { ignoredUpdateVersion: 123 } as never })).toThrow(
       /console\.ignoredUpdateVersion/,
     );
+    expect(() => repo.saveConfig({ console: { ignoredScriptVersions: "bad" } as never })).toThrow(
+      /console\.ignoredScriptVersions/,
+    );
+    expect(() =>
+      repo.saveConfig({ console: { ignoredScriptVersions: { "demo.script": 123 } } as never }),
+    ).toThrow(/console\.ignoredScriptVersions/);
 
     expect(() => repo.saveConfig({ patrol: { enabled: 1 } as never })).toThrow(/patrol\.enabled/);
     expect(() => repo.saveConfig({ iosCast: { mode: "weird" } as never })).toThrow(/iosCast\.mode/);
@@ -616,6 +622,7 @@ describe("@pilot/storage config validation", () => {
         allowedHosts: ["127.0.0.1", "localhost"],
         autoCheckUpdates: false,
         ignoredUpdateVersion: "0.3.1",
+        ignoredScriptVersions: { "demo.script": "1.2.0" },
       },
       scriptGateway: {
         maxCallsPerSecond: 1,
@@ -631,6 +638,7 @@ describe("@pilot/storage config validation", () => {
     expect(saved.console.allowedHosts).toEqual(["127.0.0.1", "localhost"]);
     expect(saved.console.autoCheckUpdates).toBe(false);
     expect(saved.console.ignoredUpdateVersion).toBe("0.3.1");
+    expect(saved.console.ignoredScriptVersions).toEqual({ "demo.script": "1.2.0" });
     expect(saved.scriptGateway.maxCallsPerSecond).toBe(1);
     expect(saved.scriptGateway.httpMaxTimeoutMs).toBe(1_000);
     expect(saved.patrol.enabled).toBe(false);

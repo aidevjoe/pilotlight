@@ -44,6 +44,13 @@ import type {
 } from "@pilot/script-sdk";
 import { createCryptoApi } from "./crypto-api.js";
 import { createHttpApi } from "./http-client.js";
+import {
+  MAX_AI_IMAGE_BYTES,
+  MAX_APPROVAL_ATTACHMENT_BYTES,
+  MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
+  MAX_APPROVAL_ATTACHMENTS,
+  MAX_ARTIFACT_FILE_BYTES,
+} from "./limits.js";
 import { buildReadOpts, matchesNodeLocal, matchPattern } from "./matcher.js";
 import { RpcError, type ScriptRunInitInfo, type WorkerRpcClient } from "./protocol.js";
 
@@ -420,7 +427,41 @@ function createScreenApi(rpc: WorkerRpcClient, device: DeviceApi): ScreenApi {
   return screen;
 }
 
-const MAX_WORKER_AI_IMAGE_BYTES = 5 * 1024 * 1024;
+function encodeApprovalRequestAttachments<T extends { attachments?: readonly unknown[] }>(
+  request: T,
+  methodName: string,
+): T {
+  if (!request || typeof request !== "object" || !Array.isArray(request.attachments)) {
+    return request;
+  }
+  if (request.attachments.length > MAX_APPROVAL_ATTACHMENTS) {
+    throw new Error(`${methodName}() supports at most ${MAX_APPROVAL_ATTACHMENTS} attachments`);
+  }
+  const encoded = request.attachments.map((item, idx) => {
+    if (!item || typeof item !== "object") {
+      return item;
+    }
+    const obj = item as Record<string, unknown>;
+    if (obj.data instanceof Uint8Array) {
+      if (obj.data.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
+        throw new Error(
+          `${methodName}() attachment[${idx}] (${obj.data.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+        );
+      }
+      return {
+        ...obj,
+        data: { __bytesBase64: Buffer.from(obj.data).toString("base64") },
+      };
+    }
+    if (typeof obj.data === "string" && obj.data.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
+      throw new Error(
+        `${methodName}() attachment[${idx}] exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+      );
+    }
+    return obj;
+  });
+  return { ...request, attachments: encoded };
+}
 
 function createAiApi(rpc: WorkerRpcClient): ScriptAiApi {
   const encodeImageOption = (
@@ -431,9 +472,9 @@ function createAiApi(rpc: WorkerRpcClient): ScriptAiApi {
     if (!(image instanceof Uint8Array)) {
       throw new TypeError(`${methodName} expects options.image to be a Uint8Array`);
     }
-    if (image.byteLength > MAX_WORKER_AI_IMAGE_BYTES) {
+    if (image.byteLength > MAX_AI_IMAGE_BYTES) {
       throw new Error(
-        `${methodName} image (${image.byteLength} bytes) exceeds maximum size (${MAX_WORKER_AI_IMAGE_BYTES} bytes)`,
+        `${methodName} image (${image.byteLength} bytes) exceeds maximum size (${MAX_AI_IMAGE_BYTES} bytes)`,
       );
     }
     return { __bytesBase64: Buffer.from(image).toString("base64") };
@@ -483,7 +524,6 @@ export function createScriptContext(
     rpc.send({ type: "run-output", data });
   };
 
-  const MAX_WORKER_ARTIFACT_BYTES = 5 * 1024 * 1024;
   const saveArtifact = async (
     name: string,
     content: Uint8Array | string,
@@ -496,17 +536,17 @@ export function createScriptContext(
     }
     let encoded: string | { __bytesBase64: string };
     if (content instanceof Uint8Array) {
-      if (content.byteLength > MAX_WORKER_ARTIFACT_BYTES) {
+      if (content.byteLength > MAX_ARTIFACT_FILE_BYTES) {
         throw new Error(
-          `Artifact '${name}' (${content.byteLength} bytes) exceeds maximum file size (${MAX_WORKER_ARTIFACT_BYTES} bytes)`,
+          `Artifact '${name}' (${content.byteLength} bytes) exceeds maximum file size (${MAX_ARTIFACT_FILE_BYTES} bytes)`,
         );
       }
       encoded = { __bytesBase64: Buffer.from(content).toString("base64") };
     } else if (typeof content === "string") {
       const byteLen = Buffer.byteLength(content, "utf8");
-      if (byteLen > MAX_WORKER_ARTIFACT_BYTES) {
+      if (byteLen > MAX_ARTIFACT_FILE_BYTES) {
         throw new Error(
-          `Artifact '${name}' (${byteLen} bytes) exceeds maximum file size (${MAX_WORKER_ARTIFACT_BYTES} bytes)`,
+          `Artifact '${name}' (${byteLen} bytes) exceeds maximum file size (${MAX_ARTIFACT_FILE_BYTES} bytes)`,
         );
       }
       encoded = content;
@@ -600,9 +640,13 @@ export function createScriptContext(
     },
     interact: {
       waitForApproval: (request: ApprovalWaitRequest) =>
-        rpc.call<ApprovalWaitResult>("interact.waitForApproval", { request }),
+        rpc.call<ApprovalWaitResult>("interact.waitForApproval", {
+          request: encodeApprovalRequestAttachments(request, "ctx.interact.waitForApproval"),
+        }),
       requestApproval: (request: ApprovalAsyncRequest) =>
-        rpc.call<ApprovalAsyncReceipt>("interact.requestApproval", { request }),
+        rpc.call<ApprovalAsyncReceipt>("interact.requestApproval", {
+          request: encodeApprovalRequestAttachments(request, "ctx.interact.requestApproval"),
+        }),
     },
     http: createHttpApi(rpc),
     crypto: createCryptoApi(),

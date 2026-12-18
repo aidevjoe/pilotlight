@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { matchTemplateImage } from "../packages/script-runner/dist/index.js";
+import { matchTemplateImage } from "../packages/script-runner/dist/vision/index.js";
 
 function parseArgs(argv) {
   const args = {};

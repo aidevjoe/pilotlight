@@ -214,6 +214,7 @@ const CONSOLE_RULES = {
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
+  ignoredScriptVersions: (v: unknown, p: string) => assertStringRecord(v, p, 256, 128, 64),
   locale: (v: unknown, p: string) => assertEnum(v, p, SUPPORTED_LOCALES),
   publicBaseUrl: (v: unknown, p: string) => assertOptionalHttpBaseUrl(v, p),
 } as const;

@@ -12,6 +12,7 @@ import {
 import type {
   ApprovalAsyncReceipt,
   ApprovalAsyncRequest,
+  ApprovalAttachmentInput,
   ApprovalFieldSpec,
   ApprovalWaitRequest,
   ApprovalWaitResult,
@@ -50,17 +51,32 @@ import {
   performGuardedFetch,
   resolveHttpTimeoutMs,
 } from "./http-fetch.js";
-import { matchTemplateImage } from "./vision/template-matcher.js";
+import {
+  MAX_AI_IMAGE_BYTES,
+  MAX_AI_PROMPT_CHARS,
+  MAX_APPROVAL_ATTACHMENT_BYTES,
+  MAX_APPROVAL_ATTACHMENT_STRING_CHARS,
+  MAX_APPROVAL_ATTACHMENTS,
+  MAX_APPROVAL_CAPTION_CHARS,
+  MAX_ARTIFACT_FILE_BYTES,
+} from "./worker/limits.js";
+
+export { MAX_AI_IMAGE_BYTES, MAX_AI_PROMPT_CHARS, MAX_ARTIFACT_FILE_BYTES };
+
+export type TemplateMatcherFn = (
+  screenshot: Uint8Array,
+  template: Uint8Array,
+  options?: ImageMatchOptions & {
+    templateCacheKey?: string;
+    logicalSize?: { width: number; height: number };
+  },
+) => Promise<Array<{ score: number; mode?: string; [key: string]: unknown }>>;
 
 const DEFAULT_MAX_CALLS_PER_SECOND = 120;
 const DEFAULT_MAX_CALLS_TOTAL = 5000;
 const DEFAULT_MAX_LOG_ENTRIES = 5000;
 const DEFAULT_MAX_LOGS_PER_SECOND = 200;
 const DEFAULT_MAX_AI_CALLS_PER_RUN = 15;
-/** 单次 AI 调用 prompt / system 最大字符数（32K 字符）。 */
-export const MAX_AI_PROMPT_CHARS = 32 * 1024;
-/** 单次 AI 视觉调用图片最大字节数（5 MB）。 */
-export const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** 单条日志字段长度/字节保护上限，防止单条大 JSON 撑爆 DB 与 SSE。 */
 export const MAX_LOG_MESSAGE_CHARS = 8 * 1024;
@@ -76,8 +92,6 @@ const VALID_LOG_KIND_SET = new Set<string>(LOG_KINDS);
 export const MAX_RUN_OUTPUT_BYTES = 64 * 1024;
 /** 单条环境变量写回值最大字节数（64 KB）。 */
 export const MAX_ENV_VALUE_BYTES = 64 * 1024;
-/** 单个运行附件最大字节数（5 MB）。 */
-export const MAX_ARTIFACT_FILE_BYTES = 5 * 1024 * 1024;
 /** 单次运行最多保存的附件数量。 */
 export const MAX_RUN_ARTIFACTS_COUNT = 10;
 /** 单次运行所有附件累计最大字节数（20 MB）。 */
@@ -887,6 +901,7 @@ export interface ArtifactSaveInput {
 
 export interface ArtifactHandle {
   save(input: ArtifactSaveInput): Promise<ScriptArtifactInfo>;
+  getById?(artifactId: string): Promise<(ScriptArtifactInfo & { content: Uint8Array }) | undefined>;
 }
 
 export class InMemoryArtifactHandle implements ArtifactHandle {
@@ -901,6 +916,13 @@ export class InMemoryArtifactHandle implements ArtifactHandle {
     };
     this.items.push({ ...info, content: new Uint8Array(input.content) });
     return info;
+  }
+
+  async getById(
+    artifactId: string,
+  ): Promise<(ScriptArtifactInfo & { content: Uint8Array }) | undefined> {
+    const found = this.items.find((i) => i.artifactId === artifactId);
+    return found ? { ...found, content: new Uint8Array(found.content) } : undefined;
   }
 }
 
@@ -1030,6 +1052,8 @@ export interface CapabilityGatewayOptions {
   httpPolicy?: GuardedFetchPolicy;
   /** 脚本解压安装目录，用于安全解析 screen.findImage("assets/xxx.png") 相对路径。 */
   scriptDir?: string;
+  /** 可选：注入模板匹配器，未注入时仅在调用 screen.findAllImages 时按需动态加载。 */
+  templateMatcher?: TemplateMatcherFn;
   /** 可选：覆盖本次运行允许访问的环境变量名白名单（默认由 manifest.accountEnv + manifest.allowedEnv 推导）。 */
   allowedEnv?: readonly string[];
   /** 可选：运行启动时预注册到脱敏器的敏感值列表（例如异步审批密码字段透传）。 */
@@ -1060,6 +1084,7 @@ export class CapabilityGateway {
   private readonly maxLogsPerSecond: number;
   private readonly httpPolicy: GuardedFetchPolicy;
   private readonly scriptDir?: string;
+  private readonly templateMatcher?: TemplateMatcherFn;
   private readonly recentTimestamps: number[] = [];
   private readonly recentLogTimestamps: number[] = [];
   private readonly secretsToRedact = new Set<string>();
@@ -1319,6 +1344,7 @@ export class CapabilityGateway {
     this.maxLogsPerSecond = toPositiveInt(options.maxLogsPerSecond, DEFAULT_MAX_LOGS_PER_SECOND);
     this.httpPolicy = options.httpPolicy ?? {};
     this.scriptDir = options.scriptDir;
+    this.templateMatcher = options.templateMatcher;
   }
 
   private resolveTemplateBytes(raw: unknown): { bytes: Uint8Array; cacheKey?: string } {
@@ -1496,7 +1522,9 @@ export class CapabilityGateway {
         const { bytes: tplBytes, cacheKey } = this.resolveTemplateBytes(params.template);
         const [shotBytes, logicalSize] = await Promise.all([device.screenshot(), device.size()]);
         const opts = (params.options ?? {}) as ImageMatchOptions;
-        const hits = await matchTemplateImage(shotBytes, tplBytes, {
+        const matcher =
+          this.templateMatcher ?? (await import("./vision/template-matcher.js")).matchTemplateImage;
+        const hits = await matcher(shotBytes, tplBytes, {
           ...opts,
           templateCacheKey: cacheKey,
           logicalSize,
@@ -1792,6 +1820,10 @@ export class CapabilityGateway {
           throw new Error("ctx.interact.waitForApproval() requires a request object");
         }
         const safeFields = this.sanitizeApprovalFields(rawReq.fields);
+        const safeAttachments = this.sanitizeApprovalAttachments(
+          rawReq.attachments,
+          "ctx.interact.waitForApproval",
+        );
         const safeReq: ApprovalWaitRequest = {
           ...rawReq,
           title: this.redactText(String(rawReq.title ?? "")),
@@ -1808,6 +1840,7 @@ export class CapabilityGateway {
               }))
             : [],
           ...(safeFields ? { fields: safeFields } : {}),
+          ...(safeAttachments ? { attachments: safeAttachments } : {}),
         };
         const result = await this.interact.waitForApproval(safeReq);
         if (result.status === "resolved" && result.values && safeFields) {
@@ -1829,6 +1862,10 @@ export class CapabilityGateway {
           throw new Error("ctx.interact.requestApproval() requires a request object");
         }
         const safeFields = this.sanitizeApprovalFields(rawReq.fields);
+        const safeAttachments = this.sanitizeApprovalAttachments(
+          rawReq.attachments,
+          "ctx.interact.requestApproval",
+        );
         const safeReq: ApprovalAsyncRequest = {
           ...rawReq,
           title: this.redactText(String(rawReq.title ?? "")),
@@ -1864,6 +1901,7 @@ export class CapabilityGateway {
               }))
             : [],
           ...(safeFields ? { fields: safeFields } : {}),
+          ...(safeAttachments ? { attachments: safeAttachments } : {}),
         };
         return await this.interact.requestApproval(safeReq);
       }
@@ -2273,6 +2311,88 @@ export class CapabilityGateway {
       default:
         throw new Error(`Unknown gateway method: ${method}`);
     }
+  }
+
+  private sanitizeApprovalAttachments(
+    raw: readonly ApprovalAttachmentInput[] | undefined,
+    method: string,
+  ): ApprovalAttachmentInput[] | undefined {
+    if (!Array.isArray(raw) || raw.length === 0) return undefined;
+    if (raw.length > MAX_APPROVAL_ATTACHMENTS) {
+      throw new Error(`${method}() supports at most ${MAX_APPROVAL_ATTACHMENTS} attachments`);
+    }
+    return raw.map((item, idx) => {
+      if (!item || typeof item !== "object") {
+        throw new Error(`${method}() attachment[${idx}] must be an object`);
+      }
+      const obj = item as unknown as Record<string, unknown>;
+      const caption =
+        typeof obj.caption === "string"
+          ? this.redactText(obj.caption.trim()).slice(0, MAX_APPROVAL_CAPTION_CHARS)
+          : undefined;
+      const redactOnResolve =
+        typeof obj.redactOnResolve === "boolean" ? obj.redactOnResolve : undefined;
+      const common = {
+        ...(caption ? { caption } : {}),
+        ...(redactOnResolve !== undefined ? { redactOnResolve } : {}),
+      };
+      if (typeof obj.artifactId === "string") {
+        return {
+          artifactId: obj.artifactId.trim(),
+          ...common,
+        };
+      }
+      if (typeof obj.qrText === "string") {
+        return {
+          qrText: this.redactText(obj.qrText),
+          ...common,
+        };
+      }
+      const rawData = obj.data;
+      let data: Uint8Array | string;
+      if (rawData instanceof Uint8Array) {
+        if (rawData.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
+          throw new Error(
+            `${method}() attachment[${idx}] (${rawData.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+          );
+        }
+        data = rawData;
+      } else if (rawData && typeof rawData === "object" && "__bytesBase64" in rawData) {
+        const decoded = new Uint8Array(
+          Buffer.from(
+            String((rawData as { __bytesBase64: unknown }).__bytesBase64 ?? ""),
+            "base64",
+          ),
+        );
+        if (decoded.byteLength > MAX_APPROVAL_ATTACHMENT_BYTES) {
+          throw new Error(
+            `${method}() attachment[${idx}] (${decoded.byteLength} bytes) exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+          );
+        }
+        data = decoded;
+      } else if (typeof rawData === "string") {
+        if (rawData.length > MAX_APPROVAL_ATTACHMENT_STRING_CHARS) {
+          throw new Error(
+            `${method}() attachment[${idx}] exceeds maximum size (${MAX_APPROVAL_ATTACHMENT_BYTES} bytes)`,
+          );
+        }
+        data = rawData;
+      } else {
+        throw new Error(
+          `${method}() attachment[${idx}] must provide one of artifactId, qrText, or data`,
+        );
+      }
+      const name = typeof obj.name === "string" ? this.redactText(obj.name.trim()) : undefined;
+      const mimeType = typeof obj.mimeType === "string" ? obj.mimeType.trim() : undefined;
+      return {
+        data,
+        ...(mimeType
+          ? { mimeType: mimeType as "image/png" | "image/jpeg" | "image/webp" | "image/gif" }
+          : {}),
+        ...(name ? { name } : {}),
+        ...common,
+      };
+    });
   }
 
   private sanitizeApprovalFields(

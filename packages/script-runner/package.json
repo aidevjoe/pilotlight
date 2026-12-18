@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./vision": {
+      "types": "./dist/vision/index.d.ts",
+      "default": "./dist/vision/index.js"
+    },
+    "./limits": {
+      "types": "./dist/worker/limits.d.ts",
+      "default": "./dist/worker/limits.js"
     }
   },
   "dependencies": {

@@ -6,9 +6,9 @@ import {
   createZipBuffer,
   FakeDeviceHandle,
   L2SubprocessDriver,
-  matchTemplateImage,
   ScriptInstaller,
 } from "@pilot/script-runner";
+import { matchTemplateImage } from "@pilot/script-runner/vision";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 

@@ -17,10 +17,33 @@ interface TargetBindingRow {
   created_at: number;
 }
 
+interface EnvBindingRow {
+  script_id: string;
+  slot_name: string;
+  target_name: string | null;
+  target_env_id: string | null;
+  updated_at: number;
+}
+
+export interface ScriptEnvBinding {
+  targetName?: string;
+  targetEnvId?: string;
+}
+
+export type ScriptEnvBindingMap = Record<string, ScriptEnvBinding>;
+
+export interface ScriptEnvBindingRef {
+  scriptId: string;
+  slotName: string;
+  targetName?: string;
+  targetEnvId?: string;
+}
+
 /**
- * 强类型脚本元数据仓储，替代原先散落在 `kv_store` 中的三个隐式命名空间：
+ * 强类型脚本元数据仓储，替代原先散落在 `kv_store` 中的隐式命名空间：
  * - `script_entry_settings`: 子入口启停覆写与脚本/入口持久化参数
  * - `script_target_bindings`: 脚本后台自动巡检绑定的目标设备 / headless
+ * - `script_env_bindings`: 脚本声明环境变量槽位到环境变量中心物理变量/条目的显式绑定
  * 均通过 `FOREIGN KEY (script_id) REFERENCES scripts(script_id) ON DELETE CASCADE` 保证引用一致性。
  */
 export class ScriptMetaRepository {
@@ -198,10 +221,96 @@ export class ScriptMetaRepository {
     return Number(res.changes);
   }
 
+  getEnvBindings(scriptId: string): ScriptEnvBindingMap {
+    const rows = this.db.queryAll<
+      Pick<EnvBindingRow, "slot_name" | "target_name" | "target_env_id">
+    >(
+      `SELECT slot_name, target_name, target_env_id
+       FROM script_env_bindings
+       WHERE script_id = ?
+       ORDER BY slot_name ASC`,
+      scriptId,
+    );
+    const out: ScriptEnvBindingMap = {};
+    for (const row of rows) {
+      const slotName = String(row.slot_name).trim();
+      if (!slotName) continue;
+      const targetEnvId = row.target_env_id ? String(row.target_env_id).trim() : undefined;
+      const targetName = row.target_name ? String(row.target_name).trim() : undefined;
+      if (targetEnvId) {
+        out[slotName] = { targetEnvId, ...(targetName ? { targetName } : {}) };
+      } else if (targetName) {
+        out[slotName] = { targetName };
+      }
+    }
+    return out;
+  }
+
+  setEnvBindings(scriptId: string, bindings: ScriptEnvBindingMap): ScriptEnvBindingMap {
+    const normalized: Array<{
+      slotName: string;
+      targetName: string | null;
+      targetEnvId: string | null;
+    }> = [];
+    for (const [rawSlot, rawTarget] of Object.entries(bindings)) {
+      const slotName = rawSlot.trim();
+      if (!slotName || !rawTarget || typeof rawTarget !== "object") continue;
+      const targetEnvId =
+        typeof rawTarget.targetEnvId === "string" ? rawTarget.targetEnvId.trim() : "";
+      const targetName =
+        typeof rawTarget.targetName === "string" ? rawTarget.targetName.trim() : "";
+      if (targetEnvId) {
+        normalized.push({ slotName, targetName: targetName || null, targetEnvId });
+      } else if (targetName) {
+        normalized.push({ slotName, targetName, targetEnvId: null });
+      }
+    }
+    const now = Date.now();
+    this.db.withTransaction(() => {
+      this.db.execute("DELETE FROM script_env_bindings WHERE script_id = ?", scriptId);
+      for (const item of normalized) {
+        this.db.execute(
+          `INSERT INTO script_env_bindings (script_id, slot_name, target_name, target_env_id, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          scriptId,
+          item.slotName,
+          item.targetName,
+          item.targetEnvId,
+          now,
+        );
+      }
+    }, "IMMEDIATE");
+    return this.getEnvBindings(scriptId);
+  }
+
+  listEnvBindingRefs(): ScriptEnvBindingRef[] {
+    const rows = this.db.queryAll<
+      Pick<EnvBindingRow, "script_id" | "slot_name" | "target_name" | "target_env_id">
+    >(
+      `SELECT script_id, slot_name, target_name, target_env_id
+       FROM script_env_bindings
+       ORDER BY script_id ASC, slot_name ASC`,
+    );
+    const out: ScriptEnvBindingRef[] = [];
+    for (const row of rows) {
+      const targetEnvId = row.target_env_id ? String(row.target_env_id).trim() : undefined;
+      const targetName = row.target_name ? String(row.target_name).trim() : undefined;
+      if (!targetEnvId && !targetName) continue;
+      out.push({
+        scriptId: String(row.script_id),
+        slotName: String(row.slot_name),
+        ...(targetEnvId ? { targetEnvId } : {}),
+        ...(targetName && !targetEnvId ? { targetName } : {}),
+      });
+    }
+    return out;
+  }
+
   deleteByScript(scriptId: string): void {
     this.db.withTransaction(() => {
       this.db.execute("DELETE FROM script_entry_settings WHERE script_id = ?", scriptId);
       this.db.execute("DELETE FROM script_target_bindings WHERE script_id = ?", scriptId);
+      this.db.execute("DELETE FROM script_env_bindings WHERE script_id = ?", scriptId);
     });
   }
 }

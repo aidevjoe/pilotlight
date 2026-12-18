@@ -140,10 +140,19 @@ export interface AiUsageScriptBreakdown extends AiUsageWindowStats {
   scriptName?: string;
 }
 
+export const AI_USAGE_WINDOWS = ["today", "last7d", "last30d", "allTime"] as const;
+
+export type AiUsageWindowKey = (typeof AI_USAGE_WINDOWS)[number];
+
 export interface AiUsageSummary {
   today: AiUsageWindowStats;
   last7d: AiUsageWindowStats;
+  last30d: AiUsageWindowStats;
   allTime: AiUsageWindowStats;
+  /** 当前 `byProvider` / `byScript` 明细所属的时间窗口。 */
+  window?: AiUsageWindowKey;
+  /** 累计统计的最早记录日期（本地 `YYYY-MM-DD`）。 */
+  sinceDate?: string;
   byProvider: AiUsageProviderBreakdown[];
   byScript: AiUsageScriptBreakdown[];
 }

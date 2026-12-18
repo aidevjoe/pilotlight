@@ -82,6 +82,20 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_script_target_bindings_target
     ON script_target_bindings (target_id);
 
+  CREATE TABLE IF NOT EXISTS script_env_bindings (
+    script_id TEXT NOT NULL,
+    slot_name TEXT NOT NULL,
+    target_name TEXT,
+    target_env_id TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (script_id, slot_name),
+    FOREIGN KEY (script_id) REFERENCES scripts (script_id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_script_env_bindings_target_env
+    ON script_env_bindings (target_env_id);
+  CREATE INDEX IF NOT EXISTS idx_script_env_bindings_target_name
+    ON script_env_bindings (target_name);
+
   CREATE TABLE IF NOT EXISTS schedules (
     schedule_id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
@@ -421,6 +435,23 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_run_id
     ON ai_usage_logs (run_id, created_at DESC);
 
+  CREATE TABLE IF NOT EXISTS ai_usage_daily (
+    day TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    provider_name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    script_id TEXT NOT NULL DEFAULT '',
+    calls INTEGER NOT NULL DEFAULT 0,
+    ok_calls INTEGER NOT NULL DEFAULT 0,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (day, provider_id, model, script_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_daily_day
+    ON ai_usage_daily (day DESC);
+
   CREATE TABLE IF NOT EXISTS ssh_profiles (
     profile_id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -465,6 +496,7 @@ const V1_SCHEMA_SQL = `
     severity TEXT NOT NULL DEFAULT 'info',
     actions_json TEXT NOT NULL,
     fields_json TEXT,
+    attachments_json TEXT,
     payload_json TEXT,
     script_id TEXT,
     run_id TEXT,
@@ -501,6 +533,44 @@ export function initSchema(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.exec(V1_SCHEMA_SQL);
+    // 兼容已存在的旧版数据库：幂等补齐 approvals.attachments_json 列
+    const approvalCols = db.prepare("PRAGMA table_info(approvals)").all() as Array<{
+      name?: string;
+    }>;
+    if (!approvalCols.some((c) => c.name === "attachments_json")) {
+      db.exec("ALTER TABLE approvals ADD COLUMN attachments_json TEXT;");
+    }
+    // 兼容已存在的旧版数据库：若 ai_usage_daily 为空但 ai_usage_logs 已有历史明细，则一次性回填按日汇总
+    const dailyCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM ai_usage_daily").get() as
+      | { cnt?: number }
+      | undefined;
+    if (Number(dailyCountRow?.cnt ?? 0) === 0) {
+      const logsCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM ai_usage_logs").get() as
+        | { cnt?: number }
+        | undefined;
+      if (Number(logsCountRow?.cnt ?? 0) > 0) {
+        db.exec(`
+          INSERT OR IGNORE INTO ai_usage_daily (
+            day, provider_id, provider_name, model, script_id,
+            calls, ok_calls, prompt_tokens, completion_tokens, total_tokens, updated_at
+          )
+          SELECT
+            strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') AS day,
+            provider_id,
+            MAX(provider_name) AS provider_name,
+            model,
+            COALESCE(script_id, '') AS script_id,
+            COUNT(*) AS calls,
+            SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
+            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+            COALESCE(SUM(total_tokens), 0) AS total_tokens,
+            MAX(created_at) AS updated_at
+          FROM ai_usage_logs
+          GROUP BY day, provider_id, model, COALESCE(script_id, '');
+        `);
+      }
+    }
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {
