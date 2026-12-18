@@ -6,7 +6,7 @@ Instead of manually inspecting UI trees, guessing coordinates, or writing boiler
 
 1. Open **Settings → Security → AI / MCP Server Integration** in the Pilotlight console.
 2. Create an API Bearer token and copy the ready-to-paste **Streamable HTTP** JSON config (`POST http://<host>:8765/api/mcp`).
-3. Paste it into your AI client's MCP configuration (see [AI & MCP Integration](/guide/mcp) for stdio bridge details and the full 39-tool reference).
+3. Paste it into your AI client's MCP configuration (see [AI & MCP Integration](/guide/mcp) for stdio bridge details and the full 38-tool reference).
 
 Once connected, the AI can automatically read `pilotlight://sdk/types` and `pilot_get_sdk_docs`, so it always writes valid `@pilot/script-sdk` code without hallucinating APIs.
 
@@ -42,7 +42,7 @@ For HTTP, protocol, or monitoring tasks, you don't need to hand-code requests:
 
 1. Open browser DevTools → Network → right-click the target request → **Copy as cURL** (or export a `.har` file).
 2. Paste the cURL (or `.har` path) to your AI client and ask it to call `pilot_import_http_script`—Pilotlight strips static/analytics noise, converts cookies into `ctx.http.createSession`, suggests TLS `impersonate`, and extracts header credentials into `ctx.env` references.
-3. Ask the AI to add `"accountEnv"`, `ctx.run.setOutput(...)`, interactive approvals (`ctx.interact`), or notifications, save via `pilot_save_script`, and verify with `pilot_run_script` (`dryRun: true`).
+3. Ask the AI to add `ctx.run.setOutput(...)`, interactive approvals (`ctx.interact`), or notifications, save via `pilot_save_script`, and verify with `pilot_run_script` (`dryRun: true`).
 
 ### Copy-Paste Prompt Template (Headless)
 
@@ -51,8 +51,8 @@ Use pilot_import_http_script to turn this cURL into a Pilotlight Headless script
 <paste cURL here>
 
 Then:
-1. Declare accountEnv: "MY_APP_COOKIE" so it supports automatic multi-account execution.
-2. Mark the account expired via ctx.env.markCurrent("expired") if the API returns 401.
+1. Declare envAllowlist: ["MY_APP_COOKIE"] and iterate enabled accounts with ctx.env.list("MY_APP_COOKIE").
+2. Mark the account expired via ctx.env.markStatus(entry.id, "expired") if the API returns 401.
 3. Report today's points via ctx.run.setOutput({ points }).
 4. Save it with pilot_save_script and run a dry-run check.
 ```
@@ -63,13 +63,12 @@ Beyond writing scripts, you can delegate routine Pilotlight operations directly 
 
 - **Device health check**: *"Run `pilot_device_diagnose` on all offline or flaky devices, reconnect ADB and ensure OCR is running."*
 - **Schedule management**: *"Create a randomized daily schedule for `me.daily-checkin` between 08:30 and 09:15 using `pilot_save_schedule`."*
-- **Batch retry**: *"Check yesterday's multi-account batch runs with `pilot_list_runs`; inspect any failed account logs and retry only the failed ones via `pilot_retry_failed_batch`."*
 - **Rollback**: *"Roll back `me.daily-checkin` to the previous working version using `pilot_rollback_script`."*
 
 ## 5. Security Best Practices
 
 ::: warning Keep Secrets Out of Prompts & Source Code
-- **Never paste raw passwords, cookies, or private keys into script source code.** Store credentials in **Env Vars** (referenced via `ctx.env.get` with `allowedEnv` / `accountEnv`) and server keys in **Settings → SSH Hosts** (referenced by profile name via `ctx.ssh.exec`).
+- **Never paste raw passwords, cookies, or private keys into script source code.** Store credentials in **Env Vars** (referenced via `ctx.env.get` with `manifest.envAllowlist`) and server keys in **Settings → SSH Hosts** (referenced by profile name via `ctx.ssh.exec`).
 - `pilot_upsert_env_var` never echoes secret values back to the AI, and `pilot_import_http_script` never returns or persists HAR response bodies.
 - Always ask the AI to run with `dryRun: true` first before executing real taps, writes, or outbound mutations.
 :::

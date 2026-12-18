@@ -147,10 +147,6 @@ curl -X POST "$PILOT_URL/api/open/runs/trigger" \
 }
 ```
 
-::: tip Automatic Multi-Account Fan-Out
-If a `headless` script declares `manifest.accountEnv`, triggering it via `/api/open/runs/trigger` automatically fans out across all enabled, active accounts in that environment variable. When multiple accounts run, the returned `item` includes `batchId` and `batchSize`.
-:::
-
 ## Common Error Codes
 
 | HTTP Status | Typical Cause |

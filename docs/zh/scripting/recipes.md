@@ -2,51 +2,55 @@
 
 这里汇总了 Pilotlight 最具特色的 6 类实战场景。每个场景均标注所需权限，并提供可直接复制修改的完整代码片段。
 
-## 1. 零样板多账号自动扇出与 CookieCloud 同步 {#multi-account}
+## 1. 多账号遍历与 CookieCloud 同步 {#multi-account}
 
-无需手写 `for` 循环遍历账号——只需在 `manifest.json` 声明 `"accountEnv": "MY_COOKIE"`，脚本按**单账号逻辑**编写即可。平台会自动为每条启用账号隔离 `ctx.store`、错峰并发执行，在执行历史中按批次折叠展示（支持一键重跑失败账号），并汇总发送一条通知。
+在 `manifest.json` 声明 `"envAllowlist": ["MY_COOKIE"]`，在脚本中调用 `await ctx.env.list("MY_COOKIE")` 遍历全部已启用账号。并发、延迟、重试与汇总通知完全由脚本自由掌控，平台负责凭据脱敏与状态追踪。
 
 - **所需权限**：`"http.outbound"`、`"env.read"`、`"env.status"`
-- **Manifest 配置**：`"accountEnv": "MY_COOKIE"`、`"platforms": ["headless"]`
+- **Manifest 配置**：`"envAllowlist": ["MY_COOKIE"]`、`"platforms": ["headless"]`
 
 ```ts
 import { defineHeadlessScript } from "@pilot/script-sdk";
 
 export default defineHeadlessScript({
   async run(ctx) {
-    const cookie = await ctx.env.get("MY_COOKIE");
-    if (!cookie) {
+    const entries = await ctx.env.list("MY_COOKIE");
+    if (entries.length === 0) {
       return { status: "skipped", summary: "未配置已启用的 MY_COOKIE" };
     }
 
-    const session = ctx.http.createSession({
-      baseUrl: "https://api.example.com",
-      cookies: cookie,
-      impersonate: "chrome", // 模拟真实 Chrome 的 TLS / HTTP2 指纹
-    });
+    let totalPoints = 0;
+    let ok = 0;
+    let expired = 0;
 
-    const res = await session.postJson<{ code: number; points?: number }>("/v1/checkin", {});
-    if (res.code === 401) {
-      await ctx.env.markCurrent("expired", "服务端返回未登录");
-      return {
-        status: "blocked",
-        reason: "Cookie 已过期",
-        // 可选：跨模态自愈——自动唤醒真机恢复脚本刷新凭据并重试
-        recovery: { scriptId: "acme.refresh-cookie", retryAfterRecovery: true },
-      };
+    for (const entry of entries) {
+      const session = ctx.http.createSession({
+        baseUrl: "https://api.example.com",
+        cookies: entry.value,
+        impersonate: "chrome", // 模拟真实 Chrome 的 TLS / HTTP2 指纹
+      });
+
+      const res = await session.postJson<{ code: number; points?: number }>("/v1/checkin", {});
+      if (res.code === 401) {
+        expired += 1;
+        await ctx.env.markStatus(entry.id, "expired", "服务端返回未登录");
+        continue;
+      }
+      ok += 1;
+      totalPoints += res.points ?? 0;
     }
 
-    ctx.run.setOutput({
-      account: ctx.run.account?.remark ?? "默认账号",
-      points: res.points ?? 0,
-    });
-    return { status: "claimed", summary: `签到成功（+${res.points ?? 0} 积分）` };
+    ctx.run.setOutput({ ok, expired, totalPoints });
+    return {
+      status: expired === entries.length ? "blocked" : "claimed",
+      summary: `已完成 ${ok}/${entries.length} 个账号（+${totalPoints} 积分），${expired} 个已过期`,
+    };
   },
 });
 ```
 
 ::: tip 配合 CookieCloud 与 OpenAPI 自动更新凭据
-在控制台 **环境变量 → CookieCloud 同步** 中，既可使用 **内置接收（Push）**（`/api/cookiecloud/<key>/update`），也可使用 **订阅已有服务器（Pull）**。当脚本调用 `ctx.env.markCurrent("expired")` 时，Pull 模式会自动按需拉取最新 Cookie、将状态恢复为 `"active"`，并可联动自动重跑无设备脚本（推荐选用 `on_recovery` 模式）。如需通过自研脚本、浏览器插件或 CI 流水线直接推送凭据，也可调用 `PUT /api/open/env/upsert`，详见 [OpenAPI 外部接口](/zh/guide/openapi)。
+在控制台 **环境变量 → CookieCloud 同步** 中，既可使用 **内置接收（Push）**（`/api/cookiecloud/<key>/update`），也可使用 **订阅已有服务器（Pull）**。当脚本调用 `ctx.env.markStatus(entry.id, "expired")` 时，Pull 模式会自动按需拉取最新 Cookie、将状态恢复为 `"active"`，并可联动自动重跑无设备脚本（推荐选用 `on_recovery` 模式）。如需通过自研脚本、浏览器插件或 CI 流水线直接推送凭据，也可调用 `PUT /api/open/env/upsert`，详见 [OpenAPI 外部接口](/zh/guide/openapi)。
 :::
 
 ## 2. 交互式审批与动态表单（`ctx.interact`） {#interactive-approvals}
@@ -283,5 +287,5 @@ export default defineHeadlessScript<{ host?: string }>({
 
 ## 6. 结构化产出、运行附件与 Webhook 同步回传 {#output-artifacts}
 
-- **`ctx.run.setOutput(data)`**：上报最多 64 KB 的结构化指标（自动脱敏）。不仅会在「执行历史」展示为指标卡片、在多账号批次中自动汇总数值列，还可在通知模板里用 `{{output.balance}}` 引用，并在 [Webhook 外部触发](/zh/guide/webhooks) 的同步回传模式中直接返回给外部调用方。
+- **`ctx.run.setOutput(data)`**：上报最多 64 KB 的结构化指标（自动脱敏）。不仅会在「执行历史」展示为指标卡片，还可在通知模板里用 `{{output.balance}}` 引用，并在 [Webhook 外部触发](/zh/guide/webhooks) 的同步回传模式中直接返回给外部调用方。
 - **`ctx.run.saveArtifact(name, content, mimeType?)`**：保存关键截图（`Uint8Array`）、JSON 或 CSV 文件（单文件 ≤ 16 MiB、单次最多 10 个 / 总计 64 MiB），随历史保留策略自动清理。

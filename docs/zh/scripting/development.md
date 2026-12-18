@@ -31,7 +31,7 @@ Pilotlight 平台本身保持通用、无业务耦合；所有自动化脚本均
 
 - **设备与视觉**：`device.read`、`device.input`、`device.shell`（高风险）、`ocr.read`
 - **存储与通知**：`kv.rw`、`notify.send`（同时覆盖 `ctx.notify.send` 与 `ctx.interact.*` 交互审批）
-- **环境变量凭据（必须配 `accountEnv` 或 `allowedEnv` 白名单）**：`env.read`、`env.status`、`env.write`（高风险；日志自动脱敏、演练模式仅写内存）
+- **环境变量凭据（必须配 `envAllowlist` 白名单）**：`env.read`、`env.status`、`env.write`（高风险；日志自动脱敏、演练模式仅写内存）
 - **网络、AI 与远程主机**：`http.outbound`（高风险；DNS 固定 + SSRF 拦截）、`ai.invoke`（BYOK 模型池；`ctx.ai.capabilities()` 免权限）、`ssh.exec`（高风险；命名主机、TOFU 指纹固定与命令审计）
 
 ::: warning 本机开启了代理 TUN Fake-IP 模式？

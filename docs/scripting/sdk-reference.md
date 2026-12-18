@@ -326,18 +326,12 @@ interface ScriptRunInfo {
   readonly targetKind: "device" | "headless";
   readonly targetId: string;
   readonly pilotVersion: string;
-  readonly account?: {
-    readonly envId: string;
-    readonly envName: string;
-    readonly remark?: string;
-    readonly tags?: readonly string[];
-  };
   setOutput(data: Record<string, unknown>): void;
   saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo>;
 }
 ```
 
-- `ctx.run.setOutput(data)`: Stores up to 64 KB of auto-redacted structured metrics (rendered as KV cards in History, summed automatically in multi-account batch tables, usable as `{{output.xxx}}` in notification templates, and returned in Webhook sync return mode).
+- `ctx.run.setOutput(data)`: Stores up to 64 KB of auto-redacted structured metrics (rendered as KV cards in History, usable as `{{output.xxx}}` in notification templates, and returned in Webhook sync return mode).
 - `ctx.run.saveArtifact(name, content, mimeType?)`: Saves screenshots, JSON, or CSV attachments (up to 16 MiB/file, 10 files / 64 MiB per run, auto-pruned with history retention); returns `{ artifactId, name, mimeType, sizeBytes }`.
 
 ### Dry-Run Side-Effect Contract
@@ -347,7 +341,7 @@ interface ScriptRunInfo {
 | Physical write actions on `ctx.device.*` / `ctx.screen.*` | Skipped without touching the device |
 | `ctx.screen.read` / `find` / `waitFor`, `ctx.store.get` / `list` | Executes normally against live state |
 | `ctx.store.set` / `delete` | Writes to an in-memory overlay discarded after the run (**not persisted**); same-run reads see written values (including TTL) |
-| `ctx.env.set` / `setCurrent` | Writes to an in-memory overlay discarded after the run (**not persisted**); same-run `get` / `list` see the overlaid value |
+| `ctx.env.set` | Writes to an in-memory overlay discarded after the run (**not persisted**); same-run `get` / `list` see the overlaid value |
 | `ctx.notify.send` | Suppressed and logged as a dry-run notice |
 | `ctx.interact.waitForApproval` / `requestApproval` | Suppressed; `waitForApproval` resolves immediately with first action & field defaults (`resolvedBy: "dry-run"`), `requestApproval` returns mock receipt |
 | `ctx.http.*` | **Executed live** — keep dry-run HTTP calls read-only |
@@ -357,7 +351,7 @@ If `manifest.json` defines a boolean `params.dryRun` field and the caller did no
 
 ## 7. Persistent KV Storage (`ctx.store`) {#ctx-store}
 
-**Permission**: `kv.rw` · **Platform**: All platforms (isolated per `scriptId`, and per account automatically when `accountEnv` is declared)
+**Permission**: `kv.rw` · **Platform**: All platforms (isolated per `scriptId`)
 
 ```ts
 ctx.store.get<T = unknown>(key: string): Promise<T | undefined>
@@ -367,7 +361,7 @@ ctx.store.list(prefix?: string): Promise<Record<string, unknown>>
 ```
 
 - `ttlSec`: Optional TTL in seconds; expired keys return `undefined` on `get` and are omitted from `list`.
-- **Visual Inspector**: Open **Scripts → Script Details → KV Storage** in the Console (or call `GET/PUT/DELETE /api/scripts/:id/kv`) to inspect, edit, or clear shared and per-account KV entries during troubleshooting.
+- **Visual Inspector**: Open **Scripts → Script Details → KV Storage** in the Console (or call `GET/PUT/DELETE /api/scripts/:id/kv`) to inspect, edit, or clear persisted KV entries during troubleshooting.
 
 ## 8. Notifications & Interactive Approvals (`ctx.notify` / `ctx.interact`) {#ctx-notify}
 
@@ -444,21 +438,18 @@ Only `http` and `https` are allowed; loopback, private, link-local, cloud metada
 
 ## 10. Env Credentials & Multi-Account (`ctx.env`) {#ctx-env}
 
-**Permissions**: `env.read`, `env.status`, and/or `env.write` (must also declare `accountEnv` or `allowedEnv` in `manifest.json`; undeclared env names are blocked by `CapabilityGateway`, and all read/written values are auto-redacted)
+**Permissions**: `env.read`, `env.status`, and/or `env.write` (must also declare `envAllowlist` in `manifest.json`; undeclared env names are blocked by `CapabilityGateway`, and all read/written values are auto-redacted)
 
 ```ts
 ctx.env.get(name: string): Promise<string | undefined>                                            // env.read
 ctx.env.list(name: string): Promise<ScriptEnvEntry[]>                                             // env.read
 ctx.env.markStatus(id: string, status: "active" | "expired" | "invalid", message?: string): Promise<void> // env.status
-ctx.env.markCurrent(status: "active" | "expired" | "invalid", message?: string): Promise<void>    // env.status
 ctx.env.set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> // env.write
-ctx.env.setCurrent(value: string): Promise<ScriptEnvEntry>                                        // env.write
 ```
 
 - `ScriptEnvEntry`: `{ id, name, value, remark?, status }`.
 - `ScriptEnvWriteOptions`: `{ id?, remark?, tags?, enabled? }`; writing automatically resets status to `"active"`.
-- When `"accountEnv": "MY_COOKIE"` is declared, `ctx.env.get("MY_COOKIE")`, `ctx.env.markCurrent(...)`, and `ctx.env.setCurrent(...)` automatically bind to the active fanned-out account.
-- **Script-level env bindings**: Users can remap any declared `allowedEnv` / `accountEnv` slot in the console's script detail drawer to an existing variable name or specific entry in the Env Center (e.g., mapping `GITHUB_TOKEN` to `MY_GH_PAT`) without modifying the script source or duplicating tokens. The host transparently remaps `get`, `list`, `set`, `markStatus`, and `accountEnv` fan-out while `CapabilityGateway` continues enforcing the declared slot allowlist.
+- **Script-level env bindings**: Users can remap any declared `envAllowlist` slot in the console's script detail drawer to an existing variable name or specific entry in the Env Center (e.g., mapping `GITHUB_TOKEN` to `MY_GH_PAT`) without modifying the script source or duplicating tokens. The host transparently remaps `get`, `list`, `set`, and `markStatus` while `CapabilityGateway` continues enforcing the declared slot allowlist.
 
 ## 11. Local Crypto (`ctx.crypto`) {#ctx-crypto}
 
@@ -497,7 +488,7 @@ Pauses execution, unlocks live touch control in the casting workbench with an as
 ### Headless Guards & Cross-Modal Recovery
 
 - Declare `"platforms": ["headless"]` and use `defineHeadlessScript`: removes `device` / `screen` / `waitForHuman` at compile time, and throws `UNSUPPORTED_IN_HEADLESS` at runtime (also enforced locally by `npm run dev:run -- scripts/<dir> --headless`).
-- Returning `{ status: "blocked", recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true } }` launches the physical-device recovery script with the active `account` context so it can write back refreshed credentials via `ctx.env.setCurrent(freshValue)` and retry.
+- Returning `{ status: "blocked", recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true, params? } }` launches the physical-device recovery script (passing optional `recovery.params` such as `envId`) so it can write back refreshed credentials via `ctx.env.set(name, freshValue, { id })` and retry.
 
 ## 13. Managed AI (BYOK) (`ctx.ai`) {#ctx-ai}
 

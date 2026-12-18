@@ -20,8 +20,7 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
 | `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行硬超时时间（毫秒，超时触发 `SIGKILL` 保护） |
-| `accountEnv` | 否 | `string` | 声明式自动多账号环境变量槽位名（自动计入 `allowedEnv`；脚本按单账号写 `ctx.env.get` / `ctx.env.markCurrent`，平台自动隔离并发执行，且支持用户在控制台重映射到已有变量） |
-| `allowedEnv` | 否 | `string[]` | 环境变量最小权限槽位白名单；当 `permissions` 包含 `env.read`、`env.status` 或 `env.write` 时，`accountEnv` 与 `allowedEnv` 至少声明其一（用户可在控制台将声明的槽位绑定到已有变量名或指定条目，无需改脚本） |
+| `envAllowlist` | 否 | `string[]` | 环境变量最小权限槽位白名单；当 `permissions` 包含 `env.read`、`env.status` 或 `env.write` 时，必须声明 `envAllowlist` 白名单（用户可在控制台将声明的槽位绑定到已有变量名或指定条目，无需改脚本） |
 | `params` | 否 | `ScriptParamsSchema` | JSON Schema 子集，自动渲染为参数表单并注入 `ctx.params` |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 可在定时计划与任务队列中选择的细粒度任务类别 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件声明，允许单个 ZIP 包暴露多个子任务 |
@@ -42,13 +41,13 @@
 | `device.read` | 低 | 读取设备分辨率、前台应用、控件树与截屏 |
 | `ocr.read` | 低 | 调用端侧或 API OCR 文字识别（`ctx.screen.read`） |
 | `kv.rw` | 低 | 读写脚本隔离的持久化 KV 存储（`ctx.store`） |
-| `env.read` | 中 | 读取白名单内的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏） |
-| `env.status` | 中 | 向环境变量中心回写白名单内的凭据状态（`ctx.env.markCurrent` / `ctx.env.markStatus`） |
+| `env.read` | 中 | 读取白名单内的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，需声明 `envAllowlist`，日志自动脱敏） |
+| `env.status` | 中 | 向环境变量中心回写白名单内的凭据状态（`ctx.env.markStatus`） |
 | `notify.send` | 中 | 通过已配置的通知渠道发送告警（`ctx.notify.send`）或发起交互式审批（`ctx.interact.waitForApproval` / `ctx.interact.requestApproval`） |
 | `ai.invoke` | 中 | 调用平台托管的 BYOK OpenAI 兼容模型（`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`；`ctx.ai.capabilities` 免权限） |
 | `ssh.exec` | 高 | 在「设置 → SSH 主机」托管的命名远程服务器上执行非交互式命令（`ctx.ssh.exec`） |
 | `device.input` | 中 | 点击、滑动、返回、回到桌面、文本输入与启停应用 |
-| `env.write` | 高 | 受控写回白名单内环境变量的新凭据值并重置为 `active`（`ctx.env.set` / `ctx.env.setCurrent`；立即脱敏、dry-run 仅写内存） |
+| `env.write` | 高 | 受控写回白名单内环境变量的新凭据值并重置为 `active`（`ctx.env.set`；立即脱敏、dry-run 仅写内存） |
 | `http.outbound` | 高 | 发起受控的出站 HTTP 请求（`ctx.http.fetch`） |
 | `device.shell` | 高 | 执行受控的设备 Shell 命令（`ctx.device.shell`） |
 
@@ -190,7 +189,7 @@
   "entry": "index.ts",
   "platforms": ["headless"],
   "triggerMode": "cooldown",
-  "accountEnv": "MY_APP_COOKIE",
+  "envAllowlist": ["MY_APP_COOKIE"],
   "permissions": ["http.outbound", "env.read", "env.status", "kv.rw", "notify.send"],
   "timeoutMs": 60000
 }

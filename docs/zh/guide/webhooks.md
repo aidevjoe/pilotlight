@@ -20,8 +20,8 @@
 
 ## 执行与返回方式
 
-- **后台执行 vs 同步等待**：支持在「后台执行（立即返回，`defaultWaitSec = 0`，返回 `HTTP 202`）」与「等待完成并返回结果（`defaultWaitSec` 最多 `120` 秒）」之间切换；单次调用也可通过 URL Query `?waitSec=...`（`passthrough` 模式下亦支持请求体 `waitSec`）动态覆盖（`waitSec=0` 强制后台执行）。超过等待时长仍未完成时安全返回 `HTTP 202` 并附带 `timedOut: true` 与 `runId`（含多账号批次 `batchId`），任务继续在后台完成。
-- **三种返回内容**（单次运行与多账号批次均适用，脚本与定时计划 Webhook 均支持多账号扇出并在所有账号结束后汇总数值指标及 `batchRuns`）：
+- **后台执行 vs 同步等待**：支持在「后台执行（立即返回，`defaultWaitSec = 0`，返回 `HTTP 202`）」与「等待完成并返回结果（`defaultWaitSec` 最多 `120` 秒）」之间切换；单次调用也可通过 URL Query `?waitSec=...`（`passthrough` 模式下亦支持请求体 `waitSec`）动态覆盖（`waitSec=0` 强制后台执行）。超过等待时长仍未完成时安全返回 `HTTP 202` 并附带 `timedOut: true` 与 `runId`，任务继续在后台完成。
+- **三种返回内容**（脚本与定时计划 Webhook 均适用）：
   - `standard`（默认）：返回完整执行信息（`ok`、`status`、`runId`、`durationMs`、`summary`、`output`、`artifacts` 附件下载路径列表等）。
   - `output`：成功时直接返回脚本 `ctx.run.setOutput(...)` 产出的纯 JSON 对象，失败时返回 `HTTP 500` 与结构化错误信息。
   - `template`：无论执行成功或失败均按自定义模板组装并返回 `HTTP 200`（可在模板内通过 `{{ok}}`、`{{status}}`、`{{error}}` 表达状态，同时支持 `{{runId}}`、`{{durationMs}}`、`{{output.*}}`、`{{summary.*}}`、`{{artifacts.0.url}}` 等占位符；合法 JSON 模板自动转义并返回 `application/json`，非 JSON 模板自动降级为 `text/plain`）。

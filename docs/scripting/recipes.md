@@ -2,51 +2,55 @@
 
 Ready-to-adapt patterns for Pilotlight's signature automation capabilities. Each recipe shows the required `manifest.json` permissions and a complete, copy-pasteable script snippet.
 
-## 1. Zero-Boilerplate Multi-Account Fan-Out & CookieCloud {#multi-account}
+## 1. Multi-Account Iteration & CookieCloud {#multi-account}
 
-Instead of writing `for` loops over accounts, declare `"accountEnv": "MY_COOKIE"` in `manifest.json`. Pilotlight automatically executes your single-account script for every enabled account with isolated `ctx.store` namespaces, staggered timing, collapsible batch history, and one-click failed-account retry.
+Declare `"envAllowlist": ["MY_COOKIE"]` in `manifest.json` and read all enabled entries via `await ctx.env.list("MY_COOKIE")`. You have full control over concurrency, delays, retries, and summary reporting in standard TypeScript, while Pilotlight handles credential redaction and status tracking.
 
 - **Permissions**: `"http.outbound"`, `"env.read"`, `"env.status"`
-- **Manifest**: `"accountEnv": "MY_COOKIE"`, `"platforms": ["headless"]`
+- **Manifest**: `"envAllowlist": ["MY_COOKIE"]`, `"platforms": ["headless"]`
 
 ```ts
 import { defineHeadlessScript } from "@pilot/script-sdk";
 
 export default defineHeadlessScript({
   async run(ctx) {
-    const cookie = await ctx.env.get("MY_COOKIE");
-    if (!cookie) {
+    const entries = await ctx.env.list("MY_COOKIE");
+    if (entries.length === 0) {
       return { status: "skipped", summary: "No active MY_COOKIE entry" };
     }
 
-    const session = ctx.http.createSession({
-      baseUrl: "https://api.example.com",
-      cookies: cookie,
-      impersonate: "chrome", // Match real browser TLS / HTTP2 fingerprint
-    });
+    let totalPoints = 0;
+    let ok = 0;
+    let expired = 0;
 
-    const res = await session.postJson<{ code: number; points?: number }>("/v1/checkin", {});
-    if (res.code === 401) {
-      await ctx.env.markCurrent("expired", "Session rejected by server");
-      return {
-        status: "blocked",
-        reason: "Cookie expired",
-        // Optional: trigger a physical-device login script to refresh and retry
-        recovery: { scriptId: "acme.refresh-cookie", retryAfterRecovery: true },
-      };
+    for (const entry of entries) {
+      const session = ctx.http.createSession({
+        baseUrl: "https://api.example.com",
+        cookies: entry.value,
+        impersonate: "chrome", // Match real browser TLS / HTTP2 fingerprint
+      });
+
+      const res = await session.postJson<{ code: number; points?: number }>("/v1/checkin", {});
+      if (res.code === 401) {
+        expired += 1;
+        await ctx.env.markStatus(entry.id, "expired", "Session rejected by server");
+        continue;
+      }
+      ok += 1;
+      totalPoints += res.points ?? 0;
     }
 
-    ctx.run.setOutput({
-      account: ctx.run.account?.remark ?? "default",
-      points: res.points ?? 0,
-    });
-    return { status: "claimed", summary: `Checked in (+${res.points ?? 0} pts)` };
+    ctx.run.setOutput({ ok, expired, totalPoints });
+    return {
+      status: expired === entries.length ? "blocked" : "claimed",
+      summary: `${ok}/${entries.length} checked in (+${totalPoints} pts), ${expired} expired`,
+    };
   },
 });
 ```
 
 ::: tip Automatic CookieCloud Sync & OpenAPI Push
-Configure **Env Vars → CookieCloud Sync** in **Push mode** (built-in receiver at `/api/cookiecloud/<key>/update`) or **Pull mode** (subscribe to an existing CookieCloud server). When a script calls `ctx.env.markCurrent("expired")`, Pull mode can automatically fetch fresh cookies on demand, reset status to `"active"`, and optionally re-trigger your headless script (`on_recovery` recommended). For custom external pushers (CI pipelines, browsers, or helper tools), you can also push credentials directly via `PUT /api/open/env/upsert`—see [OpenAPI Integration](/guide/openapi).
+Configure **Env Vars → CookieCloud Sync** in **Push mode** (built-in receiver at `/api/cookiecloud/<key>/update`) or **Pull mode** (subscribe to an existing CookieCloud server). When a script calls `ctx.env.markStatus(entry.id, "expired")`, Pull mode can automatically fetch fresh cookies on demand, reset status to `"active"`, and optionally re-trigger your headless script (`on_recovery` recommended). For custom external pushers (CI pipelines, browsers, or helper tools), you can also push credentials directly via `PUT /api/open/env/upsert`—see [OpenAPI Integration](/guide/openapi).
 :::
 
 ## 2. Interactive Approvals & Dynamic Forms (`ctx.interact`) {#interactive-approvals}
@@ -283,5 +287,5 @@ export default defineHeadlessScript<{ host?: string }>({
 
 ## 6. Structured Output, Artifacts & Webhook Sync Return {#output-artifacts}
 
-- **`ctx.run.setOutput(data)`**: Stores up to 64 KB of auto-redacted structured metrics. Displayed as KV cards in History, summed automatically in multi-account batch tables, usable as `{{output.balance}}` in notification templates, and returned directly to callers in [External Webhooks](/guide/webhooks) sync return mode.
+- **`ctx.run.setOutput(data)`**: Stores up to 64 KB of auto-redacted structured metrics. Displayed as KV cards in History, usable as `{{output.balance}}` in notification templates, and returned directly to callers in [External Webhooks](/guide/webhooks) sync return mode.
 - **`ctx.run.saveArtifact(name, content, mimeType?)`**: Saves screenshots (`Uint8Array`), JSON, or CSV files (up to 16 MiB/file, 10 files / 64 MiB per run), automatically cleaned up with history retention.

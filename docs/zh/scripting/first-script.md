@@ -105,11 +105,11 @@ export default defineDeviceScript({
 
 ## 进阶一步：配置凭据与定时自动执行
 
-1. **安全管理凭据**：把 Cookie 或 Token 填进 **环境变量**，在 `manifest.json` 声明 `"allowedEnv": ["MY_TOKEN"]` 和 `"env.read"` 权限，代码中用 `await ctx.env.get("MY_TOKEN")` 读取——日志会自动将敏感值脱敏为 `***`。
+1. **安全管理凭据**：把 Cookie 或 Token 填进 **环境变量**，在 `manifest.json` 声明 `"envAllowlist": ["MY_TOKEN"]` 和 `"env.read"` 权限，代码中用 `await ctx.env.get("MY_TOKEN")` 读取——日志会自动将敏感值脱敏为 `***`。
 2. **设置定时计划**：进入 **定时计划 → 新建计划**，绑定刚才的脚本，按需选择 **随机时间窗口**、**固定间隔**、**Cron 表达式** 或 **冷却巡检**。
 
 ## 接下来看什么
 
 - 想用本地 Git 仓库开发、导入浏览器 HAR/cURL 或发布脚本市场？ → [脚本开发与分发](/zh/scripting/development)
-- 想实现多账号自动并发、交互式审批表单、AI 识图或远程 SSH？ → [进阶实战指南](/zh/scripting/recipes)
+- 想实现多账号脚本、交互式审批表单、AI 识图或远程 SSH？ → [进阶实战指南](/zh/scripting/recipes)
 - 需要查阅每个 API 的完整参数、返回值和示例？ → [SDK 接口参考](/zh/scripting/sdk-reference)

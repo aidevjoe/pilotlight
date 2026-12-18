@@ -105,11 +105,11 @@ Click **Dry-Run** before running live:
 
 ## Next: Add Credentials & Schedule It
 
-1. **Store secrets safely**: Add tokens or cookies under **Env Vars**, declare `"allowedEnv": ["MY_TOKEN"]` + `"env.read"` in `manifest.json`, and read them via `await ctx.env.get("MY_TOKEN")`. Values are automatically masked as `***` in all logs.
+1. **Store secrets safely**: Add tokens or cookies under **Env Vars**, declare `"envAllowlist": ["MY_TOKEN"]` + `"env.read"` in `manifest.json`, and read them via `await ctx.env.get("MY_TOKEN")`. Values are automatically masked as `***` in all logs.
 2. **Schedule automatic runs**: Open **Schedules → New Schedule**, pick your script, and choose a **Random Window**, **Fixed Interval**, **Cron**, or **Cooldown Patrol** trigger.
 
 ## Where to Go Next
 
 - Want local Git repos, HAR/cURL import, or GitHub Release distribution? → [Script Development & Distribution](/scripting/development)
-- Want multi-account fan-out, interactive approval forms, AI vision, or SSH automation? → [Practical Recipes](/scripting/recipes)
+- Want multi-account scripts, interactive approval forms, AI vision, or SSH automation? → [Practical Recipes](/scripting/recipes)
 - Looking up exact method signatures and options? → [SDK Reference](/scripting/sdk-reference)

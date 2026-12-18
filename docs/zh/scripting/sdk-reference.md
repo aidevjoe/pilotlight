@@ -328,18 +328,12 @@ interface ScriptRunInfo {
   readonly targetKind: "device" | "headless";
   readonly targetId: string;
   readonly pilotVersion: string;
-  readonly account?: {
-    readonly envId: string;
-    readonly envName: string;
-    readonly remark?: string;
-    readonly tags?: readonly string[];
-  };
   setOutput(data: Record<string, unknown>): void;
   saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo>;
 }
 ```
 
-- `ctx.run.setOutput(data)`：增量合并结构化指标（单次上限 64 KB，自动脱敏），在历史页渲染为 KV 卡片、多账号批次汇总表（纯数值列自动合计），可在通知模板通过 `{{output.xxx}}` 引用，也可由 Webhook 同步回传。
+- `ctx.run.setOutput(data)`：增量合并结构化指标（单次上限 64 KB，自动脱敏），在历史页渲染为 KV 卡片，可在通知模板通过 `{{output.xxx}}` 引用，也可由 Webhook 同步回传。
 - `ctx.run.saveArtifact(name, content, mimeType?)`：保存截图、JSON、CSV 等附件（单文件 ≤ 16 MiB，单次最多 10 个 / 总计 64 MiB，随历史策略自动清理），返回 `{ artifactId, name, mimeType, sizeBytes }`。
 
 ### 演练模式（Dry-Run）副作用约定
@@ -349,7 +343,7 @@ interface ScriptRunInfo {
 | `ctx.device.*` / `ctx.screen.*` 物理写操作 | 跳过执行，不触碰真机 |
 | `ctx.screen.read` / `find` / `waitFor`、`ctx.store.get` / `list` | 基于真实状态正常执行 |
 | `ctx.store.set` / `delete` | 写入本次运行内存覆盖层，结束后丢弃（**不落盘**）；同次运行后续读取可见（含 TTL） |
-| `ctx.env.set` / `setCurrent` | 写入本次运行内存覆盖层，结束后丢弃（**不落盘**）；同次运行后续 `get` / `list` 可见 |
+| `ctx.env.set` | 写入本次运行内存覆盖层，结束后丢弃（**不落盘**）；同次运行后续 `get` / `list` 可见 |
 | `ctx.notify.send` | 抑制实际发送，仅输出演练日志 |
 | `ctx.interact.waitForApproval` / `requestApproval` | 抑制发送；`waitForApproval` 立即以首个动作和字段默认值返回（`resolvedBy: "dry-run"`），`requestApproval` 返回模拟回执 |
 | `ctx.http.*` | **真实发起请求**——演练时请保持请求只读 |
@@ -359,7 +353,7 @@ interface ScriptRunInfo {
 
 ## 7. 持久化 KV 存储（`ctx.store`） {#ctx-store}
 
-**权限**：`kv.rw` · **平台**：全平台（按 `scriptId` 隔离；声明 `accountEnv` 时自动按账号隔离）
+**权限**：`kv.rw` · **平台**：全平台（按 `scriptId` 隔离）
 
 ```ts
 ctx.store.get<T = unknown>(key: string): Promise<T | undefined>
@@ -369,7 +363,7 @@ ctx.store.list(prefix?: string): Promise<Record<string, unknown>>
 ```
 
 - `ttlSec`：可选过期秒数，过期后 `get` 返回 `undefined` 且 `list` 不再返回。
-- **可视化排查**：可在控制台 **脚本 → 脚本详情 → KV 存储**（或 `GET/PUT/DELETE /api/scripts/:id/kv`）按共享/多账号命名空间查看、编辑、复制或清空持久化键值。
+- **可视化排查**：可在控制台 **脚本 → 脚本详情 → KV 存储**（或 `GET/PUT/DELETE /api/scripts/:id/kv`）查看、编辑、复制或清空当前脚本的持久化键值。
 
 ## 8. 通知与交互审批（`ctx.notify` / `ctx.interact`） {#ctx-notify}
 
@@ -446,21 +440,18 @@ ctx.http.createSession(options?: HttpSessionOptions): HttpSessionApi
 
 ## 10. 环境变量与多账号（`ctx.env`） {#ctx-env}
 
-**权限**：`env.read` / `env.status` / `env.write`（须在 `manifest.json` 声明 `accountEnv` 或 `allowedEnv` 白名单，越权访问会被 `CapabilityGateway` 拦截；所有读出与写入值均自动脱敏）
+**权限**：`env.read` / `env.status` / `env.write`（须在 `manifest.json` 声明 `envAllowlist` 白名单，越权访问会被 `CapabilityGateway` 拦截；所有读出与写入值均自动脱敏）
 
 ```ts
 ctx.env.get(name: string): Promise<string | undefined>                                            // 需 env.read
 ctx.env.list(name: string): Promise<ScriptEnvEntry[]>                                             // 需 env.read
 ctx.env.markStatus(id: string, status: "active" | "expired" | "invalid", message?: string): Promise<void> // 需 env.status
-ctx.env.markCurrent(status: "active" | "expired" | "invalid", message?: string): Promise<void>    // 需 env.status
 ctx.env.set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> // 需 env.write
-ctx.env.setCurrent(value: string): Promise<ScriptEnvEntry>                                        // 需 env.write
 ```
 
 - `ScriptEnvEntry`：`{ id, name, value, remark?, status }`。
 - `ScriptEnvWriteOptions`：`{ id?, remark?, tags?, enabled? }`；写入后自动将状态重置为 `"active"`。
-- 声明 `"accountEnv": "MY_COOKIE"` 时，`ctx.env.get("MY_COOKIE")`、`ctx.env.markCurrent(...)` 与 `ctx.env.setCurrent(...)` 会自动绑定当前扇出账号，无需手写循环。
-- **脚本级环境变量绑定（槽位映射）**：用户可在控制台脚本详情抽屉中，将脚本声明的 `allowedEnv` / `accountEnv` 槽位绑定到环境变量库中已有的其他变量名或指定条目（例如把 `GITHUB_TOKEN` 绑定到 `MY_GH_PAT`），无需修改脚本源码或重复录入凭据；宿主在运行期透明重定向 `get` / `list` / `set` / `markStatus` 与 `accountEnv` 多账号扇出，同时 `CapabilityGateway` 仍严格按脚本声明的逻辑槽位白名单校验权限。
+- **脚本级环境变量绑定（槽位映射）**：用户可在控制台脚本详情抽屉中，将脚本声明的 `envAllowlist` 槽位绑定到环境变量库中已有的其他变量名或指定条目（例如把 `GITHUB_TOKEN` 绑定到 `MY_GH_PAT`），无需修改脚本源码或重复录入凭据；宿主在运行期透明重定向 `get` / `list` / `set` / `markStatus`，同时 `CapabilityGateway` 仍严格按脚本声明的逻辑槽位白名单校验权限。
 
 ## 11. 本地加解密（`ctx.crypto`） {#ctx-crypto}
 
@@ -499,7 +490,7 @@ ctx.waitForHuman(
 ### 无设备（Headless）双层防护与跨模态自愈
 
 - 声明 `"platforms": ["headless"]` 并使用 `defineHeadlessScript`：编译期移除 `device` / `screen` / `waitForHuman`，运行期误调抛出 `UNSUPPORTED_IN_HEADLESS`（本地 `npm run dev:run -- scripts/<dir> --headless` 同样生效）。
-- 无设备脚本因凭据失效返回 `{ status: "blocked", recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true } }` 后，平台可携带当前 `account` 自动唤起真机恢复脚本，通过 `ctx.env.setCurrent(freshValue)` 写回新凭据后自动重试。
+- 无设备脚本因凭据失效返回 `{ status: "blocked", recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true, params? } }` 后，平台可自动唤起真机恢复脚本（可通过 `recovery.params` 透传 `envId` 等参数），由恢复脚本通过 `ctx.env.set(name, freshValue, { id })` 写回新凭据后自动重试。
 
 ## 13. 托管 AI（BYOK）（`ctx.ai`） {#ctx-ai}
 

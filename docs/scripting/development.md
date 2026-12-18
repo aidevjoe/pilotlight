@@ -31,7 +31,7 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 
 - **Device & Vision**: `device.read`, `device.input`, `device.shell` (high risk), `ocr.read`
 - **Storage & Notifications**: `kv.rw`, `notify.send` (covers both `ctx.notify.send` and `ctx.interact.*` approvals)
-- **Env Credentials (allowlist required via `accountEnv` or `allowedEnv`)**: `env.read`, `env.status`, `env.write` (high risk; auto-redacted; in-memory during dry-run)
+- **Env Credentials (allowlist required via `envAllowlist`)**: `env.read`, `env.status`, `env.write` (high risk; auto-redacted; in-memory during dry-run)
 - **Network, AI & Remote**: `http.outbound` (high risk; DNS pinning + SSRF guard), `ai.invoke` (BYOK model pool; `ctx.ai.capabilities()` is free), `ssh.exec` (high risk; named hosts with TOFU host-key pinning & audit log)
 
 ::: warning Local Proxy TUN Fake-IP Mode

@@ -46,7 +46,7 @@ flowchart LR
 ## 安全边界
 
 1. **L2 子进程脚本沙箱**：脚本在独立 Node.js 子进程中运行，启用 `--permission` 只读限制、`SIGKILL` 硬超时中止，并由 `CapabilityGateway` 按 `manifest.json` 声明逐次校验能力权限与调用限流。
-2. **凭据隔离与日志自动脱敏**：环境变量中心托管的多账号密钥需要显式声明 `env.read`（高风险）、`env.status` 与 `env.write`（高风险，用于通过 `ctx.env.set` / `ctx.env.setCurrent` 受控写回刷新后的凭据）权限，并受 `manifest.accountEnv` / `manifest.allowedEnv` 白名单严格约束；凡通过 `ctx.env` 读出或写入的凭据值均会自动脱敏替换为 `***`，且 dry-run 写入仅作用于内存不落盘。
+2. **凭据隔离与日志自动脱敏**：环境变量中心托管的多账号密钥需要显式声明 `env.read`（高风险）、`env.status` 与 `env.write`（高风险，用于通过 `ctx.env.set` 受控写回刷新后的凭据）权限，并受 `manifest.envAllowlist` 白名单严格约束；凡通过 `ctx.env` 读出或写入的凭据值均会自动脱敏替换为 `***`，且 dry-run 写入仅作用于内存不落盘。
 3. **出站网络防护**：`ctx.http`（需声明 `http.outbound` 权限，支持内存 `CookieJar` 会话与自动重试）与远程脚本市场拉取默认强制执行 DNS 固定、私网/回环/链路本地与 `198.18.0.0/15` 代理 Fake-IP CIDR 拦截以及响应体积上限。在受信任的本地代理 TUN 环境中，可在 **设置 → 运行时 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，运行时即时生效；字面量 `198.18.x.x` 及私网/回环/云元数据地址仍始终拦截）。
 4. **SSH 远程命令防护**：`ctx.ssh.exec` 需要声明高风险权限 `ssh.exec`，且目标必须是按名称引用的预置 SSH 主机（不在源码内写地址或密钥）。命令在宿主侧通过 `ssh2` 执行（不进入 L2 沙箱）：主机解析后固定到已校验 IP，拦截链路本地与云元数据地址（如 `169.254.0.0/16`、AWS `fd00:ec2::254`），可选 SHA-256 主机密钥指纹锁定用于发现中间人攻击，stdout/stderr 分别限制体积，超时即中止。主机配置支持逐脚本白名单；每条命令、目标、退出码与耗时均脱敏后写入仅追加审计日志。`dryRun` 跳过真实连接。
 5. **控制面鉴权与 CSRF 防护**：浏览器会话采用 `HttpOnly; SameSite=Lax` Cookie，写请求校验 `Origin === Host` 同源头；程序化调用使用独立 `Bearer` Token，登录接口按 IP 实施防爆破限流。

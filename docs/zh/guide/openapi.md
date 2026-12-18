@@ -147,10 +147,6 @@ curl -X POST "$PILOT_URL/api/open/runs/trigger" \
 }
 ```
 
-::: tip 自动多账号扇出
-若 `headless` 脚本在 `manifest.json` 中声明了 `accountEnv`，通过 `/api/open/runs/trigger` 触发时会自动按该环境变量下的全部启用且正常（`active`）账号并发隔离执行；当存在多个账号时，返回的 `item` 中会附带 `batchId` 与 `batchSize`。
-:::
-
 ## 常见错误码
 
 | HTTP 状态码 | 常见原因 |

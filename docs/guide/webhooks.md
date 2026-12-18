@@ -20,8 +20,8 @@ When editing a webhook in extraction mode, click **Wait for a test request** (`P
 
 ## Execution & Response Modes
 
-- **Async vs. Sync Waiting**: Choose between **background execution** (`defaultWaitSec = 0`, returns `HTTP 202` immediately) or **waiting for result** (`defaultWaitSec` up to `120` seconds). Callers can override per request via URL query `?waitSec=...` (and body `waitSec` in `passthrough` mode; `waitSec=0` forces background execution). If a run does not finish before the timeout, Pilotlight returns `HTTP 202` with `timedOut: true` and `runId` (plus `batchId` for multi-account fan-out) while execution continues in the background.
-- **Three Response Formats** (for both script and schedule webhooks, including multi-account fan-out batches that wait for all accounts, aggregate numeric output metrics, and include `batchRuns`):
+- **Async vs. Sync Waiting**: Choose between **background execution** (`defaultWaitSec = 0`, returns `HTTP 202` immediately) or **waiting for result** (`defaultWaitSec` up to `120` seconds). Callers can override per request via URL query `?waitSec=...` (and body `waitSec` in `passthrough` mode; `waitSec=0` forces background execution). If a run does not finish before the timeout, Pilotlight returns `HTTP 202` with `timedOut: true` and `runId` while execution continues in the background.
+- **Three Response Formats** (for both script and schedule webhooks):
   - `standard` (default): Full execution details (`ok`, `status`, `runId`, `durationMs`, `summary`, `output`, `artifacts` with download URLs, etc.).
   - `output`: Returns the raw JSON object from `ctx.run.setOutput(...)` directly on success, or `HTTP 500` with structured error details on failure.
   - `template`: Renders a custom template and returns `HTTP 200` on both success and failure so callers can embed status via `{{ok}}`, `{{status}}`, and `{{error}}` alongside `{{runId}}`, `{{durationMs}}`, `{{output.*}}`, `{{summary.*}}`, and `{{artifacts.0.url}}` (JSON-shaped templates automatically escape interpolated strings and respond with `application/json`; non-JSON templates fall back to `text/plain`).
