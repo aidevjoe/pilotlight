@@ -78,11 +78,26 @@ import { defineHeadlessScript } from "@pilot/script-sdk";
 
 export default defineHeadlessScript({
   async run(ctx) {
-    // 触发短信或图形验证码后，挂起脚本等待用户输入
+    // 触发短信或图形验证码（也可附带截图字节、ctx.run.saveArtifact 的 artifactId，或传 { qrText } 服务端直出登录二维码）
+    const captchaRes = await session.fetch("/captcha.png", { responseType: "bytes" });
     const reply = await ctx.interact.waitForApproval({
-      title: "请输入短信验证码",
-      body: "账号登录触发安全校验，验证码已发送至 138****5678，请在 5 分钟内填写：",
+      title: "请输入图形验证码",
+      body: "账号登录触发安全校验，请查看下方图片并在 5 分钟内填入验证码：",
       level: "warn",
+      attachments: [
+        ...(captchaRes.bytes
+          ? [
+              {
+                data: captchaRes.bytes,
+                mimeType: "image/png" as const,
+                caption: "图形验证码",
+                redactOnResolve: true, // 审批处理后自动销毁敏感原图
+              },
+            ]
+          : []),
+        // 若为扫码登录，只需传：{ qrText: loginUrl, caption: "请使用手机 App 扫码登录", redactOnResolve: true }
+        // 或直接引用运行产物：{ artifactId: saved.artifactId }
+      ],
       fields: [
         {
           id: "code",

@@ -356,12 +356,44 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     skipValidation?: boolean;
   }
 
+  export type ApprovalAttachmentMimeType =
+    | "image/png"
+    | "image/jpeg"
+    | "image/webp"
+    | "image/gif";
+
+  export interface ApprovalArtifactAttachmentInput {
+    artifactId: string;
+    caption?: string;
+    redactOnResolve?: boolean;
+  }
+
+  export interface ApprovalInlineAttachmentInput {
+    data: Uint8Array | string;
+    mimeType?: ApprovalAttachmentMimeType;
+    name?: string;
+    caption?: string;
+    redactOnResolve?: boolean;
+  }
+
+  export interface ApprovalQrCodeAttachmentInput {
+    qrText: string;
+    caption?: string;
+    redactOnResolve?: boolean;
+  }
+
+  export type ApprovalAttachmentInput =
+    | ApprovalArtifactAttachmentInput
+    | ApprovalInlineAttachmentInput
+    | ApprovalQrCodeAttachmentInput;
+
   export interface ApprovalWaitRequest {
     title: string;
     body: string;
     level?: "info" | "warn" | "error";
     actions: readonly ApprovalActionOption[];
     fields?: readonly ApprovalFieldSpec[];
+    attachments?: readonly ApprovalAttachmentInput[];
     timeoutMs?: number;
   }
 
@@ -382,6 +414,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     readonly payload?: Readonly<Record<string, unknown>>;
     readonly resolvedBy?: string;
     readonly sourceRunId?: string;
+    readonly selfCallback?: boolean;
   }
 
   export interface ApprovalRunScriptSpec {
@@ -403,6 +436,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     level?: "info" | "warn" | "error";
     actions: readonly ApprovalAsyncActionOption[];
     fields?: readonly ApprovalFieldSpec[];
+    attachments?: readonly ApprovalAttachmentInput[];
     payload?: Record<string, unknown>;
     ttlMs?: number;
   }

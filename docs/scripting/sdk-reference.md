@@ -399,6 +399,7 @@ ctx.interact.requestApproval(request: ApprovalAsyncRequest): Promise<{ approvalI
 | `level` | `"info" \| "warn" \| "error"` | `"info"` | Alert severity |
 | `actions` | `ApprovalActionOption[]` | Required (1–5) | Buttons: `{ id, label, style?: "primary" \| "danger" \| "default", confirm?, skipValidation?, callback?, runScript? }` |
 | `fields` | `ApprovalFieldSpec[]` | — (up to 12) | Dynamic form fields: `{ id, label, type, description?, placeholder?, required?, default?, options? }`; supports `text`, `password` (auto-redacted), `textarea`, `number`, `boolean`, `select`, `multiselect` |
+| `attachments` | `ApprovalAttachmentInput[]` | — (up to 4) | Visual context (screenshots, captchas, login QR codes): `{ artifactId }`, `{ data: Uint8Array \| string, mimeType?, name? }`, or `{ qrText }` (server renders crisp PNG). Optional `caption` and `redactOnResolve?: boolean` (default `false`; deletes file from disk once resolved/expired/cancelled). Max 2 MiB/image, 5 MiB total; PNG/JPEG/WebP/GIF only (SVG rejected). |
 | `timeoutMs` | `number` | `300_000` | `waitForApproval` only: wait timeout in ms (max `3_600_000` = 1 hour) |
 | `payload` | `Record<string, unknown>` | — | `requestApproval` only: context snapshot forwarded to `onApproval(ctx, approval)` (16 KB cap, never pollutes `ctx.params`) |
 | `ttlMs` | `number` | `86_400_000` | `requestApproval` only: expiry window (max 7 days) |
@@ -456,6 +457,7 @@ ctx.env.setCurrent(value: string): Promise<ScriptEnvEntry>                      
 - `ScriptEnvEntry`: `{ id, name, value, remark?, status }`.
 - `ScriptEnvWriteOptions`: `{ id?, remark?, tags?, enabled? }`; writing automatically resets status to `"active"`.
 - When `"accountEnv": "MY_COOKIE"` is declared, `ctx.env.get("MY_COOKIE")`, `ctx.env.markCurrent(...)`, and `ctx.env.setCurrent(...)` automatically bind to the active fanned-out account.
+- **Script-level env bindings**: Users can remap any declared `allowedEnv` / `accountEnv` slot in the console's script detail drawer to an existing variable name or specific entry in the Env Center (e.g., mapping `GITHUB_TOKEN` to `MY_GH_PAT`) without modifying the script source or duplicating tokens. The host transparently remaps `get`, `list`, `set`, `markStatus`, and `accountEnv` fan-out while `CapabilityGateway` continues enforcing the declared slot allowlist.
 
 ## 11. Local Crypto (`ctx.crypto`) {#ctx-crypto}
 

@@ -736,6 +736,59 @@ function checkI18nSync(issues) {
   }
 }
 
+/**
+ * 校验 Web 控制台 UI 护栏，防止单页漂移：
+ * 1) 组件库外部禁止手写 pl-segmented，必须复用 <SegmentedControl>；
+ * 2) 页面级 CSS 禁止私有 *-card-divider / *-row-divider / *-action-divider 及局部禁用态规则，
+ *    必须复用 primitives.css 中的 .pl-action-divider 与 [data-disabled="true"] .pl-disabled-dim。
+ */
+function checkWebUiGuardrails(issues) {
+  const webSrcDir = path.join(pilotRoot, "apps/web/src");
+  const uiPrimitivesDir = path.join(webSrcDir, "components/ui") + path.sep;
+  if (fs.existsSync(webSrcDir)) {
+    const tsxFiles = walkFiles(
+      webSrcDir,
+      (full, name) =>
+        name.endsWith(".tsx") && !name.endsWith(".test.tsx") && !full.startsWith(uiPrimitivesDir),
+    );
+    for (const file of tsxFiles) {
+      const content = readText(file);
+      if (/\bpl-segmented(?:-btn)?\b/.test(content)) {
+        issues.push(
+          `${path.relative(pilotRoot, file)}: hand-rolled "pl-segmented" detected (use <SegmentedControl> from components/ui instead)`,
+        );
+      }
+    }
+  }
+
+  const pageCssDir = path.join(pilotRoot, "apps/web/src/styles/pages");
+  if (fs.existsSync(pageCssDir)) {
+    const cssFiles = walkFiles(pageCssDir, (_, name) => name.endsWith(".css"));
+    for (const file of cssFiles) {
+      const content = readText(file);
+      const rel = path.relative(pilotRoot, file);
+      const dividerMatch = /\.[a-z0-9-]+-(?:card|row|action)-divider\b/i.exec(content);
+      if (dividerMatch) {
+        issues.push(
+          `${rel}: page-local action divider class "${dividerMatch[0]}" detected (use shared <ActionDivider /> / .pl-action-divider from primitives.css instead)`,
+        );
+      }
+      const dataDisabledMatch = /\[data-disabled\s*=\s*["']true["']\]/.exec(content);
+      if (dataDisabledMatch) {
+        issues.push(
+          `${rel}: page-local disabled-state rule "${dataDisabledMatch[0]}" detected (use shared data-disabled + .pl-disabled-dim / .pl-actions-cell from primitives.css instead)`,
+        );
+      }
+      const modDisabledMatch = /\.[a-z0-9-]+--disabled\b/i.exec(content);
+      if (modDisabledMatch) {
+        issues.push(
+          `${rel}: page-local disabled modifier "${modDisabledMatch[0]}" detected (use shared data-disabled + .pl-disabled-dim from primitives.css instead)`,
+        );
+      }
+    }
+  }
+}
+
 async function runSyncChecks() {
   const issues = [];
   const typesPath = path.join(pilotRoot, "packages/script-sdk/src/types.ts");
@@ -887,6 +940,7 @@ async function runSyncChecks() {
   checkNodeVersionSync(issues);
   checkMarkdownTsExamples(issues);
   checkToolingVersionSync(issues);
+  checkWebUiGuardrails(issues);
 
   return { issues, permissions, contextProps, manifestFields, subApiMembers };
 }

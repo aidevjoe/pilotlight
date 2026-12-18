@@ -467,6 +467,42 @@ export interface ApprovalActionOption {
   skipValidation?: boolean;
 }
 
+export type ApprovalAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+export interface ApprovalArtifactAttachmentInput {
+  /** 引用本次运行通过 `ctx.run.saveArtifact()` 保存的图片附件 ID */
+  artifactId: string;
+  /** 可选图注（最多 200 字） */
+  caption?: string;
+  /** 审批结束后是否自动删除原图（默认 false；适合验证码/登录二维码等敏感图片） */
+  redactOnResolve?: boolean;
+}
+
+export interface ApprovalInlineAttachmentInput {
+  /** 原始图片字节（`Uint8Array`）、纯 base64 字符串或 `data:image/...;base64,...` Data URL */
+  data: Uint8Array | string;
+  /** 可选 MIME 类型（不传时按图片魔数自动识别，仅支持 png/jpeg/webp/gif） */
+  mimeType?: ApprovalAttachmentMimeType;
+  /** 可选展示文件名 */
+  name?: string;
+  /** 可选图注（最多 200 字） */
+  caption?: string;
+  /** 审批结束后是否自动删除原图（默认 false） */
+  redactOnResolve?: boolean;
+}
+
+export interface ApprovalQrCodeAttachmentInput {
+  /** 二维码内容文本（如扫码登录 URL，最多 2048 字符），由服务端自动渲染为高清 PNG 二维码 */
+  qrText: string;
+  /** 可选图注（最多 200 字） */
+  caption?: string;
+  /** 审批结束后是否自动删除原图（默认 false） */
+  redactOnResolve?: boolean;
+}
+
+export type ApprovalAttachmentInput =
+  ApprovalArtifactAttachmentInput | ApprovalInlineAttachmentInput | ApprovalQrCodeAttachmentInput;
+
 export interface ApprovalWaitRequest {
   title: string;
   body: string;
@@ -475,6 +511,8 @@ export interface ApprovalWaitRequest {
   actions: readonly ApprovalActionOption[];
   /** 可选：交互式表单字段定义（最多 12 个；填写后通过 `result.values` 返回） */
   fields?: readonly ApprovalFieldSpec[];
+  /** 可选：附带图片/运行附件/二维码（最多 4 张，单张 ≤ 2 MiB，总计 ≤ 5 MiB） */
+  attachments?: readonly ApprovalAttachmentInput[];
   /** 等待超时毫秒数（默认 300000 即 5 分钟，最大 3600000 即 1 小时） */
   timeoutMs?: number;
 }
@@ -534,6 +572,8 @@ export interface ApprovalAsyncRequest {
   actions: readonly ApprovalAsyncActionOption[];
   /** 可选：交互式表单字段定义（最多 12 个；回调时通过 `approval.values` 传入） */
   fields?: readonly ApprovalFieldSpec[];
+  /** 可选：附带图片/运行附件/二维码（最多 4 张，单张 ≤ 2 MiB，总计 ≤ 5 MiB） */
+  attachments?: readonly ApprovalAttachmentInput[];
   /** 可选：透传给回调脚本的业务上下文快照（仅用于异步回调，上限 16 KB；回调时通过 `approval.payload` 传入，不污染 `ctx.params`） */
   payload?: Record<string, unknown>;
   /** 审批有效时长毫秒数（默认 86400000 即 24 小时，最大 7 天） */

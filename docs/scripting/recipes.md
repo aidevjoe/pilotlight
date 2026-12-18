@@ -78,11 +78,26 @@ import { defineHeadlessScript } from "@pilot/script-sdk";
 
 export default defineHeadlessScript({
   async run(ctx) {
-    // Trigger SMS / captcha challenge, then pause and ask the user for the code
+    // Trigger SMS / captcha challenge (you can also attach screenshots, captcha bytes, or { qrText } for QR login)
+    const captchaRes = await session.fetch("/captcha.png", { responseType: "bytes" });
     const reply = await ctx.interact.waitForApproval({
       title: "Verification Code Required",
-      body: "Account login triggered an SMS verification code (sent to 138****5678). Enter it within 5 minutes:",
+      body: "Account login triggered a verification challenge. Enter the code within 5 minutes:",
       level: "warn",
+      attachments: [
+        ...(captchaRes.bytes
+          ? [
+              {
+                data: captchaRes.bytes,
+                mimeType: "image/png" as const,
+                caption: "Graphic Captcha",
+                redactOnResolve: true, // Auto-delete sensitive image after resolution
+              },
+            ]
+          : []),
+        // For QR code login, pass: { qrText: loginUrl, caption: "Scan to log in", redactOnResolve: true }
+        // Or reference a saved run artifact: { artifactId: saved.artifactId }
+      ],
       fields: [
         {
           id: "code",

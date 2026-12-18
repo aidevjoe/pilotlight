@@ -18,8 +18,8 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 所属目标 App 分组信息 |
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |
-| `accountEnv` | 否 | `string` | 声明式自动多账号变量名（自动计入 `allowedEnv`，平台自动隔离并发与批次重试） |
-| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单（申请 `env.read` / `env.status` / `env.write` 时必填 `accountEnv` 或 `allowedEnv` 至少其一） |
+| `accountEnv` | 否 | `string` | 声明式自动多账号环境变量槽位名（自动计入 `allowedEnv`，平台自动隔离并发与批次重试；用户可在控制台重映射到已有环境变量） |
+| `allowedEnv` | 否 | `string[]` | 环境变量最小权限槽位白名单（申请 `env.read` / `env.status` / `env.write` 时必填 `accountEnv` 或 `allowedEnv` 至少其一；控制台支持将声明槽位绑定到已有变量名或指定条目） |
 | `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖；属性支持 `title`/`description`/`placeholder`/`default`/`enum`/`minimum`/`maximum`/`minLength`/`maxLength`） |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 细粒度子分类过滤选项 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件子任务声明 |
@@ -33,7 +33,7 @@
 | `device.read` | 低 | 设备信息、屏幕尺寸、前台应用、控件树与截图读取 |
 | `ocr.read` | 低 | 端侧 OCR 文字识别（`source` 为 `"ocr"` / `"full"` 时必需） |
 | `kv.rw` | 低 | 读写当前脚本隔离命名空间的 KV (`ctx.store`) |
-| `env.read` | 中 | 读取白名单内的环境变量与凭据 (`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏) |
+| `env.read` | 中 | 读取白名单内的环境变量 (`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏) |
 | `env.status` | 中 | 回写白名单内凭据的有效/失效状态 (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) 或发起交互式审批 (`ctx.interact.waitForApproval` / `ctx.interact.requestApproval`) |
 | `ai.invoke` | 中 | 调用平台托管的 BYOK AI 模型 (`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`；`capabilities` 免权限) |

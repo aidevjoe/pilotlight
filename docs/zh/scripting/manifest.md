@@ -20,8 +20,8 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
 | `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行硬超时时间（毫秒，超时触发 `SIGKILL` 保护） |
-| `accountEnv` | 否 | `string` | 声明式自动多账号环境变量名（自动计入 `allowedEnv`；脚本按单账号写 `ctx.env.get` / `ctx.env.markCurrent`，平台自动隔离并发执行） |
-| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单；当 `permissions` 包含 `env.read`、`env.status` 或 `env.write` 时，`accountEnv` 与 `allowedEnv` 至少声明其一 |
+| `accountEnv` | 否 | `string` | 声明式自动多账号环境变量槽位名（自动计入 `allowedEnv`；脚本按单账号写 `ctx.env.get` / `ctx.env.markCurrent`，平台自动隔离并发执行，且支持用户在控制台重映射到已有变量） |
+| `allowedEnv` | 否 | `string[]` | 环境变量最小权限槽位白名单；当 `permissions` 包含 `env.read`、`env.status` 或 `env.write` 时，`accountEnv` 与 `allowedEnv` 至少声明其一（用户可在控制台将声明的槽位绑定到已有变量名或指定条目，无需改脚本） |
 | `params` | 否 | `ScriptParamsSchema` | JSON Schema 子集，自动渲染为参数表单并注入 `ctx.params` |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 可在定时计划与任务队列中选择的细粒度任务类别 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件声明，允许单个 ZIP 包暴露多个子任务 |

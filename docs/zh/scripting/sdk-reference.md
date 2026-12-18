@@ -401,6 +401,7 @@ ctx.interact.requestApproval(request: ApprovalAsyncRequest): Promise<{ approvalI
 | `level` | `"info" \| "warn" \| "error"` | `"info"` | 告警级别 |
 | `actions` | `ApprovalActionOption[]` | 必填（1–5 个） | 动作按钮：`{ id, label, style?: "primary" \| "danger" \| "default", confirm?, skipValidation?, callback?, runScript? }` |
 | `fields` | `ApprovalFieldSpec[]` | —（最多 12 个） | 动态表单字段：`{ id, label, type, description?, placeholder?, required?, default?, options? }`，支持 `text` / `password`（全链路脱敏）/ `textarea` / `number` / `boolean` / `select` / `multiselect` |
+| `attachments` | `ApprovalAttachmentInput[]` | —（最多 4 张） | 视觉附件（截图、图形验证码、扫码登录二维码）：支持 `{ artifactId }`、`{ data: Uint8Array \| string, mimeType?, name? }` 或 `{ qrText }`（服务端直出高清 PNG）；可选 `caption` 与 `redactOnResolve?: boolean`（默认 `false`，设为 `true` 时审批终态自动删除原图）。单图 ≤ 2 MiB、总计 ≤ 5 MiB，仅允许 PNG/JPEG/WebP/GIF（拒绝 SVG） |
 | `timeoutMs` | `number` | `300_000` | 仅 `waitForApproval`：等待超时毫秒数（上限 `3_600_000` 即 1 小时） |
 | `payload` | `Record<string, unknown>` | — | 仅 `requestApproval`：透传给 `onApproval(ctx, approval)` 的业务上下文快照（上限 16 KB，不污染 `ctx.params`） |
 | `ttlMs` | `number` | `86_400_000` | 仅 `requestApproval`：审批有效时长（上限 7 天） |
@@ -458,6 +459,7 @@ ctx.env.setCurrent(value: string): Promise<ScriptEnvEntry>                      
 - `ScriptEnvEntry`：`{ id, name, value, remark?, status }`。
 - `ScriptEnvWriteOptions`：`{ id?, remark?, tags?, enabled? }`；写入后自动将状态重置为 `"active"`。
 - 声明 `"accountEnv": "MY_COOKIE"` 时，`ctx.env.get("MY_COOKIE")`、`ctx.env.markCurrent(...)` 与 `ctx.env.setCurrent(...)` 会自动绑定当前扇出账号，无需手写循环。
+- **脚本级环境变量绑定（槽位映射）**：用户可在控制台脚本详情抽屉中，将脚本声明的 `allowedEnv` / `accountEnv` 槽位绑定到环境变量库中已有的其他变量名或指定条目（例如把 `GITHUB_TOKEN` 绑定到 `MY_GH_PAT`），无需修改脚本源码或重复录入凭据；宿主在运行期透明重定向 `get` / `list` / `set` / `markStatus` 与 `accountEnv` 多账号扇出，同时 `CapabilityGateway` 仍严格按脚本声明的逻辑槽位白名单校验权限。
 
 ## 11. 本地加解密（`ctx.crypto`） {#ctx-crypto}
 

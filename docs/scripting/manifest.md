@@ -20,8 +20,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `targetApp` | No | `{ id, name, androidPkg?, iosBundleId? }` | Target app metadata used to group scripts in the console |
 | `tags` | No | `string[]` | Searchable tags in the marketplace |
 | `timeoutMs` | No | `number` | Per-run hard timeout in milliseconds (triggers `SIGKILL` protection) |
-| `accountEnv` | No | `string` | Managed env var name for automatic multi-account execution (auto-included in `allowedEnv`; scripts write single-account code using `ctx.env.get` / `ctx.env.markCurrent`) |
-| `allowedEnv` | No | `string[]` | Least-privilege env var allowlist; required (either `accountEnv` or `allowedEnv`) whenever `permissions` includes `env.read`, `env.status`, or `env.write` |
+| `accountEnv` | No | `string` | Managed env var slot name for automatic multi-account execution (auto-included in `allowedEnv`; scripts write single-account code using `ctx.env.get` / `ctx.env.markCurrent`, and users can remap the slot to another env var in the console) |
+| `allowedEnv` | No | `string[]` | Least-privilege env var slot allowlist; required (either `accountEnv` or `allowedEnv`) whenever `permissions` includes `env.read`, `env.status`, or `env.write` (users can bind each declared slot to an existing env var name or specific entry without editing the script) |
 | `params` | No | `ScriptParamsSchema` | JSON Schema subset rendered as a parameter form and injected into `ctx.params` |
 | `taskKinds` | No | `{ id: string; label: string }[]` | Fine-grained task categories selectable in schedules and queues |
 | `entries` | No | `ScriptEntryDescriptor[]` | Multi-entry suite declarations exposing multiple sub-tasks from a single ZIP package |

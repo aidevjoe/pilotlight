@@ -79,8 +79,8 @@ export default defineScript<{ dryRun?: boolean }>({
 
 ### 通知与可交互审批表单 `ctx.notify` / `ctx.interact`
 - `await ctx.notify.send(msg)` — 发送纯文本或 `{ title?, body, level?, actionUrl? }` 多渠道告警（dry-run 不推送）
-- `const res = await ctx.interact.waitForApproval({ title, body?, fields?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
-- `const { approvalId, expiresAt } = await ctx.interact.requestApproval({ title, body?, fields?, payload?, actions, ttlMs?, level? })` — 模式 B：发送必达审批后立即返回；动作设置 `callback: true` 时自动回调当前脚本与原目标的 `onApproval(ctx, approval)` 钩子（`approval` 含 `{ approvalId, action, values, payload, resolvedBy, sourceRunId }`，不污染 `ctx.params`；若未定义 `onApproval` 则回退调用 `run(ctx)`）；也可使用 `runScript: { scriptId?, entryId?, targetKind?, targetId?, params? }` 触发其他脚本或指定子入口（`password` 值自动注入沙箱脱敏）
+- `const res = await ctx.interact.waitForApproval({ title, body?, fields?, attachments?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏）以及最多 4 张视觉附件（`{ artifactId }` / `{ data, mimeType?, name? }` / `{ qrText }`，可选 `caption` 与 `redactOnResolve?: boolean` 默认 `false`），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
+- `const { approvalId, expiresAt } = await ctx.interact.requestApproval({ title, body?, fields?, attachments?, payload?, actions, ttlMs?, level? })` — 模式 B：发送必达审批后立即返回；同样支持 `fields` 与 `attachments`；动作设置 `callback: true` 时自动回调当前脚本与原目标的 `onApproval(ctx, approval)` 钩子（`approval` 含 `{ approvalId, action, values, payload, resolvedBy, sourceRunId }`，不污染 `ctx.params`；若未定义 `onApproval` 则回退调用 `run(ctx)`）；也可使用 `runScript: { scriptId?, entryId?, targetKind?, targetId?, params? }` 触发其他脚本或指定子入口（`password` 值自动注入沙箱脱敏）
 
 ### 结构化日志 `ctx.log`
 - `ctx.log.decide(decision, reason?, meta?)` → 记录状态判定及可选依据（`kind: "decision"`）
