@@ -35,7 +35,6 @@ describe("config-backup", () => {
     ctx.configRepo.saveConfig({
       ocr: {
         api: {
-          provider: "openai-vision",
           apiKey: "sk-test-ocr-key",
           secretKey: "secret-key-xyz",
         },
@@ -87,6 +86,7 @@ describe("config-backup", () => {
       id: "sched-1",
       label: "Morning Run",
       enabled: true,
+      scheduleType: "window",
       targetKind: "device",
       targetIds: ["ios:test-phone"],
       times: ["09:00"],
@@ -101,7 +101,12 @@ describe("config-backup", () => {
         deviceStagger: false,
         staggerSeconds: 0,
       },
-      overlapPolicy: "skip",
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 0,
+      taskTimeoutSeconds: 600,
+      retryLimit: 0,
+      retryDelaySeconds: 30,
     });
 
     const bundle = await exportConfigBackup(ctx);
@@ -282,7 +287,9 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         secret: existing.secret,
         actionKind: "script",
         targetKind: "headless",
+        targetId: "",
         scriptId: "custom.demo",
+        defaultParams: {},
         defaultWaitSec: 20,
         responseMode: "template",
         enabled: true,

@@ -18,7 +18,12 @@ import { recordMcpAudit } from "../audit.js";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
-import { PayloadTooLargeError, readJsonBody, sendJson } from "../http-utils.js";
+import {
+  assertOptionalStringArray,
+  PayloadTooLargeError,
+  readJsonBody,
+  sendJson,
+} from "../http-utils.js";
 import { saveSchedule } from "../schedules/schedule-service.js";
 import {
   deduplicateScriptId,
@@ -29,6 +34,7 @@ import {
 import {
   buildScriptResponseItem,
   collectExportFiles,
+  createEnvSlotLookup,
   installScriptZip,
   isEditableScriptTextFile,
   resolveScriptAssetContext,
@@ -294,12 +300,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description: "Whether a single-entry script is included in the default batch queue",
         },
-        accountEnv: {
-          type: "string",
-          description:
-            "Optional managed env var name for automatic multi-account execution (auto-included in allowedEnv)",
-        },
-        allowedEnv: {
+        envAllowlist: {
           type: "array",
           items: { type: "string" },
           description:
@@ -353,11 +354,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Optional script ID whose assets and env allowlist should be inherited",
         },
-        accountEnv: {
-          type: "string",
-          description: "Optional accountEnv name allowed for ctx.env during snippet eval",
-        },
-        allowedEnv: {
+        envAllowlist: {
           type: "array",
           items: { type: "string" },
           description: "Optional env var allowlist for ctx.env during snippet eval",
@@ -628,11 +625,6 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description: "5-field or 6-field cron expression (for cron mode)",
         },
-        accountRun: {
-          type: "object",
-          description:
-            "Optional multi-account tuning ({ concurrency?, staggerSeconds?, skipAbnormal?, accountTags? }) for scripts declaring manifest.accountEnv",
-        },
       },
       required: ["id", "label", "steps"],
       additionalProperties: false,
@@ -721,7 +713,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_get_run_health",
     description:
-      "Get aggregated task health metrics, daily execution trends, top failing scripts, failed multi-account batches, and expired/invalid credentials over 7, 14, or 30 days.",
+      "Get aggregated task health metrics, daily execution trends, top failing scripts, and expired/invalid credentials over 7, 14, or 30 days.",
     inputSchema: {
       type: "object",
       properties: {
@@ -731,26 +723,6 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           description: "Lookback window in days (7, 14, or 30; default: 7)",
         },
       },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "pilot_retry_failed_batch",
-    description:
-      "Re-run failed or blocked accounts from a previous multi-account fan-out batch (expired accounts are skipped by default unless includeExpired is true).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        batchId: {
-          type: "string",
-          description: "Multi-account batch ID (e.g. from pilot_get_run_health)",
-        },
-        includeExpired: {
-          type: "boolean",
-          description: "Also retry expired accounts (default: false)",
-        },
-      },
-      required: ["batchId"],
       additionalProperties: false,
     },
   },
@@ -1006,7 +978,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_script_store",
     description:
-      "Inspect or clean a script's private persistent KV store (ctx.store), automatically unwrapping TTL envelopes and optionally spanning account namespaces.",
+      "Inspect or clean a script's private persistent KV store (ctx.store), automatically unwrapping TTL envelopes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1020,16 +992,6 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         prefix: {
           type: "string",
           description: "Optional key prefix filter when action is list",
-        },
-        accountEnvId: {
-          type: "string",
-          description:
-            "Optional account env ID to target isolated namespace script:<scriptId>:env:<accountEnvId>",
-        },
-        includeAccountNamespaces: {
-          type: "boolean",
-          description:
-            "When action is list or clear without accountEnvId, also span all script:<scriptId>:env:* account namespaces (default: false)",
         },
       },
       required: ["scriptId", "action"],
@@ -1116,11 +1078,6 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         envName: {
           type: "string",
           description: "Optional env var name for extracted credentials",
-        },
-        useAccountEnv: {
-          type: "boolean",
-          description:
-            "Bind credential via manifest.accountEnv with ctx.env.markCurrent (default: true; set false to use allowedEnv without markCurrent)",
         },
         impersonate: {
           type: "string",
@@ -1467,9 +1424,10 @@ export async function executeMcpTool(
 
       case "pilot_list_scripts": {
         const includeSource = args.includeSource === true;
+        const envLookup = createEnvSlotLookup(ctx.envRepo);
         const items = ctx.scriptRepo
           .list()
-          .map((s) => buildScriptResponseItem(ctx, s, { includeSource }));
+          .map((s) => buildScriptResponseItem(ctx, s, { includeSource, envLookup }));
         return okText({ items });
       }
 
@@ -1593,10 +1551,7 @@ export async function executeMcpTool(
             typeof args.defaultInQueue === "boolean" ? args.defaultInQueue : undefined,
           timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
           description: typeof args.description === "string" ? args.description : undefined,
-          accountEnv: typeof args.accountEnv === "string" ? args.accountEnv : undefined,
-          allowedEnv: Array.isArray(args.allowedEnv)
-            ? args.allowedEnv.filter((v): v is string => typeof v === "string")
-            : undefined,
+          envAllowlist: assertOptionalStringArray(args.envAllowlist, "envAllowlist", 64),
           enabled: true,
         });
         recordMcpAudit(ctx, req, {
@@ -1633,16 +1588,7 @@ export async function executeMcpTool(
           typeof args.scriptId === "string" && args.scriptId.trim()
             ? args.scriptId.trim()
             : undefined;
-        const accountEnv =
-          typeof args.accountEnv === "string" && args.accountEnv.trim()
-            ? args.accountEnv.trim()
-            : undefined;
-        const allowedEnv = Array.isArray(args.allowedEnv)
-          ? args.allowedEnv
-              .filter((v): v is string => typeof v === "string")
-              .map((v) => v.trim())
-              .filter(Boolean)
-          : undefined;
+        const envAllowlist = assertOptionalStringArray(args.envAllowlist, "envAllowlist", 64);
         const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : 20_000;
         const dryRun = args.dryRun === true;
         const includeArtifacts = args.includeArtifacts !== false;
@@ -1657,8 +1603,7 @@ export async function executeMcpTool(
           language,
           scriptId,
           permissions,
-          accountEnv,
-          allowedEnv,
+          envAllowlist,
           timeoutMs,
           dryRun,
           params,
@@ -1793,7 +1738,6 @@ export async function executeMcpTool(
             busyPolicy,
             waitSec,
             runId: run.runId,
-            batchId: run.batchId,
           },
         });
         if (waitSec > 0) {
@@ -2067,7 +2011,7 @@ export async function executeMcpTool(
         const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
         const deleted = ctx.scriptRepo.delete(scriptId);
         ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
-        const clearedKvEntries = ctx.kvRepo.deleteByNamespacePrefix(`script:${scriptId}`);
+        const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
         const refCleanup = cleanupScriptReferences(ctx, scriptId);
         if (deleted) {
           ctx.eventBus.emit("script:updated", {
@@ -2289,27 +2233,6 @@ export async function executeMcpTool(
       case "pilot_get_run_health": {
         const rawDays = typeof args.days === "number" && Number.isFinite(args.days) ? args.days : 7;
         return okText(computeRunHealthReport(ctx, rawDays));
-      }
-
-      case "pilot_retry_failed_batch": {
-        const batchId = requireString(args, "batchId");
-        const includeExpired = args.includeExpired === true;
-        const result = await ctx.runManager.retryFailedFanOutBatch(batchId, { includeExpired });
-        recordMcpAudit(ctx, req, {
-          toolName: name,
-          category: "script",
-          action: "batch.retry_failed",
-          resourceType: "batch",
-          resourceId: batchId,
-          summary: `Retried ${result.totalAccounts} account(s) from batch "${batchId}" via MCP`,
-          detail: {
-            newBatchId: result.batchId,
-            envName: result.envName,
-            totalAccounts: result.totalAccounts,
-            includeExpired,
-          },
-        });
-        return okText({ ok: true, ...result });
       }
 
       case "pilot_list_runs": {
@@ -2628,55 +2551,35 @@ export async function executeMcpTool(
           throw new Error(`Script not found: ${scriptId}`);
         }
         const action = requireString(args, "action");
-        const accountEnvId =
-          typeof args.accountEnvId === "string" && args.accountEnvId.trim()
-            ? args.accountEnvId.trim()
-            : undefined;
-        const includeAccountNamespaces = !accountEnvId && args.includeAccountNamespaces === true;
-        const baseNamespace = `script:${scriptId}`;
-        const targetNamespace = accountEnvId
-          ? `${baseNamespace}:env:${accountEnvId}`
-          : baseNamespace;
-        const envPrefix = `${baseNamespace}:env:`;
+        const targetNamespace = `script:${scriptId}`;
         const now = Date.now();
 
         if (action === "list") {
           const keyPrefix = typeof args.prefix === "string" ? args.prefix : "";
-          const namespaces = includeAccountNamespaces
-            ? ctx.kvRepo.listNamespacesByPrefix(baseNamespace)
-            : [targetNamespace];
           const entries: Array<{
             namespace: string;
-            accountEnvId?: string;
             key: string;
             value: unknown;
             expiresAt?: number;
           }> = [];
-          for (const ns of namespaces) {
-            const rawMap = ctx.kvRepo.listByNamespace(ns);
-            const nsAccountEnvId = ns.startsWith(envPrefix)
-              ? ns.slice(envPrefix.length)
-              : undefined;
-            for (const [k, raw] of Object.entries(rawMap)) {
-              if (keyPrefix && !k.startsWith(keyPrefix)) continue;
-              const unwrapped = unwrapTtlValue(raw, now);
-              if (unwrapped.expired) {
-                ctx.kvRepo.delete(ns, k);
-                continue;
-              }
-              entries.push({
-                namespace: ns,
-                ...(nsAccountEnvId ? { accountEnvId: nsAccountEnvId } : {}),
-                key: k,
-                value: unwrapped.value,
-                ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
-              });
+          const rawMap = ctx.kvRepo.listByNamespace(targetNamespace);
+          for (const [k, raw] of Object.entries(rawMap)) {
+            if (keyPrefix && !k.startsWith(keyPrefix)) continue;
+            const unwrapped = unwrapTtlValue(raw, now);
+            if (unwrapped.expired) {
+              ctx.kvRepo.delete(targetNamespace, k);
+              continue;
             }
+            entries.push({
+              namespace: targetNamespace,
+              key: k,
+              value: unwrapped.value,
+              ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
+            });
           }
           return okText({
             scriptId,
             namespace: targetNamespace,
-            includeAccountNamespaces,
             count: entries.length,
             entries,
           });
@@ -2725,9 +2628,7 @@ export async function executeMcpTool(
         }
 
         if (action === "clear") {
-          const cleared = includeAccountNamespaces
-            ? ctx.kvRepo.deleteByNamespacePrefix(baseNamespace)
-            : ctx.kvRepo.deleteByNamespace(targetNamespace);
+          const cleared = ctx.kvRepo.deleteByNamespace(targetNamespace);
           recordMcpAudit(ctx, req, {
             toolName: name,
             category: "script",
@@ -2735,13 +2636,12 @@ export async function executeMcpTool(
             resourceType: "script",
             resourceId: scriptId,
             summary: `Cleared ${cleared} store entries for script "${scriptId}" via MCP`,
-            detail: { namespace: targetNamespace, includeAccountNamespaces, cleared },
+            detail: { namespace: targetNamespace, cleared },
           });
           return okText({
             ok: true,
             scriptId,
             namespace: targetNamespace,
-            includeAccountNamespaces,
             cleared,
           });
         }
@@ -2878,7 +2778,6 @@ export async function executeMcpTool(
             ? { description: args.description.trim() }
             : {}),
           ...(envName ? { envName } : {}),
-          ...(typeof args.useAccountEnv === "boolean" ? { useAccountEnv: args.useAccountEnv } : {}),
           ...(impersonate !== undefined ? { impersonate } : {}),
         });
         const warnings = existingConflict

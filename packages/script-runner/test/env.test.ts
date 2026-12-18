@@ -30,7 +30,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       entry: "index.ts",
       platforms: ["headless"],
       permissions: ["env.read", "env.status"],
-      allowedEnv: ["MY_COOKIE"],
+      envAllowlist: ["MY_COOKIE"],
     };
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const installed = await installer.installZip(
@@ -109,7 +109,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
 
   it("enforces least-privilege env allowlist: blocks reading or marking undeclared env vars", async () => {
     const { parseManifest } = await import("../src/manifest.js");
-    // Manifest requesting env.read without accountEnv or allowedEnv is rejected at install/parse time
+    // Manifest requesting env.read without envAllowlist is rejected at install/parse time
     expect(() =>
       parseManifest({
         id: "acme.missing-allowlist",
@@ -118,13 +118,13 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
         entry: "index.ts",
         permissions: ["env.read"],
       }),
-    ).toThrow(/accountEnv.*allowedEnv|allowedEnv/i);
+    ).toThrow(/declare 'envAllowlist'/i);
 
     const gateway = new CapabilityGateway({
       manifest: {
         id: "acme.scoped-env",
         permissions: ["env.read", "env.status"],
-        accountEnv: "MY_COOKIE",
+        envAllowlist: ["MY_COOKIE"],
       },
       env: new InMemoryEnvHandle([
         { id: "e1", name: "MY_COOKIE", value: "allowed_secret_1" },
@@ -172,7 +172,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       manifest: {
         id: "acme.no-resolver",
         permissions: ["env.read", "env.status"],
-        allowedEnv: ["MY_COOKIE"],
+        envAllowlist: ["MY_COOKIE"],
       },
       env: {
         get: async () => undefined,
@@ -193,7 +193,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       manifest: {
         id: "acme.unknown-id",
         permissions: ["env.read", "env.status"],
-        allowedEnv: ["MY_COOKIE"],
+        envAllowlist: ["MY_COOKIE"],
       },
       env: new InMemoryEnvHandle([{ id: "e1", name: "MY_COOKIE", value: "sec_1" }]),
     });
@@ -207,7 +207,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     expect(r2.error?.code).toBe("PERMISSION_DENIED");
   });
 
-  it("supports ctx.env.set and ctx.env.setCurrent with env.write, resets status, and redacts written secrets", async () => {
+  it("supports ctx.env.set with env.write, resets status, and redacts written secrets", async () => {
     const manifest: ScriptManifest = {
       id: "acme.env-writeback",
       name: "Env Writeback",
@@ -215,8 +215,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       entry: "index.ts",
       platforms: ["headless"],
       permissions: ["env.read", "env.write"],
-      accountEnv: "APP_COOKIE",
-      allowedEnv: ["EXTRA_TOKEN"],
+      envAllowlist: ["APP_COOKIE", "EXTRA_TOKEN"],
     };
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const installed = await installer.installZip(
@@ -229,7 +228,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
             async run(ctx) {
               const newCookie = "fresh_cookie_secret_987654";
               const newToken = "fresh_extra_token_112233";
-              const updated = await ctx.env.setCurrent(newCookie);
+              const updated = await ctx.env.set("APP_COOKIE", newCookie, { id: "acc-1" });
               const extra = await ctx.env.set("EXTRA_TOKEN", newToken, { remark: "Auto" });
               ctx.log.info("Wrote secrets: " + newCookie + " and " + newToken, {
                 cookie: newCookie,
@@ -243,19 +242,16 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       ]),
     );
 
-    const envHandle = new InMemoryEnvHandle(
-      [
-        {
-          id: "acc-1",
-          name: "APP_COOKIE",
-          value: "stale_cookie_000",
-          remark: "Main",
-          status: "expired",
-          statusMessage: "401 expired",
-        },
-      ],
-      { scopedEnvId: "acc-1" },
-    );
+    const envHandle = new InMemoryEnvHandle([
+      {
+        id: "acc-1",
+        name: "APP_COOKIE",
+        value: "stale_cookie_000",
+        remark: "Main",
+        status: "expired",
+        statusMessage: "401 expired",
+      },
+    ]);
 
     const gateway = new CapabilityGateway({
       manifest: installed.manifest,
@@ -303,17 +299,15 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
         entry: "index.ts",
         permissions: ["env.write"],
       }),
-    ).toThrow(/accountEnv.*allowedEnv|allowedEnv/i);
+    ).toThrow(/declare 'envAllowlist'/i);
 
     const readOnlyGateway = new CapabilityGateway({
       manifest: {
         id: "acme.ro-env",
         permissions: ["env.read", "env.status"],
-        allowedEnv: ["MY_COOKIE"],
+        envAllowlist: ["MY_COOKIE"],
       },
-      env: new InMemoryEnvHandle([{ id: "e1", name: "MY_COOKIE", value: "old_val" }], {
-        scopedEnvId: "e1",
-      }),
+      env: new InMemoryEnvHandle([{ id: "e1", name: "MY_COOKIE", value: "old_val" }]),
     });
     const noPermSet = await readOnlyGateway.handleRequest({
       id: "1",
@@ -323,26 +317,15 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     expect(noPermSet.ok).toBe(false);
     expect(noPermSet.error?.code).toBe("PERMISSION_DENIED");
 
-    const noPermSetCurrent = await readOnlyGateway.handleRequest({
-      id: "2",
-      method: "env.setCurrent",
-      params: { value: "new_val" },
-    });
-    expect(noPermSetCurrent.ok).toBe(false);
-    expect(noPermSetCurrent.error?.code).toBe("PERMISSION_DENIED");
-
-    const envHandle = new InMemoryEnvHandle(
-      [
-        { id: "e1", name: "MY_COOKIE", value: "old_val" },
-        { id: "e2", name: "OTHER_SECRET", value: "other_val" },
-      ],
-      { scopedEnvId: "e2" },
-    );
+    const envHandle = new InMemoryEnvHandle([
+      { id: "e1", name: "MY_COOKIE", value: "old_val" },
+      { id: "e2", name: "OTHER_SECRET", value: "other_val" },
+    ]);
     const writeGateway = new CapabilityGateway({
       manifest: {
         id: "acme.rw-env",
         permissions: ["env.read", "env.write"],
-        allowedEnv: ["MY_COOKIE"],
+        envAllowlist: ["MY_COOKIE"],
       },
       env: envHandle,
     });
@@ -362,14 +345,6 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     });
     expect(crossNameId.ok).toBe(false);
     expect(crossNameId.error?.code).toBe("PERMISSION_DENIED");
-
-    const undeclaredCurrent = await writeGateway.handleRequest({
-      id: "5",
-      method: "env.setCurrent",
-      params: { value: "hacked" },
-    });
-    expect(undeclaredCurrent.ok).toBe(false);
-    expect(undeclaredCurrent.error?.code).toBe("PERMISSION_DENIED");
 
     const emptyVal = await writeGateway.handleRequest({
       id: "6",

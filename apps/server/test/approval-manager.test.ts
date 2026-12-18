@@ -1043,8 +1043,14 @@ describe("ApprovalManager", () => {
         req.socket = { remoteAddress: "127.0.0.1" } as IncomingMessage["socket"];
         const resHeaders = new Map<string, string>();
         let chunks = "";
+        let statusCode = 200;
         const res = {
-          statusCode: 200,
+          get statusCode() {
+            return statusCode;
+          },
+          set statusCode(code: number) {
+            statusCode = code;
+          },
           hasHeader(name: string) {
             return resHeaders.has(name.toLowerCase());
           },
@@ -1053,13 +1059,13 @@ describe("ApprovalManager", () => {
             return this;
           },
           writeHead(code: number) {
-            this.statusCode = code;
+            statusCode = code;
             return this;
           },
           end(payload?: string | Buffer) {
             if (payload) chunks += payload.toString();
             resolve({
-              status: this.statusCode,
+              status: statusCode,
               json: chunks ? (JSON.parse(chunks) as Record<string, unknown>) : {},
             });
           },

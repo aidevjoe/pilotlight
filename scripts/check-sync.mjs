@@ -726,14 +726,6 @@ function checkI18nSync(issues) {
       }
     }
   }
-
-  // 3. 确保 apps/server/dist 中不存在已移除的旧版 i18n 构建产物
-  const staleServerI18n = path.join(pilotRoot, "apps/server/dist/i18n.js");
-  if (fs.existsSync(staleServerI18n)) {
-    issues.push(
-      "Stale legacy build artifact apps/server/dist/i18n.js found (remove stale dist/i18n.* files)",
-    );
-  }
 }
 
 /**

@@ -21,18 +21,6 @@ export interface RunHealthFailingScript {
   lastRunId: string;
 }
 
-export interface RunHealthFailedBatch {
-  batchId: string;
-  label: string;
-  startedAt: number;
-  totalAccounts: number;
-  successCount: number;
-  expiredCount: number;
-  blockedCount: number;
-  failedCount: number;
-  retryableCount: number;
-}
-
 export interface RunHealthAbnormalEnv {
   id: string;
   name: string;
@@ -55,11 +43,9 @@ export interface RunHealthReport {
     avgDurationMs: number;
     p95DurationMs: number;
     abnormalEnvCount: number;
-    failedBatchCount: number;
   };
   dailyTrend: RunHealthDailyPoint[];
   failingScripts: RunHealthFailingScript[];
-  failedBatches: RunHealthFailedBatch[];
   abnormalEnvs: RunHealthAbnormalEnv[];
 }
 
@@ -114,7 +100,6 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       lastRunId: string;
     }
   >();
-  const batchMap = new Map<string, RunHealthFailedBatch>();
 
   for (const run of runs) {
     const bucket = dailyMap.get(toLocalDateKey(run.startedAt));
@@ -157,35 +142,6 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       }
     }
     scriptStats.set(statKey, existing);
-
-    if (run.batchId) {
-      const b = batchMap.get(run.batchId) ?? {
-        batchId: run.batchId,
-        label: run.label.replace(/\s*(?:·\s*[^·]+|\[[^\]]+\])\s*$/, "").trim() || run.label,
-        startedAt: run.startedAt,
-        totalAccounts: 0,
-        successCount: 0,
-        expiredCount: 0,
-        blockedCount: 0,
-        failedCount: 0,
-        retryableCount: 0,
-      };
-      if (run.startedAt < b.startedAt) b.startedAt = run.startedAt;
-      b.totalAccounts += 1;
-      const outcome = run.account?.accountOutcome;
-      if (outcome === "expired") {
-        b.expiredCount += 1;
-      } else if (outcome === "blocked") {
-        b.blockedCount += 1;
-        b.retryableCount += 1;
-      } else if (outcome === "failed" || (!outcome && run.status === "failed")) {
-        b.failedCount += 1;
-        b.retryableCount += 1;
-      } else if (outcome === "success" || run.status === "success") {
-        b.successCount += 1;
-      }
-      batchMap.set(run.batchId, b);
-    }
   }
 
   durations.sort((a, b) => a - b);
@@ -221,11 +177,6 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       };
     });
 
-  const allFailedBatches = Array.from(batchMap.values())
-    .filter((b) => b.failedCount > 0 || b.blockedCount > 0 || b.expiredCount > 0)
-    .sort((a, b) => b.startedAt - a.startedAt);
-  const failedBatches = allFailedBatches.slice(0, 6);
-
   const allAbnormalEnvs = ctx.envRepo
     .list({ enabled: true })
     .filter(
@@ -254,11 +205,9 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       avgDurationMs,
       p95DurationMs,
       abnormalEnvCount: allAbnormalEnvs.length,
-      failedBatchCount: allFailedBatches.length,
     },
     dailyTrend,
     failingScripts,
-    failedBatches,
     abnormalEnvs,
   };
 }

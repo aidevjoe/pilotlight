@@ -12,7 +12,7 @@ import {
 import { type ControlPlaneInstance, startControlPlane } from "../src/index.js";
 import { EnvVarHandle } from "../src/scripts/session-device-handle.js";
 
-describe("script-level envBindings (storage, runtime, API, fan-out, backup)", () => {
+describe("script-level envBindings (storage, runtime, API, backup)", () => {
   let inst: ControlPlaneInstance | null = null;
   let tmpDir: string | null = null;
 
@@ -58,7 +58,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
       version: installed.version,
       runtime: "L2-subprocess",
       sourceCode: code,
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: installed.id },
       enabled: true,
     });
     srv.context.scriptVersionRepo.upsertVersion({
@@ -103,7 +103,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
         entry: "index.ts",
         platforms: ["headless"],
         permissions: ["env.read"],
-        allowedEnv: ["DIRECT_KEY", "API_TOKEN", "UNSET_KEY"],
+        envAllowlist: ["DIRECT_KEY", "API_TOKEN", "UNSET_KEY"],
       },
       `export default { run() { return { ok: true }; } };`,
     );
@@ -252,7 +252,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
         entry: "index.ts",
         platforms: ["headless"],
         permissions: ["env.read", "env.status", "env.write"],
-        allowedEnv: ["SCRIPT_TOKEN"],
+        envAllowlist: ["SCRIPT_TOKEN"],
       },
       `import { defineScript } from "@pilot/script-sdk";
       export default defineScript({
@@ -305,97 +305,6 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
     expect(updatedSecond?.status).toBe("active");
   });
 
-  it("fans out across bound accountEnv entries for both targetName and targetEnvId", async () => {
-    const { inst: srv } = await bootServer();
-
-    const acc1 = srv.context.envRepo.create({
-      name: "SHARED_ACCOUNTS",
-      value: "cookie_a=1",
-      remark: "User A",
-    });
-    const acc2 = srv.context.envRepo.create({
-      name: "SHARED_ACCOUNTS",
-      value: "cookie_b=2",
-      remark: "User B",
-    });
-
-    await installHeadlessScript(
-      srv,
-      {
-        id: "acme.fanout-bound",
-        name: "Bound Fanout Job",
-        version: "1.0.0",
-        entry: "index.ts",
-        platforms: ["headless"],
-        permissions: ["env.read", "env.status"],
-        accountEnv: "APP_ACCOUNT",
-        allowedEnv: ["APP_ACCOUNT"],
-      },
-      `import { defineScript } from "@pilot/script-sdk";
-      export default defineScript({
-        async run(ctx) {
-          const val = await ctx.env.get("APP_ACCOUNT");
-          const tag = val === "cookie_a=1" ? "A" : val === "cookie_b=2" ? "B" : "unknown";
-          return {
-            ok: true,
-            output: {
-              matchedTag: tag,
-              currentId: ctx.run.account?.envId ?? null,
-            },
-          };
-        },
-      });`,
-    );
-
-    // 1. Bind by targetName -> fans out to both acc1 and acc2
-    srv.context.scriptMetaRepo.setEnvBindings("acme.fanout-bound", {
-      APP_ACCOUNT: { targetName: "SHARED_ACCOUNTS" },
-    });
-
-    const batch = await srv.context.runManager.startFanOutQueueRun({
-      targetKind: "headless",
-      steps: [{ activityId: "script:acme.fanout-bound" }],
-      label: "Bound Fanout Job",
-      envName: "APP_ACCOUNT",
-      accountRun: { concurrency: 2 },
-    });
-    expect(batch.totalAccounts).toBe(2);
-    expect(batch.batchId).toBeTruthy();
-    for (const run of batch.items) {
-      await srv.context.runManager.waitForRun(run.runId);
-    }
-    const batchRuns = srv.context.runRepo.listRuns({ batchId: batch.batchId, limit: 10 });
-    expect(batchRuns).toHaveLength(2);
-    expect(batchRuns.every((r) => r.status === "success")).toBe(true);
-    const tags = batchRuns.map((r) => r.output?.matchedTag).sort();
-    expect(tags).toEqual(["A", "B"]);
-
-    // 2. Bind by targetEnvId -> fans out only to acc2
-    srv.context.scriptMetaRepo.setEnvBindings("acme.fanout-bound", {
-      APP_ACCOUNT: { targetName: "SHARED_ACCOUNTS", targetEnvId: acc2.id },
-    });
-    const single = await srv.context.runManager.startFanOutQueueRun({
-      targetKind: "headless",
-      steps: [{ activityId: "script:acme.fanout-bound" }],
-      label: "Bound Fanout Single",
-      envName: "APP_ACCOUNT",
-    });
-    expect(single.totalAccounts).toBe(1);
-    expect(single.items).toHaveLength(1);
-    const firstRunId = single.items[0]?.runId;
-    expect(firstRunId).toBeTruthy();
-    if (firstRunId) {
-      await srv.context.runManager.waitForRun(firstRunId);
-      const singleRun = srv.context.runRepo.getRun(firstRunId);
-      expect(singleRun?.status).toBe("success");
-      expect(singleRun?.output).toMatchObject({
-        matchedTag: "B",
-        currentId: acc2.id,
-      });
-    }
-    expect(acc1.id).not.toBe(acc2.id);
-  });
-
   it("exports and restores script envBindings in config backup ZIP including remark fallback", async () => {
     const { inst: srv } = await bootServer();
 
@@ -414,7 +323,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
         entry: "index.ts",
         platforms: ["headless"],
         permissions: ["env.read"],
-        allowedEnv: ["SLOT_A", "SLOT_B"],
+        envAllowlist: ["SLOT_A", "SLOT_B"],
       },
       `export default { run() { return { ok: true }; } };`,
     );
@@ -480,7 +389,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
         entry: "index.ts",
         platforms: ["headless"],
         permissions: ["env.read", "env.status"],
-        allowedEnv: ["API_TOKEN"],
+        envAllowlist: ["API_TOKEN"],
       },
       `export default { run() { return { ok: true }; } };`,
     );
@@ -514,7 +423,7 @@ describe("script-level envBindings (storage, runtime, API, fan-out, backup)", ()
     expect(identityBody.envBindings).toEqual({});
 
     // 4. EnvVarHandle.getNameById blocks unmapped physical entry with same name when slot is remapped
-    const handle = new EnvVarHandle(srv.context.envRepo, "live", undefined, undefined, undefined, {
+    const handle = new EnvVarHandle(srv.context.envRepo, "live", undefined, undefined, {
       API_TOKEN: { targetName: "SHARED_TOKEN", targetEnvId: boundRec.id },
     });
     expect(await handle.getNameById(boundRec.id)).toBe("API_TOKEN");

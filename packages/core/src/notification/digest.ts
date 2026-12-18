@@ -135,8 +135,7 @@ function formatRunOutputSnippet(run: RunRecord, maxPairs = 4): string | undefine
     }
   }
   if (parts.length === 0) return undefined;
-  const accountTag = run.account?.remark?.trim() || run.account?.envId?.slice(0, 8);
-  return accountTag ? `[${accountTag}] ${parts.join(", ")}` : parts.join(", ");
+  return parts.join(", ");
 }
 
 function cleanFailureReason(run: RunRecord, rawReason: string): string {
@@ -174,16 +173,6 @@ function extractFailureReason(run: RunRecord, locale: AppLocale): string {
     }
   }
   return t(locale, "notify.digest.defaultError");
-}
-
-function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
-  const remark = run.account?.remark?.trim();
-  if (!remark) {
-    return rawLabel;
-  }
-  const escaped = remark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const stripped = rawLabel.replace(new RegExp(`\\s*·\\s*${escaped}$`), "").trim();
-  return stripped || rawLabel;
 }
 
 function formatScriptStatusText(s: DailyDigestScriptSummary, locale: AppLocale): string {
@@ -247,19 +236,17 @@ export function buildDailyDigestReport(
     else if (run.status === "stopped") stoppedCount += 1;
     else runningCount += 1;
 
-    // 仅在多账号扇出记录上剥离对应的 " · 账号备注" 后缀，避免误删多入口脚本的 " · 入口名"
-    const rawLabel = run.label || run.scriptId || run.runId;
-    const cleanLabel = stripFanoutAccountSuffix(rawLabel, run);
+    const label = run.label || run.scriptId || run.runId;
     const key = run.scriptId
       ? run.entryId
         ? `${run.scriptId}:${run.entryId}`
         : run.scriptId
-      : cleanLabel;
+      : label;
     let group = byScript.get(key);
     if (!group) {
       group = {
         key,
-        label: cleanLabel,
+        label,
         total: 0,
         success: 0,
         failed: 0,

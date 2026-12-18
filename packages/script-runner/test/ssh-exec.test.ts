@@ -100,7 +100,7 @@ describe("@pilot/script-runner CapabilityGateway ctx.ssh", () => {
       manifest: {
         id: "acme.deploy",
         permissions: ["ssh.exec", "env.read"],
-        allowedEnv: ["DEPLOY_TOKEN"],
+        envAllowlist: ["DEPLOY_TOKEN"],
       },
       scriptId: "acme.deploy",
       env: envHandle,

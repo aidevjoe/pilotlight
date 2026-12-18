@@ -5,7 +5,6 @@ import {
   type TargetKind,
 } from "@pilot/contracts";
 import { createMessageCatalog } from "@pilot/core";
-import type { RunAccountMeta } from "@pilot/storage";
 
 export { normalizeAppLocale };
 
@@ -16,21 +15,18 @@ const t = createMessageCatalog({
     "notify.run.patrolManyItems": "{first} +{rest} more",
     "notify.run.headlessQueueLabel": "Headless queue ({count} item(s))",
     "notify.run.deviceQueueLabel": "Task queue ({count} item(s))",
-    "notify.run.retryBatchLabel": "{label} (Retry)",
     "notify.run.durationHours": "{hours}h {minutes}m {seconds}s",
     "notify.run.durationMinutesSeconds": "{minutes}m {seconds}s",
     "notify.run.durationMinutes": "{minutes}m",
     "notify.run.headlessName": "Headless Pool",
     "notify.run.targetHeadlessLine": "Target: {name}",
     "notify.run.targetDeviceLine": "Device: {name}{addrSuffix}",
-    "notify.run.accountLine": "Account: {label}",
     "notify.run.connHintWithAddr":
       "Hint: Device connection error (current address {addr}); device may be powered off, offline, or wireless ADB port changed",
     "notify.run.connHintNoAddr":
       "Hint: Device connection error; check device power, network, or wireless ADB status",
     "notify.run.snapshotCaptured": "Failure snapshot: captured",
     "notify.run.runIdLine": "Run ID: {runId}",
-    "notify.run.batchIdLine": "Batch ID: {batchId}",
     "notify.run.durationLine": "Duration: {duration}{retryPart}",
     "notify.run.outputLine": "Output: {output}",
     "notify.run.resultLine": "Result: {result}",
@@ -43,15 +39,6 @@ const t = createMessageCatalog({
     "notify.run.queueFinishedTitle": "[{target}] Run finished: {label}",
     "notify.run.queueFinishedProgress":
       "Progress: {ok}/{total} steps completed · Duration: {duration}",
-    "notify.run.batchFailedTitle": "[{target}] Multi-account batch issues: {label}",
-    "notify.run.batchFailedSummary":
-      "Summary: {total} accounts (ok {ok}, expired {expired}, blocked {blocked}, failed {failed})",
-    "notify.run.batchExpiredLine": "Expired: {names}",
-    "notify.run.batchBlockedLine": "Blocked: {names}",
-    "notify.run.batchFailedLine": "Failed: {names}",
-    "notify.run.listJoiner": ", ",
-    "notify.run.batchFinishedTitle": "[{target}] Multi-account batch finished: {label}",
-    "notify.run.batchFinishedSummary": "Summary: all {total} accounts succeeded",
     "notify.run.patrolStepFailedTitle": "[{target}] Patrol failed: {stepLabel}",
     "notify.run.patrolStepLine": "Patrol: {label} · Item {index}/{total}",
     "notify.run.patrolFinishedTitle": "[{target}] Patrol finished: {label}",
@@ -77,20 +64,17 @@ const t = createMessageCatalog({
     "notify.run.patrolManyItems": "{first} 及另外 {rest} 项",
     "notify.run.headlessQueueLabel": "无设备队列（{count} 项）",
     "notify.run.deviceQueueLabel": "任务队列（{count} 项）",
-    "notify.run.retryBatchLabel": "{label} (重试)",
     "notify.run.durationHours": "{hours}小时{minutes}分{seconds}秒",
     "notify.run.durationMinutesSeconds": "{minutes}分{seconds}秒",
     "notify.run.durationMinutes": "{minutes}分",
     "notify.run.headlessName": "无设备池",
     "notify.run.targetHeadlessLine": "运行目标：{name}",
     "notify.run.targetDeviceLine": "设备：{name}{addrSuffix}",
-    "notify.run.accountLine": "账号：{label}",
     "notify.run.connHintWithAddr":
       "提示：设备连接异常（当前登记地址 {addr}），可能因设备关机、断网或无线调试端口变更导致",
     "notify.run.connHintNoAddr": "提示：设备连接异常，请检查设备电源、网络或无线调试连接状态",
     "notify.run.snapshotCaptured": "现场快照：已自动保存",
     "notify.run.runIdLine": "运行 ID：{runId}",
-    "notify.run.batchIdLine": "批次 ID：{batchId}",
     "notify.run.durationLine": "耗时：{duration}{retryPart}",
     "notify.run.outputLine": "输出：{output}",
     "notify.run.resultLine": "结果：{result}",
@@ -102,15 +86,6 @@ const t = createMessageCatalog({
     "notify.run.queueTaskLine": "任务：{label}{progressPart}",
     "notify.run.queueFinishedTitle": "[{target}] 任务完成：{label}",
     "notify.run.queueFinishedProgress": "进度：已完成 {ok}/{total} 步 · 耗时：{duration}",
-    "notify.run.batchFailedTitle": "[{target}] 多账号批次异常：{label}",
-    "notify.run.batchFailedSummary":
-      "汇总：共 {total} 个账号（成功 {ok}，过期 {expired}，受阻 {blocked}，失败 {failed}）",
-    "notify.run.batchExpiredLine": "已过期：{names}",
-    "notify.run.batchBlockedLine": "受阻：{names}",
-    "notify.run.batchFailedLine": "失败：{names}",
-    "notify.run.listJoiner": "、",
-    "notify.run.batchFinishedTitle": "[{target}] 多账号批次完成：{label}",
-    "notify.run.batchFinishedSummary": "汇总：共 {total} 个账号全部成功",
     "notify.run.patrolStepFailedTitle": "[{target}] 巡检失败：{stepLabel}",
     "notify.run.patrolStepLine": "巡检：{label} · 项 {index}/{total}",
     "notify.run.patrolFinishedTitle": "[{target}] 巡检完成：{label}",
@@ -223,14 +198,6 @@ export function formatDefaultQueueLabel(
     : t(loc, "notify.run.deviceQueueLabel", { count });
 }
 
-export function stripRetryBatchSuffix(label: string): string {
-  return label.replace(/\s*\((?:重试|Retry)\)$/i, "").trim();
-}
-
-export function formatRetryBatchLabel(baseLabel: string, locale?: AppLocale): string {
-  return t(normalizeAppLocale(locale), "notify.run.retryBatchLabel", { label: baseLabel });
-}
-
 export function formatNotificationDuration(durationMs: number, locale?: AppLocale): string {
   const loc = normalizeAppLocale(locale);
   const safeMs = Math.max(0, Math.round(durationMs));
@@ -276,15 +243,6 @@ function formatTargetLine(target: NotificationTargetInfo, locale: AppLocale): st
   return t(locale, "notify.run.targetDeviceLine", { name: displayName, addrSuffix });
 }
 
-function formatAccountLine(
-  account: Pick<RunAccountMeta, "envName" | "remark"> | undefined,
-  locale: AppLocale,
-): string | undefined {
-  if (!account) return undefined;
-  const label = account.remark ? `${account.remark} (${account.envName})` : account.envName;
-  return t(locale, "notify.run.accountLine", { label });
-}
-
 function formatConnectionHint(
   errorText: string,
   target: NotificationTargetInfo,
@@ -326,7 +284,6 @@ export function buildQueueStepFailedNotification(input: {
   errorText: string;
   hasFailureSnapshot?: boolean;
   output?: Record<string, unknown>;
-  account?: RunAccountMeta;
   ts?: number;
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
@@ -354,8 +311,6 @@ export function buildQueueStepFailedNotification(input: {
     formatTargetLine(target, loc),
     t(loc, "notify.run.queueTaskLine", { label: input.runLabel, progressPart }),
   ];
-  const accountLine = formatAccountLine(input.account, loc);
-  if (accountLine) lines.push(accountLine);
   lines.push(t(loc, "notify.run.durationLine", { duration, retryPart }));
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
@@ -402,16 +357,6 @@ export function buildQueueStepFailedNotification(input: {
         scriptId: input.scriptId,
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
-      ...(input.account
-        ? {
-            account: {
-              envId: input.account.envId,
-              envName: input.account.envName,
-              remark: input.account.remark ?? "",
-              outcome: "failed",
-            },
-          }
-        : {}),
     },
     ts: input.ts ?? Date.now(),
   };
@@ -429,7 +374,6 @@ export function buildQueueFinishedNotification(input: {
   scriptId?: string;
   entryId?: string;
   output?: Record<string, unknown>;
-  account?: RunAccountMeta;
   ts?: number;
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
@@ -444,8 +388,6 @@ export function buildQueueFinishedNotification(input: {
       duration,
     }),
   ];
-  const accountLine = formatAccountLine(input.account, loc);
-  if (accountLine) lines.push(accountLine);
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
     lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
@@ -475,127 +417,6 @@ export function buildQueueFinishedNotification(input: {
         durationMs: input.durationMs,
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
-      },
-      ...(input.account
-        ? {
-            account: {
-              envId: input.account.envId,
-              envName: input.account.envName,
-              remark: input.account.remark ?? "",
-              outcome: input.account.accountOutcome ?? "success",
-            },
-          }
-        : {}),
-    },
-    ts: input.ts ?? Date.now(),
-  };
-}
-
-export function buildBatchFailedNotification(input: {
-  locale: AppLocale;
-  target: NotificationTargetInfo;
-  batchId: string;
-  envName: string;
-  runId?: string;
-  label: string;
-  totalAccounts: number;
-  successCount: number;
-  expiredRemarks: string[];
-  blockedRemarks: string[];
-  failedRemarks: string[];
-  batchOutput: Record<string, unknown>;
-  ts?: number;
-}): NotificationEvent {
-  const loc = normalizeAppLocale(input.locale);
-  const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
-  const joiner = t(loc, "notify.run.listJoiner");
-  const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.batchFailedSummary", {
-      total: input.totalAccounts,
-      ok: input.successCount,
-      expired: input.expiredRemarks.length,
-      blocked: input.blockedRemarks.length,
-      failed: input.failedRemarks.length,
-    }),
-  ];
-  if (input.expiredRemarks.length > 0) {
-    lines.push(t(loc, "notify.run.batchExpiredLine", { names: input.expiredRemarks.join(joiner) }));
-  }
-  if (input.blockedRemarks.length > 0) {
-    lines.push(t(loc, "notify.run.batchBlockedLine", { names: input.blockedRemarks.join(joiner) }));
-  }
-  if (input.failedRemarks.length > 0) {
-    lines.push(t(loc, "notify.run.batchFailedLine", { names: input.failedRemarks.join(joiner) }));
-  }
-  lines.push(t(loc, "notify.run.batchIdLine", { batchId: input.batchId }));
-
-  return {
-    title: t(loc, "notify.run.batchFailedTitle", { target: targetName, label: input.label }),
-    body: lines.join("\n"),
-    severity: input.failedRemarks.length > 0 || input.expiredRemarks.length > 0 ? "error" : "warn",
-    targetKind: target.kind,
-    targetId: target.id,
-    runId: input.runId,
-    actionUrl: `/#/history/${encodeURIComponent(input.batchId)}`,
-    dedupKey: `fanout.batch:${input.batchId}`,
-    metadata: {
-      eventType: "run.failed",
-      batchId: input.batchId,
-      envName: input.envName,
-      target: buildTargetMetadata(target, loc),
-      output: input.batchOutput,
-      run: {
-        id: input.runId ?? input.batchId,
-        label: input.label,
-        status: "failed",
-      },
-    },
-    ts: input.ts ?? Date.now(),
-  };
-}
-
-export function buildBatchFinishedNotification(input: {
-  locale: AppLocale;
-  target: NotificationTargetInfo;
-  batchId: string;
-  envName: string;
-  runId?: string;
-  label: string;
-  totalAccounts: number;
-  accountDetails: string[];
-  batchOutput: Record<string, unknown>;
-  ts?: number;
-}): NotificationEvent {
-  const loc = normalizeAppLocale(input.locale);
-  const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
-  const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.batchFinishedSummary", { total: input.totalAccounts }),
-    ...input.accountDetails,
-    t(loc, "notify.run.batchIdLine", { batchId: input.batchId }),
-  ];
-  return {
-    title: t(loc, "notify.run.batchFinishedTitle", { target: targetName, label: input.label }),
-    body: lines.join("\n"),
-    severity: "info",
-    targetKind: target.kind,
-    targetId: target.id,
-    runId: input.runId,
-    actionUrl: `/#/history/${encodeURIComponent(input.batchId)}`,
-    dedupKey: `fanout.batch.finished:${input.batchId}`,
-    metadata: {
-      eventType: "run.finished",
-      batchId: input.batchId,
-      envName: input.envName,
-      target: buildTargetMetadata(target, loc),
-      output: input.batchOutput,
-      run: {
-        id: input.runId ?? input.batchId,
-        label: input.label,
-        status: "success",
       },
     },
     ts: input.ts ?? Date.now(),

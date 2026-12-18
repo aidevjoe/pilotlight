@@ -38,10 +38,15 @@ function mapRow(row: RawRow): ScriptVersionRow {
   };
 }
 
+export type ScriptVersionUpsertInput = Omit<ScriptVersionRow, "manifest"> & {
+  manifest: object;
+};
+
 export class ScriptVersionRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
-  upsertVersion(input: ScriptVersionRow): ScriptVersionRow {
+  upsertVersion(input: ScriptVersionUpsertInput): ScriptVersionRow {
+    const manifestRecord = input.manifest as Record<string, unknown>;
     return this.db.withTransaction(() => {
       if (input.isActive) {
         this.db.raw
@@ -66,7 +71,7 @@ export class ScriptVersionRepository {
         .run(
           input.scriptId,
           input.version,
-          JSON.stringify(input.manifest),
+          JSON.stringify(manifestRecord),
           input.installDir,
           input.bundlePath,
           input.packageSha256,
@@ -74,7 +79,7 @@ export class ScriptVersionRepository {
           input.isActive ? 1 : 0,
           input.installedAt,
         );
-      return input;
+      return { ...input, manifest: manifestRecord };
     }, "IMMEDIATE");
   }
 

@@ -203,7 +203,7 @@ describe("@pilot/server /api/ssh/profiles & ServerSshHandle", () => {
     const makeHelpers = () => {
       const secrets = new Set<string>();
       return {
-        registerSecret: (s: string) => {
+        registerSecret: (s: string | undefined) => {
           if (s) secrets.add(s);
         },
         redactText: (text: string) => {

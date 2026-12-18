@@ -18,6 +18,7 @@ export interface StoredScriptManifest {
   version: string;
   minPilotVersion?: string;
   entry: string;
+  platforms?: Array<"android" | "ios" | "headless">;
   permissions: ScriptPermission[];
   timeoutMs?: number;
   description?: string;

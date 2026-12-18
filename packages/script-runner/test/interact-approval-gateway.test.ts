@@ -15,7 +15,7 @@ describe("CapabilityGateway interact approvals", () => {
       manifest: {
         id: "demo.approval",
         permissions: ["notify.send", "env.read"],
-        allowedEnv: ["API_TOKEN"],
+        envAllowlist: ["API_TOKEN"],
       },
       env,
       interact,
@@ -130,7 +130,7 @@ describe("CapabilityGateway interact approvals", () => {
       manifest: {
         id: "demo.attachments",
         permissions: ["notify.send", "env.read"],
-        allowedEnv: ["LOGIN_SECRET"],
+        envAllowlist: ["LOGIN_SECRET"],
       },
       env,
       interact,
@@ -242,7 +242,7 @@ describe("CapabilityGateway interact approvals", () => {
       manifest: {
         id: "demo.attachments.v2",
         permissions: ["notify.send", "env.read"],
-        allowedEnv: ["LINK_TOKEN"],
+        envAllowlist: ["LINK_TOKEN"],
       },
       env,
       interact,

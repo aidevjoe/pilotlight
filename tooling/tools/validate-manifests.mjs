@@ -119,21 +119,14 @@ for (const dir of dirs) {
   if (m.defaultInQueue !== undefined && typeof m.defaultInQueue !== "boolean") {
     fail(manifestPath, "defaultInQueue must be boolean");
   }
-  if (
-    m.accountEnv !== undefined &&
-    (typeof m.accountEnv !== "string" ||
-      !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(m.accountEnv.trim()))
-  ) {
-    fail(manifestPath, `Invalid environment variable name in accountEnv: "${String(m.accountEnv)}"`);
-  }
-  if (m.allowedEnv !== undefined) {
+  if (m.envAllowlist !== undefined) {
     if (
-      !Array.isArray(m.allowedEnv) ||
-      m.allowedEnv.some(
+      !Array.isArray(m.envAllowlist) ||
+      m.envAllowlist.some(
         (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
       )
     ) {
-      fail(manifestPath, "allowedEnv must be an array of valid environment variable names");
+      fail(manifestPath, "envAllowlist must be an array of valid environment variable names");
     }
   }
   const needsEnvAllowlist =
@@ -141,19 +134,14 @@ for (const dir of dirs) {
     (m.permissions.includes("env.read") ||
       m.permissions.includes("env.status") ||
       m.permissions.includes("env.write"));
-  const hasAnyAllowedEnv =
-    (typeof m.accountEnv === "string" && m.accountEnv.trim().length > 0) ||
-    (Array.isArray(m.allowedEnv) && m.allowedEnv.length > 0) ||
+  const hasAnyEnv =
+    (Array.isArray(m.envAllowlist) && m.envAllowlist.length > 0) ||
     (Array.isArray(m.entries) &&
-      m.entries.some(
-        (e) =>
-          (typeof e?.accountEnv === "string" && e.accountEnv.trim().length > 0) ||
-          (Array.isArray(e?.allowedEnv) && e.allowedEnv.length > 0),
-      ));
-  if (needsEnvAllowlist && !hasAnyAllowedEnv) {
+      m.entries.some((e) => Array.isArray(e?.envAllowlist) && e.envAllowlist.length > 0));
+  if (needsEnvAllowlist && !hasAnyEnv) {
     fail(
       manifestPath,
-      "Declaring env.read, env.status, or env.write permission requires an accountEnv or allowedEnv allowlist",
+      "Declaring env.read, env.status, or env.write permission requires envAllowlist",
     );
   }
 
@@ -182,26 +170,16 @@ for (const dir of dirs) {
         if (item.triggerMode !== undefined && !VALID_MODES.has(item.triggerMode)) {
           fail(manifestPath, `entries[${idx}] has invalid triggerMode "${item.triggerMode}"`);
         }
-        if (
-          item.accountEnv !== undefined &&
-          (typeof item.accountEnv !== "string" ||
-            !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(item.accountEnv.trim()))
-        ) {
-          fail(
-            manifestPath,
-            `entries[${idx}] has invalid environment variable name in accountEnv: "${String(item.accountEnv)}"`,
-          );
-        }
-        if (item.allowedEnv !== undefined) {
+        if (item.envAllowlist !== undefined) {
           if (
-            !Array.isArray(item.allowedEnv) ||
-            item.allowedEnv.some(
+            !Array.isArray(item.envAllowlist) ||
+            item.envAllowlist.some(
               (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
             )
           ) {
             fail(
               manifestPath,
-              `entries[${idx}] allowedEnv must be an array of valid environment variable names`,
+              `entries[${idx}] envAllowlist must be an array of valid environment variable names`,
             );
           }
         }

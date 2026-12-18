@@ -22,7 +22,7 @@ describe("@pilot/server KV inspector & storage health APIs", () => {
     }
   });
 
-  it("supports grouped KV inspection, editing with TTL, and scoped/full deletion", async () => {
+  it("supports KV inspection, editing with TTL, and single-key/full deletion", async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pilot-kv-inspector-"));
     inst = await startControlPlane({
       dbPath: path.join(tmpDir, "pilot.sqlite"),
@@ -33,7 +33,7 @@ describe("@pilot/server KV inspector & storage health APIs", () => {
       port: 0,
       mode: "headless",
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
     const ctx = inst.context;
@@ -54,8 +54,7 @@ export default defineHeadlessScript({
           entry: "index.ts",
           platforms: ["headless"],
           permissions: ["kv.rw", "env.read"],
-          accountEnv: "DEMO_COOKIE",
-          allowedEnv: ["DEMO_COOKIE"],
+          envAllowlist: ["DEMO_COOKIE"],
         }),
       },
       { name: "index.ts", content: code },
@@ -63,93 +62,71 @@ export default defineHeadlessScript({
     const installed = await ctx.scriptInstaller.installZip(zip, { activate: true });
     syncInstalledVersionToRepos(ctx, installed, code, true);
 
-    const acc1 = ctx.envRepo.create({
-      name: "DEMO_COOKIE",
-      value: "sid=alpha",
-      remark: "Account Alpha",
-    });
-
-    // Seed an orphaned account KV entry and an expired TTL entry
-    ctx.kvRepo.set("script:demo.kv-script:env:deleted-env-id", "stale_cursor", {
+    // Seed an expired TTL entry
+    ctx.kvRepo.set("script:demo.kv-script", "stale_cursor", {
       __pilotTtl: 1,
       exp: Date.now() - 5_000,
       v: 42,
     });
 
-    // PUT shared key
-    const putShared = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`, {
+    // PUT plain key
+    const putPlain = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scope: "shared",
         key: "global_cursor",
         value: { page: 3 },
       }),
     });
-    expect(putShared.status).toBe(200);
+    expect(putPlain.status).toBe(200);
 
-    // PUT account-scoped key with TTL
-    const putAccount = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`, {
+    // PUT key with TTL
+    const putTtl = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scope: acc1.id,
         key: "cooldown",
         value: "waiting",
         ttlSec: 3600,
       }),
     });
-    expect(putAccount.status).toBe(200);
+    expect(putTtl.status).toBe(200);
 
-    // GET grouped KV payload
+    // GET flat KV payload
     const getRes = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`);
     expect(getRes.status).toBe(200);
     const payload = (await getRes.json()) as {
       scriptId: string;
       totalEntries: number;
       expiredCount: number;
-      scopes: Array<{
-        scopeId: string;
-        scopeType: string;
-        envRemark?: string;
-        orphaned?: boolean;
-        entries: Array<{ key: string; value: unknown; expired: boolean; expiresAt?: number }>;
-      }>;
-      availableAccounts: Array<{ envId: string; remark: string }>;
+      entries: Array<{ key: string; value: unknown; expired: boolean; expiresAt?: number }>;
     };
 
     expect(payload.scriptId).toBe("demo.kv-script");
     expect(payload.totalEntries).toBe(3);
     expect(payload.expiredCount).toBe(1);
-    expect(payload.availableAccounts).toHaveLength(1);
-    expect(payload.availableAccounts[0]?.envId).toBe(acc1.id);
 
-    const sharedScope = payload.scopes.find((s) => s.scopeId === "shared");
-    expect(sharedScope?.entries[0]?.key).toBe("global_cursor");
-    expect(sharedScope?.entries[0]?.value).toEqual({ page: 3 });
+    const cursorEntry = payload.entries.find((e) => e.key === "global_cursor");
+    expect(cursorEntry?.value).toEqual({ page: 3 });
 
-    const accScope = payload.scopes.find((s) => s.scopeId === acc1.id);
-    expect(accScope?.envRemark).toBe("Account Alpha");
-    expect(accScope?.entries[0]?.key).toBe("cooldown");
-    expect(accScope?.entries[0]?.value).toBe("waiting");
-    expect(accScope?.entries[0]?.expired).toBe(false);
-    expect(typeof accScope?.entries[0]?.expiresAt).toBe("number");
+    const cooldownEntry = payload.entries.find((e) => e.key === "cooldown");
+    expect(cooldownEntry?.value).toBe("waiting");
+    expect(cooldownEntry?.expired).toBe(false);
+    expect(typeof cooldownEntry?.expiresAt).toBe("number");
 
-    const orphanScope = payload.scopes.find((s) => s.scopeId === "deleted-env-id");
-    expect(orphanScope?.orphaned).toBe(true);
-    expect(orphanScope?.entries[0]?.expired).toBe(true);
-    expect(orphanScope?.entries[0]?.value).toBe(42);
+    const staleEntry = payload.entries.find((e) => e.key === "stale_cursor");
+    expect(staleEntry?.expired).toBe(true);
+    expect(staleEntry?.value).toBe(42);
 
     // DELETE single key
-    const delKey = await fetch(
-      `${baseUrl}/api/scripts/demo.kv-script/kv?scope=${encodeURIComponent(acc1.id)}&key=cooldown`,
-      { method: "DELETE" },
-    );
+    const delKey = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv?key=cooldown`, {
+      method: "DELETE",
+    });
     expect(delKey.status).toBe(200);
     expect(((await delKey.json()) as { deleted: number }).deleted).toBe(1);
 
     // DELETE all remaining keys
-    const delAll = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv?all=true`, {
+    const delAll = await fetch(`${baseUrl}/api/scripts/demo.kv-script/kv`, {
       method: "DELETE",
     });
     expect(delAll.status).toBe(200);
@@ -174,7 +151,7 @@ export default defineHeadlessScript({
       port: 0,
       mode: "headless",
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
     const ctx = inst.context;
@@ -208,9 +185,21 @@ export default defineHeadlessScript({
       scheduleType: "cron",
       targetKind: "headless",
       cronExpr: "0 9 * * *",
+      jitter: {
+        enabled: false,
+        mode: "off",
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
       catchup: false,
       catchupWindowSeconds: 0,
       overlap: "queue",
+      taskTimeoutSeconds: 0,
+      retryLimit: 0,
+      retryDelaySeconds: 0,
       steps: ["script:nonexistent.script"],
       targetIds: [],
       taskKinds: [],
@@ -222,9 +211,21 @@ export default defineHeadlessScript({
       scheduleType: "cron",
       targetKind: "headless",
       cronExpr: "0 10 * * *",
+      jitter: {
+        enabled: false,
+        mode: "off",
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
       catchup: false,
       catchupWindowSeconds: 0,
       overlap: "queue",
+      taskTimeoutSeconds: 0,
+      retryLimit: 0,
+      retryDelaySeconds: 0,
       steps: [],
       targetIds: [],
       taskKinds: [],

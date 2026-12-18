@@ -178,21 +178,19 @@ for (const dir of scriptDirs) {
   const downloadUrl = normalizedBaseUrl ? `${normalizedBaseUrl}/${relativeDownloadUrl}` : relativeDownloadUrl;
 
   const sha256 = computeSha256(zipBuf);
-  const mergedAllowedEnv = Array.from(
+  const mergedEnvAllowlist = Array.from(
     new Set([
-      ...(typeof manifest.accountEnv === "string" && manifest.accountEnv.trim()
-        ? [manifest.accountEnv.trim()]
-        : []),
-      ...(Array.isArray(manifest.allowedEnv)
-        ? manifest.allowedEnv.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim())
+      ...(Array.isArray(manifest.envAllowlist)
+        ? manifest.envAllowlist
+            .filter((v) => typeof v === "string" && v.trim())
+            .map((v) => v.trim())
         : []),
       ...(Array.isArray(manifest.entries)
         ? manifest.entries.flatMap((e) => [
-            ...(typeof e?.accountEnv === "string" && e.accountEnv.trim()
-              ? [e.accountEnv.trim()]
-              : []),
-            ...(Array.isArray(e?.allowedEnv)
-              ? e.allowedEnv.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim())
+            ...(Array.isArray(e?.envAllowlist)
+              ? e.envAllowlist
+                  .filter((v) => typeof v === "string" && v.trim())
+                  .map((v) => v.trim())
               : []),
           ])
         : []),
@@ -312,10 +310,7 @@ for (const dir of scriptDirs) {
     entriesCount: Array.isArray(manifest.entries) ? manifest.entries.length : 1,
     triggerMode: manifest.triggerMode,
     platforms: manifest.platforms,
-    ...(typeof manifest.accountEnv === "string" && manifest.accountEnv.trim()
-      ? { accountEnv: manifest.accountEnv.trim() }
-      : {}),
-    ...(mergedAllowedEnv.length > 0 ? { allowedEnv: mergedAllowedEnv } : {}),
+    ...(mergedEnvAllowlist.length > 0 ? { envAllowlist: mergedEnvAllowlist } : {}),
     ...(compatReleases ? { compatReleases } : {}),
   });
 

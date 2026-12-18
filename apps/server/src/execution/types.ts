@@ -9,7 +9,6 @@ import type {
 import type { AiService, TypedEventBus } from "@pilot/core";
 import type { AutomationSession, DeviceGateway, OcrServiceManager } from "@pilot/device-gateway";
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
-import type { ScriptEnvStatus } from "@pilot/script-sdk";
 import type {
   AuditRepository,
   ConfigRepository,
@@ -18,7 +17,6 @@ import type {
   KvRepository,
   NotificationRepository,
   PatrolRepository,
-  RunAccountMeta,
   RunRepository,
   ScriptMetaRepository,
   ScriptRepository,
@@ -87,12 +85,6 @@ export interface ActiveRunSummary {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
-  /** 多账号扇出批次 ID。 */
-  batchId?: string;
-  /** 多账号扇出批次内的总账号数（仅在启动多账号批次时返回）。 */
-  batchSize?: number;
-  /** 多账号扇出关联账号元数据。 */
-  account?: RunAccountMeta;
 }
 
 export interface QueuedRunSummary {
@@ -109,10 +101,6 @@ export interface QueuedRunSummary {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
-  /** 多账号扇出批次 ID。 */
-  batchId?: string;
-  /** 多账号扇出关联账号元数据。 */
-  account?: RunAccountMeta;
 }
 
 export interface ActiveRunHandle extends ActiveRunSummary {
@@ -152,7 +140,6 @@ export interface ScriptExecutionResult {
   durationMs: number;
   claimed: boolean;
   recoveryRuns?: RecoveryRunRecord[];
-  markedAccountStatus?: ScriptEnvStatus;
 }
 
 export interface RunManagerOptions {

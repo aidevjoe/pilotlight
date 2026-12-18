@@ -1,4 +1,3 @@
-import type { ScrcpyClientContract } from "@pilot/contracts";
 import {
   type AdbCommandResult,
   type AdbExecutor,
@@ -6,7 +5,11 @@ import {
   resolveDefaultAssetsDir,
 } from "@pilot/device-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ControlPlaneInstance, startControlPlane } from "../src/index.js";
+import {
+  type ControlPlaneInstance,
+  type StreamableScrcpyClient,
+  startControlPlane,
+} from "../src/index.js";
 
 const instances: ControlPlaneInstance[] = [];
 
@@ -33,26 +36,12 @@ function createMockExecutor(responder: (args: readonly string[]) => AdbCommandRe
 function createFakeScrcpyClient(
   deviceId: string,
   transportAddr: string,
-  videoCodec: "h264" | "h265",
+  _videoCodec: "h264" | "h265",
   shouldFail: boolean,
-): ScrcpyClientContract {
+): StreamableScrcpyClient {
   let running = false;
   return {
     deviceId,
-    config: {
-      deviceId,
-      transportAddr,
-      maxSize: 1280,
-      maxFps: 30,
-      videoBitRate: 4_000_000,
-      iFrameInterval: 4,
-      videoCodec,
-      stayAwake: true,
-      powerOffOnClose: false,
-      cleanup: true,
-      powerOn: true,
-      connectTimeoutMs: 5_000,
-    },
     get running() {
       return running;
     },
@@ -72,15 +61,12 @@ function createFakeScrcpyClient(
     async injectKeycode() {},
     async pressBack() {},
     async pressHome() {},
-    async pressAppSwitch() {},
-    async pressVolumeUp() {},
-    async pressVolumeDown() {},
-    async expandNotifications() {},
-    async collapsePanels() {},
-    async setClipboard() {},
+    async pressWakeup() {},
+    async setClipboard() {
+      return 0n;
+    },
     async getClipboard() {},
     async setDisplayPower() {},
-    async rotateDevice() {},
     async resetVideo() {},
   };
 }

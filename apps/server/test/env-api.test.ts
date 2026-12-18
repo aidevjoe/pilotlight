@@ -165,7 +165,7 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
           entry: "index.ts",
           platforms: ["headless"],
           permissions: ["env.read", "env.status"],
-          allowedEnv: ["API_TOKEN"],
+          envAllowlist: ["API_TOKEN"],
         }),
       },
       {
@@ -189,7 +189,7 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
       version: installed.version,
       runtime: "L2-subprocess",
       sourceCode: "",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: installed.id },
       enabled: true,
     });
     srv.context.scriptVersionRepo.upsertVersion({
@@ -277,7 +277,7 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
       version: installed.version,
       runtime: "L2-subprocess",
       sourceCode: "",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: installed.id },
       enabled: true,
     });
     srv.context.scriptVersionRepo.upsertVersion({

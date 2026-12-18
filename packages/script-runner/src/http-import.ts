@@ -78,8 +78,6 @@ export interface GenerateHeadlessScriptOptions {
   name?: string;
   description?: string;
   envName?: string;
-  /** 是否声明 `manifest.accountEnv`（true 时才生成 `markCurrent` 与 `env.status` 权限）。 */
-  useAccountEnv?: boolean;
   /** TLS/HTTP2 指纹配置；传 `false` 或省略时走原生 Node 栈。 */
   impersonate?: HttpImpersonateProfile | false;
   /** 可选：响应体命中任一关键字即判定凭据失效（支持多关键字，命中后标记过期并返回 blocked）。 */
@@ -1326,7 +1324,6 @@ export function generateHeadlessScript(
     ? options.envName?.trim() || primaryCredential.suggestedEnvName
     : options.envName?.trim() || undefined;
   const hasCredentialEnv = Boolean(primaryCredential && envName);
-  const useAccountEnv = hasCredentialEnv && options.useAccountEnv !== false;
 
   const language: HttpImportScriptLanguage = options.language === "js" ? "js" : "ts";
   const isJs = language === "js";
@@ -1334,9 +1331,6 @@ export function generateHeadlessScript(
   const permissions: ScriptPermission[] = ["http.outbound"];
   if (hasCredentialEnv) {
     permissions.push("env.read");
-    if (useAccountEnv) {
-      permissions.push("env.status");
-    }
   }
 
   const manifest: ScriptManifest = {
@@ -1346,11 +1340,7 @@ export function generateHeadlessScript(
     entry: isJs ? "index.js" : "index.ts",
     platforms: ["headless"],
     permissions,
-    ...(hasCredentialEnv && envName
-      ? useAccountEnv
-        ? { accountEnv: envName }
-        : { allowedEnv: [envName] }
-      : {}),
+    ...(hasCredentialEnv && envName ? { envAllowlist: [envName] } : {}),
     triggerMode: "standard",
     description,
     timeoutMs: Math.min(120_000, Math.max(30_000, selected.length * 15_000)),
@@ -1737,9 +1727,6 @@ export function generateHeadlessScript(
       lines.push(
         `        const expiredReason = matchedExpired ? "Credential expired (matched " + JSON.stringify(matchedExpired) + ") at " + ${JSON.stringify(stepTitle)} : ${JSON.stringify(`Credential expired (HTTP 401/403) at ${stepTitle}`)};`,
       );
-      if (hasCredentialEnv && useAccountEnv) {
-        lines.push('        await ctx.env.markCurrent("expired", expiredReason);');
-      }
       lines.push(
         isJs
           ? "        return { authExpired: true, status: res.status, ok: false, expiredReason };"
@@ -1749,11 +1736,6 @@ export function generateHeadlessScript(
     } else {
       lines.push("      if (res.status === 401 || res.status === 403) {");
       lines.push(`        ctx.log.warn(${JSON.stringify(`${stepTitle} -> HTTP`)}, logMeta);`);
-      if (hasCredentialEnv && useAccountEnv) {
-        lines.push(
-          `        await ctx.env.markCurrent("expired", ${JSON.stringify(`HTTP 401/403 on ${stepTitle}`)});`,
-        );
-      }
       lines.push(
         isJs
           ? "        return { authExpired: true, status: res.status, ok: false };"
@@ -1814,9 +1796,6 @@ export function generateHeadlessScript(
     "      throw new Error(`HTTP steps failed (${okCount}/${results.length} succeeded)`);",
   );
   lines.push("    }");
-  if (hasCredentialEnv && useAccountEnv) {
-    lines.push('    await ctx.env.markCurrent("active");');
-  }
   lines.push("    return {");
   lines.push('      status: "done",');
   // biome-ignore lint/suspicious/noTemplateCurlyInString: emitting template literal into generated script source

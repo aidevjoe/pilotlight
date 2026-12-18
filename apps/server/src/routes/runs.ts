@@ -142,11 +142,10 @@ export async function routeRunRequests(
   if (method === "GET" && pathname === "/api/runs") {
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
-    const batchId = url.searchParams.get("batchId")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
     const items = ctx.runRepo
-      .listRuns({ targetKind, targetId, batchId, limit })
+      .listRuns({ targetKind, targetId, limit })
       .map((item) => buildRunListItem(item));
     sendJson(res, 200, { items });
     return true;
@@ -155,31 +154,6 @@ export async function routeRunRequests(
   if (method === "GET" && pathname === "/api/runs/health") {
     const rawDays = Number(url.searchParams.get("days") ?? 7);
     sendJson(res, 200, computeRunHealthReport(ctx, rawDays));
-    return true;
-  }
-
-  const batchRetryMatch = /^\/api\/runs\/batches\/([^/]+)\/retry-failed$/.exec(pathname);
-  if (method === "POST" && batchRetryMatch?.[1]) {
-    const batchId = safeDecodeURIComponent(batchRetryMatch[1]).trim();
-    const body = await readJsonBody<{ includeExpired?: unknown }>(req).catch(() => ({
-      includeExpired: false,
-    }));
-    const includeExpired = body.includeExpired === true;
-    const result = await ctx.runManager.retryFailedFanOutBatch(batchId, { includeExpired });
-    recordAudit(ctx, req, {
-      category: "script",
-      action: "batch.retry_failed",
-      resourceType: "batch",
-      resourceId: batchId,
-      summary: `Retried ${result.totalAccounts} account(s) from batch "${batchId}"`,
-      detail: {
-        newBatchId: result.batchId,
-        envName: result.envName,
-        totalAccounts: result.totalAccounts,
-        includeExpired,
-      },
-    });
-    sendJson(res, 202, result);
     return true;
   }
 
@@ -529,8 +503,7 @@ export async function routeRunRequests(
     const permissions = assertOptionalStringArray(body.permissions, "permissions", 32) as
       | ScriptPermission[]
       | undefined;
-    const accountEnv = assertOptionalStringField(body.accountEnv, "accountEnv", 128)?.trim();
-    const allowedEnv = assertOptionalStringArray(body.allowedEnv, "allowedEnv", 64);
+    const envAllowlist = assertOptionalStringArray(body.envAllowlist, "envAllowlist", 64);
     const defaultTimeout = mode === "script" ? 60_000 : 20_000;
     const timeoutRaw = Number(body.timeoutMs ?? defaultTimeout);
     const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : defaultTimeout;
@@ -557,8 +530,7 @@ export async function routeRunRequests(
         language,
         scriptId,
         permissions,
-        accountEnv,
-        allowedEnv,
+        envAllowlist,
         timeoutMs,
         dryRun,
         params,

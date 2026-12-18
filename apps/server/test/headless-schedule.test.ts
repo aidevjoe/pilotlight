@@ -67,7 +67,7 @@ describe("@pilot/server unified scheduling (headless + interval + cron)", () => 
       version: installed.version,
       runtime: "L2-subprocess",
       sourceCode: "",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: installed.id },
       enabled: true,
     });
     inst.context.scriptVersionRepo.upsertVersion({

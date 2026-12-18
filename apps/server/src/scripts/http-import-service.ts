@@ -452,7 +452,6 @@ export function generateHttpImportSession(
     name?: unknown;
     description?: unknown;
     envName?: unknown;
-    useAccountEnv?: unknown;
     impersonate?: unknown;
     saveExtractedEnv?: unknown;
     envRemark?: unknown;
@@ -510,7 +509,6 @@ export function generateHttpImportSession(
     typeof body.envName === "string" && body.envName.trim()
       ? assertValidEnvName(body.envName)
       : undefined;
-  const useAccountEnv = typeof body.useAccountEnv === "boolean" ? body.useAccountEnv : undefined;
   const impersonate = parseImpersonateOption(body.impersonate);
   const language = parseLanguageOption(body.language);
   const authExpiredKeywords = parseKeywordList(body.authExpiredKeywords, "authExpiredKeywords");
@@ -522,7 +520,6 @@ export function generateHttpImportSession(
     ...(name ? { name } : {}),
     ...(description ? { description } : {}),
     ...(envName ? { envName } : {}),
-    ...(useAccountEnv !== undefined ? { useAccountEnv } : {}),
     ...(impersonate !== undefined ? { impersonate } : {}),
     ...(language ? { language } : {}),
     ...(authExpiredKeywords.length > 0 ? { authExpiredKeywords } : {}),
@@ -543,10 +540,7 @@ export function generateHttpImportSession(
       throw new ValidationError("No extracted credential available to save as an env var");
     }
     const targetEnvName = assertValidEnvName(
-      envName ||
-        generated.manifest.accountEnv ||
-        generated.manifest.allowedEnv?.[0] ||
-        targetCred.suggestedEnvName,
+      envName || generated.manifest.envAllowlist?.[0] || targetCred.suggestedEnvName,
     );
     const validValue = assertValidEnvValue(targetCred.value);
     const formatLabel = formatHttpImportLabel(session.parsed.format);

@@ -362,62 +362,6 @@ async function waitForRunCompletion(
   }
 }
 
-async function waitForBatchCompletion(
-  res: ServerResponse,
-  ctx: ControlPlaneContext,
-  batchId: string,
-  expectedCount: number,
-  waitMs: number,
-): Promise<{ completed: boolean; runs: RunRecord[] }> {
-  const inspect = () => {
-    const runs = ctx.runRepo.listRuns({ batchId, limit: 500 });
-    const completed =
-      runs.length >= expectedCount && runs.every((r) => TERMINAL_RUN_STATUSES.has(r.status));
-    return { completed, runs };
-  };
-
-  const initial = inspect();
-  if (
-    initial.completed ||
-    res.destroyed ||
-    res.writableEnded ||
-    getActiveWebhookWaiters(ctx) >= MAX_WEBHOOK_WAITERS
-  ) {
-    return initial;
-  }
-
-  adjustActiveWebhookWaiters(ctx, 1);
-  try {
-    return await new Promise((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        off();
-        res.off("close", done);
-        resolve(inspect());
-      };
-      const off = ctx.eventBus.on("run:updated", (evt) => {
-        if (!TERMINAL_RUN_STATUSES.has(evt.status)) return;
-        const current = inspect();
-        if (current.completed) {
-          done();
-        }
-      });
-      const timer = setTimeout(done, waitMs);
-      timer.unref?.();
-      res.once("close", done);
-      const check = inspect();
-      if (check.completed) {
-        done();
-      }
-    });
-  } finally {
-    adjustActiveWebhookWaiters(ctx, -1);
-  }
-}
-
 function mapArtifactsForWebhook(ctx: ControlPlaneContext, runId: string): WebhookArtifactSummary[] {
   return ctx.runRepo.listArtifacts(runId).map((a) => ({
     artifactId: a.artifactId,
@@ -691,56 +635,26 @@ export async function routePublicWebhookTrigger(
 
   let runId: string;
   let initialStatus = "queued";
-  let batchId: string | undefined;
-  let batchSize: number | undefined;
 
   if (webhook.actionKind === "schedule" && scheduleDef) {
     const steps = scheduleDef.steps.map((activityId) => ({
       activityId,
       ...(hasParams ? { params: mergedParams } : {}),
     }));
-    const scheduleAccountEnv =
-      effectiveTargetKind === "headless" ? ctx.runManager.resolveStepsAccountEnv(steps) : undefined;
-    if (scheduleAccountEnv) {
-      const batch = await ctx.runManager.startFanOutQueueRun({
-        targetKind: "headless",
-        targetId: effectiveTargetId,
-        steps,
-        label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
-        envName: scheduleAccountEnv,
-        accountRun: scheduleDef.accountRun,
-        allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
-        taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
-        retryLimit: scheduleDef.retryLimit,
-        retryDelaySeconds: scheduleDef.retryDelaySeconds,
-        recovery: scheduleDef.recovery,
-      });
-      const first = batch.items[0];
-      if (!first) {
-        throw new ValidationError(
-          `No enabled account run started for schedule "${scheduleDef.label}"`,
-        );
-      }
-      runId = first.runId;
-      initialStatus = first.status ?? "running";
-      batchId = batch.batchId;
-      batchSize = batch.totalAccounts > 1 ? batch.totalAccounts : undefined;
-    } else {
-      const started = await ctx.runManager.startQueueRun({
-        targetKind: effectiveTargetKind,
-        targetId: effectiveTargetId,
-        label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
-        steps,
-        allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
-        taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
-        retryLimit: scheduleDef.retryLimit,
-        retryDelaySeconds: scheduleDef.retryDelaySeconds,
-        busyPolicy: "queue",
-        recovery: effectiveTargetKind === "headless" ? scheduleDef.recovery : undefined,
-      });
-      runId = started.runId;
-      initialStatus = started.status ?? "running";
-    }
+    const started = await ctx.runManager.startQueueRun({
+      targetKind: effectiveTargetKind,
+      targetId: effectiveTargetId,
+      label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
+      steps,
+      allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
+      taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
+      retryLimit: scheduleDef.retryLimit,
+      retryDelaySeconds: scheduleDef.retryDelaySeconds,
+      busyPolicy: "queue",
+      recovery: effectiveTargetKind === "headless" ? scheduleDef.recovery : undefined,
+    });
+    runId = started.runId;
+    initialStatus = started.status ?? "running";
   } else {
     if (!webhook.scriptId) {
       throw new ValidationError("Webhook is not bound to a script");
@@ -763,8 +677,6 @@ export async function routePublicWebhookTrigger(
     });
     runId = started.runId;
     initialStatus = started.status ?? "running";
-    batchId = started.batchId;
-    batchSize = started.batchSize;
   }
 
   ctx.webhookRepo.markTriggered(webhook.webhookId, runId);
@@ -782,7 +694,6 @@ export async function routePublicWebhookTrigger(
         targetKind: effectiveTargetKind,
         targetId: effectiveTargetId,
         runId,
-        ...(batchId ? { batchId } : {}),
         ...(resolvedParams.mappedKeys.length > 0
           ? { mappedParamKeys: resolvedParams.mappedKeys }
           : {}),
@@ -796,152 +707,6 @@ export async function routePublicWebhookTrigger(
   };
 
   if (waitSec > 0) {
-    // 多账号批次同步等待
-    if (batchId && batchSize && batchSize > 1) {
-      const batchRes = await waitForBatchCompletion(res, ctx, batchId, batchSize, waitSec * 1000);
-      if (batchRes.completed) {
-        const sortedRuns = [...batchRes.runs].sort((a, b) => a.startedAt - b.startedAt);
-        const batchRunItems = sortedRuns.map((r) => {
-          const artifacts = mapArtifactsForWebhook(ctx, r.runId);
-          return {
-            runId: r.runId,
-            status: r.status,
-            ...(r.account ? { account: r.account } : {}),
-            startedAt: r.startedAt,
-            finishedAt: r.finishedAt,
-            durationMs:
-              r.finishedAt !== undefined ? Math.max(0, r.finishedAt - r.startedAt) : undefined,
-            ...(r.output ? { output: r.output } : {}),
-            ...(artifacts.length > 0 ? { artifacts } : {}),
-          };
-        });
-        const allArtifacts = batchRunItems.flatMap((item) => item.artifacts ?? []);
-        let successCount = 0;
-        let failedCount = 0;
-        let stoppedCount = 0;
-        let expiredCount = 0;
-        let blockedCount = 0;
-        const numericTotals: Record<string, number> = {};
-        for (const r of sortedRuns) {
-          if (r.status === "success") successCount += 1;
-          else if (r.status === "stopped") stoppedCount += 1;
-          else failedCount += 1;
-          if (r.account?.accountOutcome === "expired") expiredCount += 1;
-          if (r.account?.accountOutcome === "blocked") blockedCount += 1;
-          if (r.output) {
-            for (const [k, v] of Object.entries(r.output)) {
-              if (FORBIDDEN_KEYS.has(k)) continue;
-              if (typeof v === "number" && Number.isFinite(v)) {
-                numericTotals[k] = (numericTotals[k] ?? 0) + v;
-              }
-            }
-          }
-        }
-        const ok = sortedRuns.length > 0 && sortedRuns.every((r) => r.status === "success");
-        const batchStatus = ok ? "success" : failedCount > 0 ? "failed" : "stopped";
-        const startedAt = sortedRuns[0]?.startedAt;
-        const finishedAt = sortedRuns.reduce<number | undefined>((max, r) => {
-          if (r.finishedAt === undefined) return max;
-          return max === undefined ? r.finishedAt : Math.max(max, r.finishedAt);
-        }, undefined);
-        const durationMs =
-          startedAt !== undefined && finishedAt !== undefined
-            ? Math.max(0, finishedAt - startedAt)
-            : undefined;
-        const aggregatedOutput: Record<string, unknown> = {
-          ...numericTotals,
-          totalAccounts: sortedRuns.length,
-          successCount,
-          failedCount,
-          stoppedCount,
-          expiredCount,
-          blockedCount,
-        };
-        const batchSummary: Record<string, unknown> = {
-          totalAccounts: sortedRuns.length,
-          successCount,
-          failedCount,
-          stoppedCount,
-        };
-
-        auditTrigger(true, false);
-        if (res.writableEnded || res.destroyed) return true;
-
-        if (webhook.responseMode === "output") {
-          if (ok) {
-            sendJson(res, 200, aggregatedOutput);
-          } else {
-            sendJson(res, 500, {
-              ok: false,
-              error: "WEBHOOK_RUN_FAILED",
-              webhookId: webhook.webhookId,
-              runId,
-              batchId,
-              status: batchStatus,
-              message: `Batch completed with ${failedCount} failed and ${stoppedCount} stopped run(s)`,
-              summary: batchSummary,
-              output: aggregatedOutput,
-            });
-          }
-          return true;
-        }
-
-        if (webhook.responseMode === "template" && webhook.responseTemplate) {
-          const rendered = renderWebhookResponseTemplate(webhook.responseTemplate, {
-            ok,
-            status: batchStatus,
-            webhookId: webhook.webhookId,
-            runId,
-            batchId,
-            targetKind: effectiveTargetKind,
-            targetId: effectiveTargetId,
-            durationMs,
-            output: aggregatedOutput,
-            summary: batchSummary,
-            error: ok ? undefined : `Batch failed (${failedCount} failed)`,
-            artifacts: allArtifacts,
-            batchRuns: batchRunItems,
-          });
-          sendRenderedTemplateResponse(res, rendered.contentType, rendered.body);
-          return true;
-        }
-
-        sendJson(res, 200, {
-          ok,
-          webhookId: webhook.webhookId,
-          runId,
-          batchId,
-          targetKind: effectiveTargetKind,
-          targetId: effectiveTargetId,
-          status: batchStatus,
-          startedAt,
-          finishedAt,
-          durationMs,
-          summary: batchSummary,
-          output: aggregatedOutput,
-          ...(allArtifacts.length > 0 ? { artifacts: allArtifacts } : {}),
-          batchRuns: batchRunItems,
-        });
-        return true;
-      }
-
-      auditTrigger(false, true);
-      if (res.writableEnded || res.destroyed) return true;
-      const latestRun = ctx.runRepo.getRun(runId);
-      sendJson(res, 202, {
-        ok: true,
-        timedOut: true,
-        waitSec,
-        webhookId: webhook.webhookId,
-        runId,
-        batchId,
-        targetKind: effectiveTargetKind,
-        targetId: effectiveTargetId,
-        status: latestRun?.status ?? initialStatus,
-      });
-      return true;
-    }
-
     // 单次运行同步等待
     const finalRun = await waitForRunCompletion(res, ctx, runId, waitSec * 1000);
     if (finalRun && TERMINAL_RUN_STATUSES.has(finalRun.status)) {
@@ -996,7 +761,6 @@ export async function routePublicWebhookTrigger(
         ok,
         webhookId: webhook.webhookId,
         runId,
-        ...(batchId ? { batchId } : {}),
         targetKind: effectiveTargetKind,
         targetId: effectiveTargetId,
         status: finalRun.status,
@@ -1018,7 +782,6 @@ export async function routePublicWebhookTrigger(
       waitSec,
       webhookId: webhook.webhookId,
       runId,
-      ...(batchId ? { batchId } : {}),
       targetKind: effectiveTargetKind,
       targetId: effectiveTargetId,
       status: finalRun?.status ?? initialStatus,
@@ -1031,7 +794,6 @@ export async function routePublicWebhookTrigger(
     ok: true,
     webhookId: webhook.webhookId,
     runId,
-    ...(batchId ? { batchId } : {}),
     targetKind: effectiveTargetKind,
     targetId: effectiveTargetId,
     status: initialStatus,

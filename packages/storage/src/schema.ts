@@ -141,8 +141,6 @@ const V1_SCHEMA_SQL = `
     summary_json TEXT NOT NULL,
     script_id TEXT,
     entry_id TEXT,
-    batch_id TEXT,
-    account_json TEXT,
     output_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs (started_at DESC);
@@ -150,7 +148,6 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_runs_target_started ON runs (target_id, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_kind_started ON runs (target_kind, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_script_started ON runs (script_id, started_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_runs_batch_started ON runs (batch_id, started_at DESC);
 
   CREATE TABLE IF NOT EXISTS run_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -533,44 +530,6 @@ export function initSchema(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.exec(V1_SCHEMA_SQL);
-    // 兼容已存在的旧版数据库：幂等补齐 approvals.attachments_json 列
-    const approvalCols = db.prepare("PRAGMA table_info(approvals)").all() as Array<{
-      name?: string;
-    }>;
-    if (!approvalCols.some((c) => c.name === "attachments_json")) {
-      db.exec("ALTER TABLE approvals ADD COLUMN attachments_json TEXT;");
-    }
-    // 兼容已存在的旧版数据库：若 ai_usage_daily 为空但 ai_usage_logs 已有历史明细，则一次性回填按日汇总
-    const dailyCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM ai_usage_daily").get() as
-      | { cnt?: number }
-      | undefined;
-    if (Number(dailyCountRow?.cnt ?? 0) === 0) {
-      const logsCountRow = db.prepare("SELECT COUNT(*) AS cnt FROM ai_usage_logs").get() as
-        | { cnt?: number }
-        | undefined;
-      if (Number(logsCountRow?.cnt ?? 0) > 0) {
-        db.exec(`
-          INSERT OR IGNORE INTO ai_usage_daily (
-            day, provider_id, provider_name, model, script_id,
-            calls, ok_calls, prompt_tokens, completion_tokens, total_tokens, updated_at
-          )
-          SELECT
-            strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') AS day,
-            provider_id,
-            MAX(provider_name) AS provider_name,
-            model,
-            COALESCE(script_id, '') AS script_id,
-            COUNT(*) AS calls,
-            SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-            COALESCE(SUM(total_tokens), 0) AS total_tokens,
-            MAX(created_at) AS updated_at
-          FROM ai_usage_logs
-          GROUP BY day, provider_id, model, COALESCE(script_id, '');
-        `);
-      }
-    }
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {

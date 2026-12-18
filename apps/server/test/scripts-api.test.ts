@@ -57,6 +57,7 @@ function createFakeDeviceAdapter(deviceId: string): DeviceAdapter {
     swipe: async () => {},
     swipePoints: async () => {},
     back: async () => {},
+    pressKey: async () => {},
     startApp: async () => {},
     startUrl: async () => {},
     inputText: async () => {},
@@ -260,7 +261,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     writeFileSync(path.join(marketDir, "sensitive.zip"), sensitiveZip);
 
     const indexJson: MarketIndex = {
-      version: 1,
+      schemaVersion: 1,
       updatedAt: new Date().toISOString(),
       packages: [
         {

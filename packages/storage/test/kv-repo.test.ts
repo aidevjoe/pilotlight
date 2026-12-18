@@ -14,7 +14,7 @@ describe("@pilot/storage KvRepository inspector & TTL pruning", () => {
         exp: now + 60_000,
         v: "alive",
       });
-      repo.set("script:demo:env:acc1", "expired_ttl", {
+      repo.set("script:other", "expired_ttl", {
         __pilotTtl: 1,
         exp: now - 1_000,
         v: "stale",
@@ -27,7 +27,7 @@ describe("@pilot/storage KvRepository inspector & TTL pruning", () => {
       expect(repo.countExpiredTtlEntries(now)).toBe(1);
       expect(repo.pruneExpiredTtlEntries(now)).toBe(1);
       expect(repo.countExpiredTtlEntries(now)).toBe(0);
-      expect(repo.listEntriesByNamespace("script:demo:env:acc1")).toHaveLength(0);
+      expect(repo.listEntriesByNamespace("script:other")).toHaveLength(0);
       expect(repo.listEntriesByNamespace("script:demo")).toHaveLength(2);
     } finally {
       db.close();

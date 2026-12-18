@@ -78,7 +78,7 @@ function buildHarness(
     name: "Script One",
     version: "1.0.0",
     entry: "index.ts",
-    permissions: ["device.read"],
+    permissions: ["device.read" as const],
     timeoutMs: 30_000,
     entries: [{ id: "daily", name: "Scheduled Job", exportName: "daily" }],
   };
@@ -88,7 +88,7 @@ function buildHarness(
     version: "1.0.0",
     runtime: "L2-subprocess",
     sourceCode: "export default {run(){}}",
-    manifest,
+    manifest: { ...manifest, scriptId: "s1" },
     enabled: true,
   });
   scriptVersionRepo.upsertVersion({
@@ -163,7 +163,12 @@ function buildHarness(
       }),
     scriptDriver: {
       kind: "L2-subprocess",
-      run: (input) => {
+      run: (input: {
+        scriptDir: string;
+        bundlePath: string;
+        params?: Record<string, unknown>;
+        signal?: AbortSignal;
+      }) => {
         if (opts.driverThrows) {
           return Promise.reject(new Error("ENOENT: no such file or directory, lstat 'bundle.mjs'"));
         }
@@ -803,7 +808,7 @@ describe("@pilot/server RunManager device task queue", () => {
       runtime: "L2-subprocess",
       sourceCode: "export default {run(){}}",
       manifest: {
-        id: "s1",
+        scriptId: "s1",
         name: "Script One",
         version: "1.0.0",
         entry: "index.ts",

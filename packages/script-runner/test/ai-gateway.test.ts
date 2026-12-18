@@ -167,7 +167,7 @@ describe("@pilot/script-runner CapabilityGateway ctx.ai", () => {
       manifest: {
         id: "acme.redact-ai",
         permissions: ["env.read", "ai.invoke"],
-        allowedEnv: ["SECRET_COOKIE"],
+        envAllowlist: ["SECRET_COOKIE"],
       },
       env: envHandle,
       ai: handle,

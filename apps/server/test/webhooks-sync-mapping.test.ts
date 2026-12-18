@@ -3,18 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { createZipBuffer } from "@pilot/script-runner";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type ControlPlaneHandle, startControlPlane } from "../src/index.js";
+import { type ControlPlaneInstance, startControlPlane } from "../src/index.js";
 import { syncInstalledVersionToRepos } from "../src/scripts/script-service.js";
 
 async function installHeadlessScript(
-  cp: ControlPlaneHandle,
+  cp: ControlPlaneInstance,
   opts: {
     id: string;
     name: string;
     code: string;
     platforms?: Array<"android" | "ios" | "headless">;
     permissions?: string[];
-    accountEnv?: string;
     entries?: Array<{
       id: string;
       name: string;
@@ -30,7 +29,6 @@ async function installHeadlessScript(
     entry: "index.ts",
     platforms: opts.platforms ?? ["headless"],
     permissions: opts.permissions ?? [],
-    ...(opts.accountEnv ? { accountEnv: opts.accountEnv } : {}),
     ...(opts.entries ? { entries: opts.entries } : {}),
   };
   const zip = createZipBuffer([
@@ -43,7 +41,7 @@ async function installHeadlessScript(
 
 describe("webhook sync return and parameter mapping", () => {
   let tmpDir = "";
-  let cp: ControlPlaneHandle;
+  let cp: ControlPlaneInstance;
   let baseUrl = "";
 
   beforeAll(async () => {
@@ -86,25 +84,6 @@ describe("webhook sync return and parameter mapping", () => {
               await ctx.run.saveArtifact("report.txt", "hello-artifact", { mimeType: "text/plain" });
             }
             return { status: "done", summary: "echoed" };
-          },
-        };
-      `,
-    });
-
-    await installHeadlessScript(cp, {
-      id: "wh.fanout",
-      name: "Webhook Fanout",
-      accountEnv: "WH_ACC",
-      code: `
-        export default {
-          async run(ctx) {
-            const add = Number(ctx.params?.bonus ?? 5);
-            ctx.run.setOutput({
-              account: ctx.run.account?.remark ?? "unknown",
-              score: add,
-              totalAccounts: 999,
-            });
-            return { status: "done" };
           },
         };
       `,
@@ -412,41 +391,7 @@ describe("webhook sync return and parameter mapping", () => {
     await cp.context.runManager.waitForRun(timeoutBody.runId);
   });
 
-  it("waits for all accounts in a multi-account fan-out script and forwards mapped params in schedule webhooks", async () => {
-    const fanoutCreate = await fetch(`${baseUrl}/api/webhooks`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Fanout Sync Hook",
-        actionKind: "script",
-        targetKind: "headless",
-        scriptId: "wh.fanout",
-        defaultWaitSec: 20,
-        paramMapping: { mode: "passthrough", rules: [] },
-      }),
-    });
-    expect(fanoutCreate.status).toBe(200);
-    const { item: fanoutWh } = (await fanoutCreate.json()) as { item: { secret: string } };
-
-    const fanoutRes = await fetch(`${baseUrl}/api/webhooks/trigger/${fanoutWh.secret}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bonus: 15 }),
-    });
-    expect(fanoutRes.status).toBe(200);
-    const fanoutBody = (await fanoutRes.json()) as {
-      ok: boolean;
-      batchId: string;
-      output: { totalAccounts: number; successCount: number; score: number };
-      batchRuns: Array<{ status: string; output?: { account?: string; score?: number } }>;
-    };
-    expect(fanoutBody.ok).toBe(true);
-    expect(fanoutBody.batchId).toBeTruthy();
-    expect(fanoutBody.output.totalAccounts).toBe(2);
-    expect(fanoutBody.output.successCount).toBe(2);
-    expect(fanoutBody.output.score).toBe(30);
-    expect(fanoutBody.batchRuns).toHaveLength(2);
-
+  it("forwards mapped params in schedule webhooks", async () => {
     // Schedule webhook forwarding mapped params
     cp.context.scheduleRepo.upsertSchedule({
       id: "sched-wh-params",
@@ -457,7 +402,21 @@ describe("webhook sync return and parameter mapping", () => {
       times: ["09:00"],
       steps: ["script:wh.echo"],
       taskKinds: [],
-      overlapPolicy: "skip",
+      jitter: {
+        enabled: false,
+        mode: "off",
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 0,
+      taskTimeoutSeconds: 0,
+      retryLimit: 0,
+      retryDelaySeconds: 0,
     });
 
     const schedCreate = await fetch(`${baseUrl}/api/webhooks`, {
@@ -489,7 +448,7 @@ describe("webhook sync return and parameter mapping", () => {
     expect(schedBody.output.points).toBe(64);
   });
 
-  it("ignores third-party body control keys in rules mode and fans out multi-account schedule webhooks", async () => {
+  it("ignores third-party body control keys in rules mode", async () => {
     const rulesCreate = await fetch(`${baseUrl}/api/webhooks`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -528,57 +487,6 @@ describe("webhook sync return and parameter mapping", () => {
     expect(asyncRes.status).toBe(202);
     const asyncBody = (await asyncRes.json()) as { runId: string };
     await cp.context.runManager.waitForRun(asyncBody.runId);
-
-    // Schedule webhook targeting multi-account script fans out across all accounts and keeps platform totals
-    cp.context.scheduleRepo.upsertSchedule({
-      id: "sched-wh-fanout",
-      label: "Webhook Fanout Schedule",
-      enabled: true,
-      targetKind: "headless",
-      targetIds: [],
-      times: ["10:00"],
-      steps: ["script:wh.fanout"],
-      taskKinds: [],
-      overlapPolicy: "skip",
-    });
-    const schedFanoutCreate = await fetch(`${baseUrl}/api/webhooks`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Schedule Fanout Sync Hook",
-        actionKind: "schedule",
-        targetKind: "headless",
-        scheduleId: "sched-wh-fanout",
-        defaultWaitSec: 20,
-        paramMapping: {
-          mode: "rules",
-          rules: [{ target: "bonus", source: "body.bonus", type: "number" }],
-        },
-      }),
-    });
-    expect(schedFanoutCreate.status).toBe(200);
-    const { item: schedFanoutWh } = (await schedFanoutCreate.json()) as {
-      item: { secret: string };
-    };
-
-    const schedFanoutRes = await fetch(`${baseUrl}/api/webhooks/trigger/${schedFanoutWh.secret}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bonus: 10 }),
-    });
-    expect(schedFanoutRes.status).toBe(200);
-    const schedFanoutBody = (await schedFanoutRes.json()) as {
-      ok: boolean;
-      batchId: string;
-      output: { totalAccounts: number; successCount: number; score: number };
-      batchRuns: Array<{ status: string }>;
-    };
-    expect(schedFanoutBody.ok).toBe(true);
-    expect(schedFanoutBody.batchId).toBeTruthy();
-    expect(schedFanoutBody.batchRuns).toHaveLength(2);
-    expect(schedFanoutBody.output.totalAccounts).toBe(2);
-    expect(schedFanoutBody.output.successCount).toBe(2);
-    expect(schedFanoutBody.output.score).toBe(20);
   });
 
   it("defaults new webhooks to passthrough mode and supports live test-request capture without executing the script", async () => {
@@ -739,7 +647,21 @@ describe("webhook sync return and parameter mapping", () => {
       times: ["09:00"],
       steps: ["script:wh.mixed:android-task"],
       taskKinds: [],
-      overlapPolicy: "skip",
+      jitter: {
+        enabled: false,
+        mode: "off",
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 0,
+      taskTimeoutSeconds: 0,
+      retryLimit: 0,
+      retryDelaySeconds: 0,
     });
 
     // 1. Non-existent entryId rejected

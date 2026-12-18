@@ -371,40 +371,6 @@ export function normalizeAndValidateSchedule(
     tags = [...prev.tags];
   }
 
-  let accountRun: ScheduleDefinition["accountRun"];
-  if (raw.accountRun !== undefined) {
-    if (raw.accountRun && typeof raw.accountRun === "object" && !Array.isArray(raw.accountRun)) {
-      const a = raw.accountRun as Record<string, unknown>;
-      const rawAccountTags = Array.isArray(a.accountTags)
-        ? Array.from(
-            new Set(
-              a.accountTags
-                .map((item) => (typeof item === "string" ? item.trim() : ""))
-                .filter(Boolean)
-                .map((item) => item.slice(0, 32)),
-            ),
-          ).slice(0, 20)
-        : [];
-      accountRun = {
-        concurrency:
-          typeof a.concurrency === "number" && Number.isFinite(a.concurrency)
-            ? Math.max(1, Math.min(8, Math.floor(a.concurrency)))
-            : 1,
-        staggerSeconds:
-          typeof a.staggerSeconds === "number" && Number.isFinite(a.staggerSeconds)
-            ? Math.max(0, Math.min(300, Math.floor(a.staggerSeconds)))
-            : 0,
-        skipAbnormal: a.skipAbnormal !== false,
-        ...(rawAccountTags.length > 0 ? { accountTags: rawAccountTags } : {}),
-      };
-    }
-  } else if (preserve && prev?.accountRun) {
-    accountRun = {
-      ...prev.accountRun,
-      ...(prev.accountRun.accountTags ? { accountTags: [...prev.accountRun.accountTags] } : {}),
-    };
-  }
-
   const label =
     assertOptionalStringField(raw.label, "label", 128) || (preserve && prev?.label) || id;
   const enabled =
@@ -434,7 +400,6 @@ export function normalizeAndValidateSchedule(
     steps,
     taskKinds,
     recovery,
-    ...(accountRun ? { accountRun } : {}),
   };
 }
 
@@ -467,9 +432,6 @@ export function saveSchedule(
   const rawId = assertOptionalStringField(raw.id, "id", 128);
   const prev = rawId ? ctx.scheduleRepo.getSchedule(rawId) : undefined;
   const normalized = normalizeAndValidateSchedule(raw, prev, options);
-  ctx.runManager.assertStepsAccountEnvConsistent(
-    normalized.steps.map((activityId) => ({ activityId })),
-  );
   const saved = ctx.scheduleRepo.upsertSchedule(normalized);
   if (prev && shouldResetNextFire(prev, saved)) {
     ctx.scheduleRepo.resetNextFireForSchedule(

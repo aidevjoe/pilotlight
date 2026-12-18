@@ -75,7 +75,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       entry: "index.ts",
       platforms: ["headless" as const],
       permissions: ["env.read" as const, "env.status" as const],
-      allowedEnv: ["DEMO_COOKIE"],
+      envAllowlist: ["DEMO_COOKIE"],
     };
     const hlInstalled = await scriptInstaller.installZip(
       createZipBuffer([
@@ -118,7 +118,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: headlessManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// hl",
-      manifest: hlInstalled.manifest,
+      manifest: { ...hlInstalled.manifest, scriptId: headlessManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -163,7 +163,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: deviceManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// dev",
-      manifest: devInstalled.manifest,
+      manifest: { ...devInstalled.manifest, scriptId: deviceManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -346,7 +346,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: hlOnlyRecoveryManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// hl-only",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: hlOnlyRecoveryManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -415,7 +415,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: slowManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// slow",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: slowManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -445,7 +445,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
     });
   });
 
-  it("propagates account context to physical-device recovery so ctx.env.setCurrent writes back refreshed credentials end-to-end", async () => {
+  it("propagates recovery params to physical-device recovery so ctx.env.set writes back refreshed credentials end-to-end", async () => {
     const accMain = envRepo.create({
       name: "MULTI_COOKIE",
       value: "expired-main-000",
@@ -464,7 +464,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       entry: "index.ts",
       platforms: ["headless" as const],
       permissions: ["env.read" as const, "env.status" as const],
-      accountEnv: "MULTI_COOKIE",
+      envAllowlist: ["MULTI_COOKIE"],
     };
     const hlInstalled = await scriptInstaller.installZip(
       createZipBuffer([
@@ -474,21 +474,24 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
           content: `import { defineScript } from "@pilot/script-sdk";
           export default defineScript({
             async run(ctx) {
-              const cookie = await ctx.env.get("MULTI_COOKIE");
-              if (cookie === "expired-main-000") {
-                await ctx.env.markCurrent("expired", "401 expired");
+              const entries = await ctx.env.list("MULTI_COOKIE");
+              const main = entries.find((e) => e.remark === "Main");
+              if (!main) return { status: "error", reason: "missing Main credential" };
+              if (main.value === "expired-main-000") {
+                await ctx.env.markStatus(main.id, "expired", "401 expired");
                 return {
                   status: "blocked",
                   reason: "main cookie expired",
                   recovery: {
                     scriptId: "acme.device-writeback",
                     deviceId: "dev-recovery-1",
+                    params: { envId: main.id },
                     retryAfterRecovery: true,
                   },
                 };
               }
-              await ctx.env.markCurrent("active");
-              return { status: "done", summary: "ok:" + (ctx.run.account?.remark ?? "none") };
+              await ctx.env.markStatus(main.id, "active");
+              return { status: "done", summary: "ok:" + (main.remark ?? "none") };
             },
           });`,
         },
@@ -500,7 +503,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: hlManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// hl-multi",
-      manifest: hlInstalled.manifest,
+      manifest: { ...hlInstalled.manifest, scriptId: hlManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -522,7 +525,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       entry: "index.ts",
       platforms: ["android" as const],
       permissions: ["device.read" as const, "env.write" as const],
-      allowedEnv: ["MULTI_COOKIE"],
+      envAllowlist: ["MULTI_COOKIE"],
     };
     const devInstalled = await scriptInstaller.installZip(
       createZipBuffer([
@@ -533,13 +536,13 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
           export default defineScript({
             async run(ctx) {
               await ctx.device.size();
+              const envId = typeof ctx.params.envId === "string" ? ctx.params.envId : undefined;
               const freshSecret = "refreshed-main-secret-888";
-              const updated = await ctx.env.setCurrent(freshSecret);
+              const updated = await ctx.env.set("MULTI_COOKIE", freshSecret, { id: envId });
               ctx.log.info("Refreshed secret: " + freshSecret);
               return {
                 status: "done",
                 updatedId: updated.id,
-                accountRemark: ctx.run.account?.remark,
               };
             },
           });`,
@@ -552,7 +555,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: devWritebackManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// dev-writeback",
-      manifest: devInstalled.manifest,
+      manifest: { ...devInstalled.manifest, scriptId: devWritebackManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({
@@ -570,11 +573,6 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
     const run = await runManager.startScriptRun({
       targetKind: "headless",
       scriptId: "acme.hl-multi-sync",
-      account: {
-        envId: accMain.id,
-        envName: "MULTI_COOKIE",
-        remark: accMain.remark,
-      },
     });
     await runManager.waitForRun(run.runId);
 
@@ -617,7 +615,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       entry: "index.ts",
       platforms: ["headless" as const],
       permissions: ["env.read" as const, "env.write" as const],
-      allowedEnv: ["DRY_COOKIE"],
+      envAllowlist: ["DRY_COOKIE"],
     };
     const installed = await scriptInstaller.installZip(
       createZipBuffer([
@@ -642,7 +640,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       version: dryManifest.version,
       runtime: "L2-subprocess",
       sourceCode: "// dry-write",
-      manifest: installed.manifest,
+      manifest: { ...installed.manifest, scriptId: dryManifest.id },
       enabled: true,
     });
     scriptVersionRepo.upsertVersion({

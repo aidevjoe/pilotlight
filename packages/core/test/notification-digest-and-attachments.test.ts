@@ -657,12 +657,11 @@ describe("@pilot/core notification adapters image attachment delivery", () => {
         targetKind: "headless",
         targetId: "headless:default",
         runKind: "script",
-        label: "Daily Sync · Primary",
+        label: "Daily Sync",
         status: "success",
         startedAt: now - 25_000,
         finishedAt: now - 20_000,
         scriptId: "demo.sync",
-        account: { envId: "e1", envName: "COOKIE", remark: "Primary" },
         output: { account: "Primary", synced: true, message: "Synced 10 items" },
         summary: {},
       },
@@ -691,11 +690,10 @@ describe("@pilot/core notification adapters image attachment delivery", () => {
     // Multi-entry names must NOT be truncated
     expect(zh.body).toContain("✅ Demo Suite · Sync Task（成功 1/1）");
     expect(zh.body).toContain("⏹️ Demo Suite · Monitor Task（已停止 1/1）");
-    // Multi-account fan-out suffix SHOULD be stripped
     expect(zh.body).toContain("✅ Daily Sync（成功 1/1）");
     // Script output keys remain faithful (no magic renaming/dropping), message comes first
     expect(zh.body).toContain("   汇总：executed=10, failedCount=0");
-    expect(zh.body).toContain("   [Primary] Synced 10 items, account=Primary, synced=true");
+    expect(zh.body).toContain("   Synced 10 items, account=Primary, synced=true");
     // Failure highlight includes device name and readable step name instead of raw script:id:entry prefix
     expect(zh.body).toContain(
       "[Test-Tablet] Daily Queue: Demo Suite · Sync Task — takeScreenshot timed out",

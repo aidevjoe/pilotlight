@@ -525,6 +525,7 @@ describe("Approval attachments (P1 + P2)", () => {
       type: "telegram",
       enabled: true,
       config: { botToken: "bot-tok", chatId: "12345", apiBase: MOCK_TG_API },
+      updatedAt: Date.now(),
     };
     await tgAdapter.send(tgChannel, event);
     const tgPhotoCalls = tgCalls.filter((c) => c.url.endsWith("/sendPhoto"));
@@ -550,6 +551,7 @@ describe("Approval attachments (P1 + P2)", () => {
       type: "wecom",
       enabled: true,
       config: { webhookUrl: MOCK_WECOM_URL },
+      updatedAt: Date.now(),
     };
     await wecomAdapter.send(wecomChannel, event);
     expect(wecomPayloads.filter((p) => p.msgtype === "image")).toHaveLength(2);
@@ -591,6 +593,7 @@ describe("Approval attachments (P1 + P2)", () => {
         appSecret: "sec_xxx",
         openApiBase: MOCK_FEISHU_API,
       },
+      updatedAt: Date.now(),
     };
     await feishuAdapter.send(feishuChannel, event);
     expect(uploadIdx).toBe(2);
@@ -616,6 +619,7 @@ describe("Approval attachments (P1 + P2)", () => {
         type: "feishu",
         enabled: true,
         config: { webhookUrl: MOCK_FEISHU_WEBHOOK },
+        updatedAt: Date.now(),
       },
       event,
     );
@@ -638,6 +642,7 @@ describe("Approval attachments (P1 + P2)", () => {
         type: "bark",
         enabled: true,
         config: { endpoint: MOCK_BARK_URL },
+        updatedAt: Date.now(),
       },
       event,
     );
@@ -660,6 +665,7 @@ describe("Approval attachments (P1 + P2)", () => {
         type: "dingtalk",
         enabled: true,
         config: { webhookUrl: MOCK_DINGTALK_URL },
+        updatedAt: Date.now(),
       },
       event,
     );
@@ -682,6 +688,7 @@ describe("Approval attachments (P1 + P2)", () => {
         type: "webhook",
         enabled: true,
         config: { url: MOCK_WEBHOOK_URL },
+        updatedAt: Date.now(),
       },
       event,
     );

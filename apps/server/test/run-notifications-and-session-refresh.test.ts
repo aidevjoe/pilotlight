@@ -19,10 +19,8 @@ import {
   formatDefaultQueueLabel,
   formatInterventionNotification,
   formatPatrolRunLabel,
-  formatRetryBatchLabel,
   formatWatchdogAlertNotification,
   isConnectionErrorMessage,
-  stripRetryBatchSuffix,
 } from "../src/execution/run-notifications.js";
 import { DeviceTargetRuntime } from "../src/execution/runtime/device-runtime.js";
 
@@ -51,6 +49,7 @@ const noopTrace: TraceLoggerContract = {
   warn: () => {},
   error: () => {},
   act: () => {},
+  decide: () => {},
   lifecycle: () => {},
 };
 
@@ -105,7 +104,7 @@ describe("DeviceTargetRuntime step session refresh", () => {
       configRepo,
       eventBus,
       deviceSessions,
-      interventions: new HumanInterventionManager(eventBus),
+      interventions: new HumanInterventionManager(deviceRepo, eventBus),
     });
 
     const control = new RunControl();
@@ -202,7 +201,7 @@ describe("DeviceTargetRuntime step session refresh", () => {
       configRepo,
       eventBus,
       deviceSessions,
-      interventions: new HumanInterventionManager(eventBus),
+      interventions: new HumanInterventionManager(deviceRepo, eventBus),
     });
 
     const control = new RunControl();
@@ -336,7 +335,7 @@ describe("Localized detailed run notifications", () => {
     expect(finished.body).toContain("Output: items: 100");
   });
 
-  it("formats patrol, queue, and retry batch labels according to console locale", () => {
+  it("formats patrol and queue labels according to console locale", () => {
     expect(formatPatrolRunLabel(["Task A"], "zh-CN")).toBe("Task A");
     expect(formatPatrolRunLabel(["Task A", "Task B"], "zh-CN")).toBe("Task A、Task B");
     expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "zh-CN")).toBe(
@@ -349,11 +348,6 @@ describe("Localized detailed run notifications", () => {
     expect(formatDefaultQueueLabel("device", 3, "zh-CN")).toBe("任务队列（3 项）");
     expect(formatDefaultQueueLabel("headless", 2, "en-US")).toBe("Headless queue (2 item(s))");
     expect(formatDefaultQueueLabel("device", 3, "en-US")).toBe("Task queue (3 item(s))");
-
-    expect(formatRetryBatchLabel("Demo Job", "zh-CN")).toBe("Demo Job (重试)");
-    expect(formatRetryBatchLabel("Demo Job", "en-US")).toBe("Demo Job (Retry)");
-    expect(stripRetryBatchSuffix("Demo Job (重试)")).toBe("Demo Job");
-    expect(stripRetryBatchSuffix("Demo Job (Retry)")).toBe("Demo Job");
   });
 
   it("formats recovery-skipped, intervention, and watchdog notifications in zh-CN and en-US", () => {

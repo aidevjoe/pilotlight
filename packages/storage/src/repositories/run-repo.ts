@@ -31,16 +31,6 @@ export interface RunFailureSnapshot extends RunFailureSnapshotMeta {
   image: Uint8Array;
 }
 
-export type RunAccountOutcome = "success" | "expired" | "blocked" | "failed";
-
-export interface RunAccountMeta {
-  envId: string;
-  envName: string;
-  remark?: string;
-  tags?: string[];
-  accountOutcome?: RunAccountOutcome;
-}
-
 export interface RunArtifactRecord {
   artifactId: string;
   runId: string;
@@ -69,10 +59,6 @@ export interface RunRecord {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
-  /** 多账号扇出批次 ID；普通运行为 undefined。 */
-  batchId?: string;
-  /** 多账号扇出时关联的账号元数据与归类结果。 */
-  account?: RunAccountMeta;
 }
 
 interface RunRow {
@@ -88,8 +74,6 @@ interface RunRow {
   output_json?: string | null;
   script_id?: string | null;
   entry_id?: string | null;
-  batch_id?: string | null;
-  account_json?: string | null;
 }
 
 interface RunArtifactRow {
@@ -134,9 +118,6 @@ interface ScreenFramePayload {
 }
 
 function mapRunRow(row: RunRow, artifactCount?: number): RunRecord {
-  const account = row.account_json
-    ? parseJson<RunAccountMeta | undefined>(row.account_json, undefined)
-    : undefined;
   const output = row.output_json
     ? parseJson<Record<string, unknown> | undefined>(row.output_json, undefined)
     : undefined;
@@ -154,8 +135,6 @@ function mapRunRow(row: RunRow, artifactCount?: number): RunRecord {
     ...(artifactCount && artifactCount > 0 ? { artifactCount } : {}),
     scriptId: row.script_id ? String(row.script_id) : undefined,
     entryId: row.entry_id ? String(row.entry_id) : undefined,
-    batchId: row.batch_id ? String(row.batch_id) : undefined,
-    account,
   };
 }
 
@@ -226,8 +205,6 @@ export class RunRepository {
     summary?: Record<string, unknown>;
     scriptId?: string;
     entryId?: string;
-    batchId?: string;
-    account?: RunAccountMeta;
   }): RunRecord {
     const targetKind: TargetKind = input.targetKind ?? "device";
     const targetId = normalizeTargetId(targetKind, input.targetId);
@@ -242,16 +219,14 @@ export class RunRepository {
       summary: input.summary ?? {},
       scriptId: input.scriptId,
       entryId: input.entryId,
-      batchId: input.batchId,
-      account: input.account,
     };
     this.db.raw
       .prepare(`
         INSERT INTO runs (
           run_id, target_kind, target_id, run_kind, label, status, started_at, finished_at,
-          summary_json, script_id, entry_id, batch_id, account_json
+          summary_json, script_id, entry_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
       `)
       .run(
         record.runId,
@@ -264,8 +239,6 @@ export class RunRepository {
         JSON.stringify(record.summary),
         record.scriptId ?? null,
         record.entryId ?? null,
-        record.batchId ?? null,
-        record.account ? JSON.stringify(record.account) : null,
       );
     return record;
   }
@@ -323,17 +296,6 @@ export class RunRepository {
     return Number(res.changes) > 0;
   }
 
-  updateRunAccount(runId: string, account: RunAccountMeta): boolean {
-    const res = this.db.raw
-      .prepare(`
-        UPDATE runs
-        SET account_json = ?
-        WHERE run_id = ?
-      `)
-      .run(JSON.stringify(account), runId);
-    return Number(res.changes) > 0;
-  }
-
   resolveRunId(runIdOrSuffix: string): string | undefined {
     const exact = this.db.raw
       .prepare("SELECT run_id FROM runs WHERE run_id = ?")
@@ -375,7 +337,6 @@ export class RunRepository {
     targetKind?: TargetKind;
     targetId?: string;
     scriptId?: string;
-    batchId?: string;
     status?: string;
     sinceMs?: number;
     limit?: number;
@@ -395,10 +356,6 @@ export class RunRepository {
     if (options?.scriptId) {
       conditions.push("script_id = ?");
       params.push(options.scriptId);
-    }
-    if (options?.batchId) {
-      conditions.push("batch_id = ?");
-      params.push(options.batchId);
     }
     if (options?.status) {
       conditions.push("status = ?");

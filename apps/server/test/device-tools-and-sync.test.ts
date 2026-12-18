@@ -128,6 +128,7 @@ function makeMockAdapter(
     clicks,
     keys,
     getDisplaySize: async () => ({ width: 1000, height: 2000 }),
+    refreshDisplaySize: async () => ({ width: 1000, height: 2000 }),
     currentApp: async () => "com.demo.app",
     screenshot: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
     dumpHierarchy: async () => "<hierarchy />",
@@ -137,19 +138,13 @@ function makeMockAdapter(
     swipe: async () => {},
     swipePoints: async () => {},
     back: async () => {},
-    home: async () => {
-      keys.push("home");
-    },
-    wakeUp: async () => {},
     startApp: async () => {},
     startUrl: async () => {},
     inputText: async () => {},
     pressKey: async (key) => {
       keys.push(key);
     },
-    setClipboard: async () => {},
-    getClipboard: async () => "",
-    dispose: async () => {},
+    close: async () => {},
     ...overrides,
   };
 }

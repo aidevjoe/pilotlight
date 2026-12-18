@@ -1062,11 +1062,6 @@ try {
           if (hit) hit.status = status;
         }
       },
-      async markCurrent(status, message) {
-        console.log(
-          `[MOCK env.markCurrent] status=${status}${message ? ` (${message})` : ""}`,
-        );
-      },
       async set(name, value, opts = {}) {
         const list = envEntriesByName.get(name) ?? [];
         const hit = opts.id ? list.find((e) => e.id === opts.id) : list[0];
@@ -1087,30 +1082,6 @@ try {
         list.push(entry);
         envEntriesByName.set(name, list);
         console.log(`[MOCK env.set] created ${name} (id=${entry.id})`);
-        return { ...entry };
-      },
-      async setCurrent(value) {
-        const accountEnv = matchedEntry?.accountEnv ?? manifest.accountEnv;
-        if (!accountEnv) {
-          throw new Error("ctx.env.setCurrent() requires manifest.accountEnv");
-        }
-        const list = envEntriesByName.get(accountEnv) ?? [];
-        const hit = list[0];
-        if (hit) {
-          hit.value = String(value);
-          hit.status = "active";
-          console.log(`[MOCK env.setCurrent] updated ${accountEnv} (id=${hit.id})`);
-          return { ...hit };
-        }
-        const entry = {
-          id: `mock-env-${Date.now()}`,
-          name: accountEnv,
-          value: String(value),
-          status: "active",
-        };
-        list.push(entry);
-        envEntriesByName.set(accountEnv, list);
-        console.log(`[MOCK env.setCurrent] created ${accountEnv} (id=${entry.id})`);
         return { ...entry };
       },
     },

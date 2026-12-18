@@ -61,8 +61,7 @@ export interface MarketPackageEntry {
   entriesCount?: number;
   triggerMode?: "standard" | "cooldown";
   platforms?: Array<"android" | "ios" | "headless">;
-  accountEnv?: string;
-  allowedEnv?: string[];
+  envAllowlist?: string[];
 }
 
 export interface MarketIndex {

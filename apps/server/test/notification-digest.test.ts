@@ -42,7 +42,6 @@ function createMockReqRes(method: string, pathAndQuery: string, body?: unknown) 
     },
     writeHead(code: number) {
       statusCode = code;
-      this.statusCode = code;
       return this;
     },
     end(chunk?: string | Buffer) {

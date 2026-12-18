@@ -30,7 +30,7 @@ describe("@pilot/server run output & artifacts API", () => {
       host: "127.0.0.1",
       port: 0,
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
     const ctx = inst.context;
@@ -118,7 +118,7 @@ describe("@pilot/server run output & artifacts API", () => {
       host: "127.0.0.1",
       port: 0,
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
 
@@ -163,7 +163,7 @@ describe("@pilot/server run output & artifacts API", () => {
       host: "127.0.0.1",
       port: 0,
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
     const ctx = inst.context;
@@ -222,7 +222,7 @@ describe("@pilot/server run output & artifacts API", () => {
       port: 0,
       mode: "headless",
       enableBackgroundSchedulers: false,
-      authPolicy: { disabled: true },
+      disableAuth: true,
     });
     const ctx = inst.context;
 

@@ -75,9 +75,6 @@ find_sdk() {
   return 1
 }
 
-# Remove legacy PP-OCRv4 models so they are not bundled into the APK
-rm -f "$MODEL_DIR"/ch_PP-OCRv4_*.onnx "$MODEL_DIR"/ppocr_keys_v1.txt
-
 # Official PaddlePaddle ONNX exports (ModelScope mirror)
 ensure_asset "$DET_MODEL" \
   "$MS_HOST/models/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/master/inference.onnx" \

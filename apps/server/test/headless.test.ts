@@ -67,7 +67,7 @@ function buildHeadlessHarness(
     version: "1.0.0",
     runtime: "L2-subprocess",
     sourceCode: "export default { run() {} }",
-    manifest,
+    manifest: { ...manifest, scriptId: "hl.job" },
     enabled: true,
   });
   scriptVersionRepo.upsertVersion({
@@ -303,7 +303,7 @@ describe("@pilot/server headless execution", () => {
         runtime: "L2-subprocess",
         sourceCode: "export default { run() {} }",
         manifest: {
-          id: "android.only",
+          scriptId: "android.only",
           name: "Android Only",
           version: "1.0.0",
           entry: "index.ts",
@@ -429,7 +429,7 @@ describe("@pilot/server headless execution", () => {
         version: installed.version,
         runtime: "L2-subprocess",
         sourceCode: "",
-        manifest: installed.manifest,
+        manifest: { ...installed.manifest, scriptId: installed.id },
         enabled: true,
       });
       h.scriptVersionRepo.upsertVersion({
@@ -531,6 +531,21 @@ describe("@pilot/server headless execution", () => {
         enabled: true,
         scheduleType: "interval",
         intervalMinutes: 1,
+        jitter: {
+          enabled: false,
+          mode: "off",
+          offsetMin: 0,
+          offsetMax: 0,
+          granularity: "second",
+          deviceStagger: false,
+          staggerSeconds: 0,
+        },
+        overlap: "queue",
+        catchup: false,
+        catchupWindowSeconds: 0,
+        taskTimeoutSeconds: 0,
+        retryLimit: 0,
+        retryDelaySeconds: 0,
         steps: ["script:nonexistent"],
         taskKinds: [],
       });
@@ -589,7 +604,7 @@ describe("@pilot/server headless execution", () => {
         version: recInstalled.version,
         runtime: "L2-subprocess",
         sourceCode: "",
-        manifest: recInstalled.manifest,
+        manifest: { ...recInstalled.manifest, scriptId: recInstalled.id },
         enabled: true,
       });
       cp.context.scriptVersionRepo.upsertVersion({
@@ -630,7 +645,7 @@ describe("@pilot/server headless execution", () => {
         version: blockedInstalled.version,
         runtime: "L2-subprocess",
         sourceCode: "",
-        manifest: blockedInstalled.manifest,
+        manifest: { ...blockedInstalled.manifest, scriptId: blockedInstalled.id },
         enabled: true,
       });
       cp.context.scriptVersionRepo.upsertVersion({
@@ -698,7 +713,7 @@ describe("@pilot/server headless execution", () => {
         version: poolInstalled.version,
         runtime: "L2-subprocess",
         sourceCode: "",
-        manifest: poolInstalled.manifest,
+        manifest: { ...poolInstalled.manifest, scriptId: poolInstalled.id },
         enabled: true,
       });
       cp.context.scriptVersionRepo.upsertVersion({

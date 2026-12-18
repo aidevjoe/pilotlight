@@ -591,11 +591,8 @@ export class KvStoreHandle implements StoreHandle {
     private readonly kvRepo: KvRepository,
     scriptId: string,
     private readonly runMode: RunMode = "live",
-    accountScopeId?: string,
   ) {
-    this.namespace = accountScopeId
-      ? `script:${scriptId}:env:${accountScopeId}`
-      : `script:${scriptId}`;
+    this.namespace = `script:${scriptId}`;
   }
 
   async get(key: string): Promise<unknown> {
@@ -898,7 +895,6 @@ export class SessionLogHandle extends TraceLogHandle {
  * 环境变量句柄（支持 dry-run 拦截状态回写与受控写回内存层隔离）。
  */
 export class EnvVarHandle implements EnvHandle {
-  private readonly markedStatuses = new Map<string, ScriptEnvStatus>();
   private readonly dryRunOverlay = new Map<
     string,
     {
@@ -916,14 +912,9 @@ export class EnvVarHandle implements EnvHandle {
     private readonly envRepo: EnvRepository,
     private readonly runMode: RunMode = "live",
     private readonly trace?: TraceLoggerContract,
-    private readonly scopedAccount?: { envId: string; envName: string },
     private readonly onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void,
     private readonly envBindings?: ScriptEnvBindingMap,
   ) {}
-
-  getMarkedStatus(envId: string): ScriptEnvStatus | undefined {
-    return this.markedStatuses.get(envId);
-  }
 
   private resolveBoundSlotForRecord(id: string, physicalName: string): string | undefined {
     if (!this.envBindings) return undefined;
@@ -938,26 +929,6 @@ export class EnvVarHandle implements EnvHandle {
       }
     }
     return undefined;
-  }
-
-  private isScopedSlot(slotName: string): boolean {
-    if (!this.scopedAccount) return false;
-    const binding = this.envBindings?.[slotName];
-    if (binding) {
-      return binding.targetEnvId
-        ? binding.targetEnvId === this.scopedAccount.envId
-        : binding.targetName === this.scopedAccount.envName;
-    }
-    return slotName === this.scopedAccount.envName;
-  }
-
-  getCurrentEnvName(): string | undefined {
-    if (!this.scopedAccount) return undefined;
-    const boundSlot = this.resolveBoundSlotForRecord(
-      this.scopedAccount.envId,
-      this.scopedAccount.envName,
-    );
-    return boundSlot ?? this.scopedAccount.envName;
   }
 
   private toScriptEntry(item: {
@@ -977,25 +948,11 @@ export class EnvVarHandle implements EnvHandle {
   }
 
   async get(name: string): Promise<string | undefined> {
-    if (this.isScopedSlot(name) && this.scopedAccount) {
-      const overlaid = this.dryRunOverlay.get(this.scopedAccount.envId);
-      if (overlaid) return overlaid.value;
-      const rec = this.envRepo.getById(this.scopedAccount.envId);
-      return rec?.value;
-    }
     const entries = await this.list(name);
     return entries[0]?.value;
   }
 
   async list(name: string): Promise<ScriptEnvEntry[]> {
-    if (this.isScopedSlot(name) && this.scopedAccount) {
-      const overlaid = this.dryRunOverlay.get(this.scopedAccount.envId);
-      if (overlaid) return [this.toScriptEntry(overlaid)];
-      const rec = this.envRepo.getById(this.scopedAccount.envId);
-      if (!rec) return [];
-      return [this.toScriptEntry(rec)];
-    }
-
     const binding = this.envBindings?.[name];
     if (binding?.targetEnvId) {
       const overlaid = this.dryRunOverlay.get(binding.targetEnvId);
@@ -1030,7 +987,6 @@ export class EnvVarHandle implements EnvHandle {
   }
 
   async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
-    this.markedStatuses.set(id, status);
     if (this.runMode === "dryRun") {
       const overlaid = this.dryRunOverlay.get(id);
       if (overlaid) {
@@ -1046,15 +1002,6 @@ export class EnvVarHandle implements EnvHandle {
     if (status === "expired" || status === "invalid") {
       this.onEnvUnhealthy?.(id, status);
     }
-  }
-
-  async markCurrent(status: ScriptEnvStatus, message?: string): Promise<void> {
-    if (!this.scopedAccount) {
-      throw new Error(
-        "ctx.env.markCurrent() requires manifest.accountEnv to be declared on the script",
-      );
-    }
-    await this.markStatus(this.scopedAccount.envId, status, message);
   }
 
   async set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> {
@@ -1097,22 +1044,6 @@ export class EnvVarHandle implements EnvHandle {
         ...(options.remark !== undefined ? { remark: options.remark } : {}),
         ...(options.tags !== undefined ? { tags: options.tags } : {}),
         ...(options.enabled !== undefined ? { enabled: options.enabled } : {}),
-      });
-    } else if (
-      this.isScopedSlot(trimmedName) &&
-      this.scopedAccount &&
-      options?.remark === undefined
-    ) {
-      const existing = this.envRepo.getById(this.scopedAccount.envId);
-      if (!existing) {
-        throw new Error(`Scoped account env '${this.scopedAccount.envId}' not found`);
-      }
-      record = this.envRepo.update(existing.id, {
-        value,
-        status: "active",
-        statusMessage: "",
-        ...(options?.tags !== undefined ? { tags: options.tags } : {}),
-        ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
       });
     } else if (binding?.targetEnvId && options?.remark === undefined) {
       const existing = this.envRepo.getById(binding.targetEnvId);
@@ -1162,7 +1093,6 @@ export class EnvVarHandle implements EnvHandle {
     if (!record) {
       throw new Error(`Failed to persist env variable '${physicalName}'`);
     }
-    this.markedStatuses.set(record.id, "active");
     this.trace?.info(
       `${created ? "Created" : "Updated"} env variable '${record.name}' (${record.id})`,
       { envName: record.name, envId: record.id, created },
@@ -1196,15 +1126,6 @@ export class EnvVarHandle implements EnvHandle {
         throw new Error(
           `Env variable '${options.id}' belongs to '${existing.name}', not '${physicalName}'`,
         );
-      }
-      targetId = existing.id;
-      targetName = existing.name;
-      baseRemark = existing.remark;
-      baseEnabled = existing.enabled;
-    } else if (this.isScopedSlot(slotName) && this.scopedAccount && options?.remark === undefined) {
-      const existing = lookupById(this.scopedAccount.envId);
-      if (!existing) {
-        throw new Error(`Scoped account env '${this.scopedAccount.envId}' not found`);
       }
       targetId = existing.id;
       targetName = existing.name;
@@ -1273,19 +1194,7 @@ export class EnvVarHandle implements EnvHandle {
       status: "active" as ScriptEnvStatus,
     };
     this.dryRunOverlay.set(id, updated);
-    this.markedStatuses.set(id, "active");
     return this.toScriptEntry(updated);
-  }
-
-  async setCurrent(value: string): Promise<ScriptEnvEntry> {
-    if (!this.scopedAccount) {
-      throw new Error(
-        "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
-      );
-    }
-    return await this.set(this.getCurrentEnvName() ?? this.scopedAccount.envName, value, {
-      id: this.scopedAccount.envId,
-    });
   }
 
   async getNameById(id: string): Promise<string | undefined> {
@@ -1293,9 +1202,6 @@ export class EnvVarHandle implements EnvHandle {
     if (!rec) return undefined;
     const boundSlot = this.resolveBoundSlotForRecord(rec.id, rec.name);
     if (boundSlot) return boundSlot;
-    if (this.scopedAccount && this.scopedAccount.envId === id) {
-      return this.scopedAccount.envName;
-    }
     // 若同名槽位已被显式重映射到其他目标，禁止回退暴露原物理同名条目
     if (this.envBindings?.[rec.name]) {
       return undefined;

@@ -39,9 +39,8 @@ curl '${fixtureUrl("api.example.com", "/v1/status?src=web")}' \\
 
     const generated = generateHeadlessScript(parsed);
     expect(generated.manifest.platforms).toEqual(["headless"]);
-    expect(generated.manifest.permissions).toEqual(["http.outbound", "env.read", "env.status"]);
-    expect(generated.manifest.accountEnv).toBe("EXAMPLE_COOKIE");
-    expect(generated.manifest.allowedEnv).toBeUndefined();
+    expect(generated.manifest.permissions).toEqual(["http.outbound", "env.read"]);
+    expect(generated.manifest.envAllowlist).toEqual(["EXAMPLE_COOKIE"]);
     expect(generated.sourceCode).toContain('impersonate: "chrome"');
     expect(generated.sourceCode).toContain("cookies: credential,");
     expect(generated.sourceCode).not.toContain('"Cookie":');
@@ -49,8 +48,7 @@ curl '${fixtureUrl("api.example.com", "/v1/status?src=web")}' \\
     expect(generated.sourceCode).not.toContain("Sec-Fetch-Site");
     expect(generated.sourceCode).not.toContain("User-Agent");
     expect(generated.sourceCode).toContain("session.postForm(");
-    expect(generated.sourceCode).toContain('await ctx.env.markCurrent("expired"');
-    expect(generated.sourceCode).toContain('await ctx.env.markCurrent("active")');
+    expect(generated.sourceCode).not.toContain("markCurrent");
   });
 
   it("parses Windows cmd cURL with ^ continuation, ^ escaping, -G query appending, and -u Basic auth", () => {
@@ -68,10 +66,8 @@ curl '${fixtureUrl("api.example.com", "/v1/status?src=web")}' \\
     expect(parsed.requests[0]?.method).toBe("GET");
     expect(parsed.requests[0]?.url).toBe(fixtureUrl("app.demo.test", "/api/tasks?page=1&size=20"));
 
-    const generated = generateHeadlessScript(parsed, { useAccountEnv: false });
-    // useAccountEnv=false must use allowedEnv and omit env.status & markCurrent
-    expect(generated.manifest.accountEnv).toBeUndefined();
-    expect(generated.manifest.allowedEnv).toEqual(["APP_TOKEN"]);
+    const generated = generateHeadlessScript(parsed);
+    expect(generated.manifest.envAllowlist).toEqual(["APP_TOKEN"]);
     expect(generated.manifest.permissions).toEqual(["http.outbound", "env.read"]);
     expect(generated.sourceCode).toContain('"Authorization": credential,');
     expect(generated.sourceCode).not.toContain("markCurrent");
@@ -256,12 +252,11 @@ curl '${fixtureUrl("api.other.test", "/v1/public")}' \\
     expect(generated.sourceCode).toContain('"Authorization": credential,');
     expect(generated.sourceCode.match(/"Authorization": credential/g)?.length).toBe(1);
     expect(generated.warnings.some((w) => w.toLowerCase().includes("multiple origins"))).toBe(true);
-    // Generated script uses valid ScriptRunOutcome status ("done") and throws on partial failure before markCurrent("active")
+    // Generated script uses valid ScriptRunOutcome status ("done"), throws on partial failure, and does not emit markCurrent()
     expect(generated.sourceCode).not.toContain('status: "failed"');
     const throwIdx = generated.sourceCode.indexOf("if (okCount < results.length)");
-    const markActiveIdx = generated.sourceCode.indexOf('await ctx.env.markCurrent("active")');
     expect(throwIdx).toBeGreaterThan(-1);
-    expect(markActiveIdx).toBeGreaterThan(throwIdx);
+    expect(generated.sourceCode).not.toContain("markCurrent");
 
     // Multi-origin HAR with two distinct Cookies warns about dropped secondary origin Cookie
     const multiCookieHar = {
@@ -517,13 +512,9 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
       let callIndex = 0;
       const infoLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
       const warnLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
-      const marks: Array<{ status: string; reason?: string }> = [];
       const ctx = {
         env: {
           get: () => "sid=PLACEHOLDER_ASSERT_COOKIE",
-          markCurrent: async (status: string, reason?: string) => {
-            marks.push({ status, reason });
-          },
         },
         http: {
           createSession: () => ({
@@ -551,7 +542,7 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
       } catch (err) {
         error = err;
       }
-      return { callIndex, infoLogs, warnLogs, marks, outcome, error };
+      return { callIndex, infoLogs, warnLogs, outcome, error };
     };
 
     // 1. Step 1 HTTP 200 containing auth-expired keyword -> short-circuits, marks expired, returns blocked
@@ -571,11 +562,9 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
     ]);
     expect(expiredRun.callIndex).toBe(1);
     expect((expiredRun.outcome as { status?: string })?.status).toBe("blocked");
-    expect(expiredRun.marks).toHaveLength(1);
-    expect(expiredRun.marks[0]?.status).toBe("expired");
     expect(expiredRun.warnLogs[0]?.meta?.matchedExpiredKeyword).toBe("未登录");
 
-    // 2. Step 1 without success keyword + Step 2 with success keyword -> done + marks active
+    // 2. Step 1 without success keyword + Step 2 with success keyword -> done (no auto markCurrent)
     const okRun = await runScenario([
       {
         status: 200,
@@ -593,7 +582,6 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
     expect(okRun.error).toBeUndefined();
     expect(okRun.callIndex).toBe(2);
     expect((okRun.outcome as { status?: string })?.status).toBe("done");
-    expect(okRun.marks).toEqual([{ status: "active", reason: undefined }]);
 
     // 3. Step 2 HTTP 200 but missing success keyword -> warns, throws, does not mark active
     const failRun = await runScenario([
@@ -612,7 +600,6 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
     ]);
     expect(failRun.callIndex).toBe(2);
     expect(failRun.error).toBeInstanceOf(Error);
-    expect(failRun.marks).toHaveLength(0);
     expect(failRun.warnLogs[0]?.meta?.assertionFailed).toBe("missing_success_keyword");
   });
 
@@ -656,13 +643,9 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
     if (!mod.exports.default) throw new Error("Missing default export");
 
     const infoLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
-    const marks: Array<{ status: string; reason?: string }> = [];
     const outcome = await mod.exports.default.run({
       env: {
         get: () => "sid=PLACEHOLDER_JS_COOKIE",
-        markCurrent: async (status: string, reason?: string) => {
-          marks.push({ status, reason });
-        },
       },
       http: {
         createSession: () => ({
@@ -686,7 +669,6 @@ curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
 
     expect((outcome as { status?: string })?.status).toBe("done");
     expect(infoLogs[0]?.meta?.body).toEqual({ code: 0, msg: "已签到" });
-    expect(marks).toEqual([{ status: "active", reason: undefined }]);
   });
 
   it("detects dynamic timestamp, signature, and nonce parameters and emits TODO + warning without leaking values", () => {

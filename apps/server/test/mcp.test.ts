@@ -154,7 +154,6 @@ describe("server Streamable HTTP MCP", () => {
     expect(names).toContain("pilot_upsert_env_var");
     expect(names).toContain("pilot_rollback_script");
     expect(names).toContain("pilot_get_run_health");
-    expect(names).toContain("pilot_retry_failed_batch");
     expect(names).toContain("pilot_list_runs");
     expect(names).toContain("pilot_get_sdk_docs");
     expect(names).toContain("pilot_get_foreground");
@@ -169,7 +168,7 @@ describe("server Streamable HTTP MCP", () => {
     expect(names).toContain("pilot_device_diagnose");
     expect(names).toContain("pilot_install_zip");
     expect(names).toContain("pilot_import_http_script");
-    expect(SERVER_MCP_TOOLS).toHaveLength(39);
+    expect(SERVER_MCP_TOOLS).toHaveLength(38);
 
     const resources = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
@@ -199,7 +198,7 @@ describe("server Streamable HTTP MCP", () => {
     });
     const headlessTools =
       (headlessList?.result as { tools: Array<{ name: string }> } | undefined)?.tools ?? [];
-    expect(headlessTools).toHaveLength(29);
+    expect(headlessTools).toHaveLength(28);
     expect(headlessTools.some((t) => t.name === "pilot_screenshot_device")).toBe(false);
     expect(headlessTools.some((t) => t.name === "pilot_match_template")).toBe(false);
     expect(headlessTools.some((t) => t.name === "pilot_device_diagnose")).toBe(false);
@@ -330,7 +329,7 @@ export default defineHeadlessScript({
       width: 1080,
       height: 2400,
       image: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
-      actions: [{ kind: "click", label: "Confirm", ts: Date.now() }],
+      actions: [{ deviceId: "android:test", kind: "click", label: "Confirm", ts: Date.now() }],
       errorMessage: "Element not found",
     });
 
@@ -991,8 +990,8 @@ export default defineHeadlessScript({
       screenSize: "1080x2400",
       nodeCount: 2,
       nodes: [
-        { text: "Primary Action", bounds: [100, 200, 400, 280], clickable: true },
-        { text: "Close", bounds: [900, 120, 980, 200], clickable: true },
+        { text: "Primary Action", source: "ocr", bounds: [100, 200, 400, 280] },
+        { text: "Close", source: "ocr", bounds: [900, 120, 980, 200] },
       ],
       unpositionedText: ["Status Banner"],
     });
@@ -1541,6 +1540,7 @@ return "done";`,
           platform: "android",
           transportAddr: "127.0.0.1:5555",
           state: "online",
+          info: "",
         },
       ],
       connect: async (id) => createFakeAdapter(id),
@@ -1552,18 +1552,12 @@ return "done";`,
       platform: "android",
       name: "Mock Android",
       transportAddr: "127.0.0.1:5555",
-      connectionMode: "usb",
-      status: "online",
-      tags: [],
     });
     ctx.deviceRepo.upsert({
       deviceId: "ios:mock1",
       platform: "ios",
       name: "Mock iOS",
       transportAddr: "127.0.0.1:8100",
-      connectionMode: "wifi",
-      status: "online",
-      tags: [],
     });
 
     // 1. pilot_inspect_device with region + includeScreenshot + includeHierarchy
@@ -1734,7 +1728,7 @@ return "done";`,
     expect(ctx.auditRepo.query({ action: "device.diagnose" }).items).toHaveLength(1);
   });
 
-  it("supports pilot_script_store list/get/delete/clear with TTL unwrapping and account namespaces", async () => {
+  it("supports pilot_script_store list/get/delete/clear with TTL unwrapping", async () => {
     const ctx = makeCtx();
     await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
@@ -1765,11 +1759,6 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
       v: "stale",
       exp: now - 1000,
     });
-    ctx.kvRepo.set("script:custom.store_demo:env:acc-1", "token", {
-      __pilotTtl: 1,
-      v: "tok-abc",
-      exp: now + 120_000,
-    });
 
     // 1. list default namespace with prefix filter unwraps TTL and prunes expired key
     const listRes = await handleMcpJsonRpc(ctx, {
@@ -1794,7 +1783,7 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     expect(typeof listJson.entries[0]?.expiresAt).toBe("number");
     expect(ctx.kvRepo.get("script:custom.store_demo", "cache:expired")).toBeUndefined();
 
-    // 2. list across account namespaces
+    // 2. list all entries in script namespace
     const listAllRes = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
       id: 122,
@@ -1804,7 +1793,6 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         arguments: {
           scriptId: "custom.store_demo",
           action: "list",
-          includeAccountNamespaces: true,
         },
       },
     });
@@ -1813,13 +1801,13 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         ?.text ?? "{}",
     ) as {
       count: number;
-      entries: Array<{ key: string; accountEnvId?: string; value: unknown }>;
+      entries: Array<{ key: string; value: unknown }>;
     };
-    expect(listAllJson.count).toBe(3);
-    expect(listAllJson.entries.find((e) => e.accountEnvId === "acc-1")?.value).toBe("tok-abc");
+    expect(listAllJson.count).toBe(2);
+    expect(listAllJson.entries.find((e) => e.key === "cursor")?.value).toBe("p-1");
 
-    // 3. get specific key in account namespace
-    const getAccRes = await handleMcpJsonRpc(ctx, {
+    // 3. get specific key with TTL unwrap
+    const getRes = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
       id: 123,
       method: "tools/call",
@@ -1828,20 +1816,19 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         arguments: {
           scriptId: "custom.store_demo",
           action: "get",
-          accountEnvId: "acc-1",
-          key: "token",
+          key: "cache:fresh",
         },
       },
     });
-    const getAccJson = JSON.parse(
-      (getAccRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]
-        ?.text ?? "{}",
+    const getJson = JSON.parse(
+      (getRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]?.text ??
+        "{}",
     ) as { found: boolean; value: unknown; expiresAt?: number };
-    expect(getAccJson.found).toBe(true);
-    expect(getAccJson.value).toBe("tok-abc");
-    expect(typeof getAccJson.expiresAt).toBe("number");
+    expect(getJson.found).toBe(true);
+    expect(getJson.value).toEqual({ count: 42 });
+    expect(typeof getJson.expiresAt).toBe("number");
 
-    // 4. delete single key + clear all namespaces with audit records
+    // 4. delete single key + clear namespace with audit records
     const delRes = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
       id: 124,
@@ -1866,7 +1853,6 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         arguments: {
           scriptId: "custom.store_demo",
           action: "clear",
-          includeAccountNamespaces: true,
         },
       },
     });
@@ -1874,8 +1860,8 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
       (clearRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]?.text ??
         "{}",
     ) as { cleared: number };
-    expect(clearJson.cleared).toBe(2);
-    expect(ctx.kvRepo.listNamespacesByPrefix("script:custom.store_demo")).toEqual([]);
+    expect(clearJson.cleared).toBe(1);
+    expect(ctx.kvRepo.listByNamespace("script:custom.store_demo")).toEqual({});
     expect(ctx.auditRepo.query({ action: "script.store_delete" }).items).toHaveLength(1);
     expect(ctx.auditRepo.query({ action: "script.store_clear" }).items).toHaveLength(1);
   });
@@ -2090,7 +2076,6 @@ export default defineHeadlessScript({
         name: "pilot_import_http_script",
         arguments: {
           raw: "curl 'api.example.com/v1/sign' -H 'Cookie: sid=PLACEHOLDER_MCP_SECRET_42' -H 'User-Agent: Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36'",
-          useAccountEnv: true,
         },
       },
     });
@@ -2104,19 +2089,151 @@ export default defineHeadlessScript({
       format: string;
       suggestedEnvName?: string;
       suggestedImpersonate?: string;
-      manifest: { id: string; accountEnv?: string; permissions: string[] };
+      manifest: { id: string; envAllowlist?: string[]; permissions: string[] };
       sourceCode: string;
     };
     expect(payload.ok).toBe(true);
     expect(payload.format).toBe("curl");
     expect(payload.suggestedEnvName).toBe("EXAMPLE_COOKIE");
     expect(payload.suggestedImpersonate).toBe("chrome");
-    expect(payload.manifest.accountEnv).toBe("EXAMPLE_COOKIE");
-    expect(payload.manifest.permissions).toEqual(["http.outbound", "env.read", "env.status"]);
+    expect(payload.manifest.envAllowlist).toEqual(["EXAMPLE_COOKIE"]);
+    expect(payload.manifest.permissions).toEqual(["http.outbound", "env.read"]);
     expect(payload.sourceCode).toContain("defineHeadlessScript");
     expect(payload.sourceCode).toContain("cookies: credential,");
     // Strictly read-only: neither script nor env var is persisted
     expect(ctx.scriptRepo.list()).toHaveLength(0);
     expect(ctx.envRepo.list()).toHaveLength(0);
+  });
+
+  it("returns envSlots in pilot_list_scripts and validates envAllowlist strictly in pilot_save_script and pilot_eval_snippet", async () => {
+    const ctx = makeCtx("headless");
+    ctx.envRepo.create({
+      name: "MY_API_TOKEN",
+      value: "tok-123",
+      remark: "primary",
+    });
+
+    const sourceCode = `import { defineHeadlessScript } from "@pilot/script-sdk";
+export default defineHeadlessScript({
+  async run() {
+    return { status: "done" };
+  },
+});
+`;
+
+    // Valid envAllowlist saves cleanly and pilot_list_scripts returns resolved envSlots
+    const saveOk = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 150,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_script",
+        arguments: {
+          scriptId: "custom.env_slots_demo",
+          name: "Env Slots Demo",
+          platforms: ["headless"],
+          permissions: ["env.read"],
+          envAllowlist: ["MY_API_TOKEN"],
+          sourceCode,
+        },
+      },
+    });
+    expect((saveOk?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+
+    const listRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 151,
+      method: "tools/call",
+      params: { name: "pilot_list_scripts", arguments: {} },
+    });
+    const listPayload = JSON.parse(
+      (listRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]?.text ??
+        "{}",
+    ) as {
+      items: Array<{
+        scriptId: string;
+        envSlots?: Array<{
+          slotName: string;
+          targetName: string;
+          matchCount: number;
+          status: string;
+        }>;
+      }>;
+    };
+    const scriptItem = listPayload.items.find((s) => s.scriptId === "custom.env_slots_demo");
+    expect(scriptItem?.envSlots).toEqual([
+      expect.objectContaining({
+        slotName: "MY_API_TOKEN",
+        targetName: "MY_API_TOKEN",
+        matchCount: 1,
+        status: "matched",
+      }),
+    ]);
+
+    // Non-string element or >64 items in envAllowlist rejected by pilot_save_script
+    const saveNonString = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 152,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_script",
+        arguments: {
+          scriptId: "custom.env_bad_type",
+          name: "Bad Type",
+          platforms: ["headless"],
+          permissions: ["env.read"],
+          envAllowlist: ["OK", 123],
+          sourceCode,
+        },
+      },
+    });
+    expect((saveNonString?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    const saveTooMany = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 153,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_script",
+        arguments: {
+          scriptId: "custom.env_too_many",
+          name: "Too Many",
+          platforms: ["headless"],
+          permissions: ["env.read"],
+          envAllowlist: Array.from({ length: 65 }, (_, i) => `VAR_${i}`),
+          sourceCode,
+        },
+      },
+    });
+    expect((saveTooMany?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    // Non-string element or >64 items in envAllowlist rejected by pilot_eval_snippet
+    const evalNonString = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 154,
+      method: "tools/call",
+      params: {
+        name: "pilot_eval_snippet",
+        arguments: {
+          code: "return 1;",
+          envAllowlist: [123],
+        },
+      },
+    });
+    expect((evalNonString?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    const evalTooMany = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 155,
+      method: "tools/call",
+      params: {
+        name: "pilot_eval_snippet",
+        arguments: {
+          code: "return 1;",
+          envAllowlist: Array.from({ length: 65 }, (_, i) => `VAR_${i}`),
+        },
+      },
+    });
+    expect((evalTooMany?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
   });
 });

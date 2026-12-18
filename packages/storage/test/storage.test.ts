@@ -48,8 +48,8 @@ describe("@pilot/storage", () => {
     const names = runColumns.map((col) => col.name);
     expect(names).toContain("script_id");
     expect(names).toContain("entry_id");
-    expect(names).toContain("batch_id");
-    expect(names).toContain("account_json");
+    expect(names).not.toContain("batch_id");
+    expect(names).not.toContain("account_json");
     expect(names).toContain("output_json");
 
     const versionRow = db.raw.prepare("PRAGMA user_version").get() as { user_version?: number };
@@ -134,21 +134,19 @@ describe("@pilot/storage", () => {
     db.close();
   });
 
-  it("deletes KV entries by namespace prefix including multi-account scopes without touching sibling namespaces", () => {
+  it("deletes KV entries by namespace without touching sibling namespaces", () => {
     const db = new SqliteDatabase(":memory:");
     const kv = new KvRepository(db);
 
     kv.set("script:acme.demo", "shared", 1);
-    kv.set("script:acme.demo:env:acc-1", "token", "a");
-    kv.set("script:acme.demo:env:acc-2", "token", "b");
+    kv.set("script:acme.demo", "cursor", "p2");
     kv.set("script:acme.demo2", "other", "keep");
     kv.set("script:acme.demo_extra", "other", "keep-too");
 
-    const deleted = kv.deleteByNamespacePrefix("script:acme.demo");
-    expect(deleted).toBe(3);
+    const deleted = kv.deleteByNamespace("script:acme.demo");
+    expect(deleted).toBe(2);
     expect(kv.get("script:acme.demo", "shared")).toBeUndefined();
-    expect(kv.get("script:acme.demo:env:acc-1", "token")).toBeUndefined();
-    expect(kv.get("script:acme.demo:env:acc-2", "token")).toBeUndefined();
+    expect(kv.get("script:acme.demo", "cursor")).toBeUndefined();
     expect(kv.get("script:acme.demo2", "other")).toBe("keep");
     expect(kv.get("script:acme.demo_extra", "other")).toBe("keep-too");
     db.close();

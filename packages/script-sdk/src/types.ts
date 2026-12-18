@@ -77,10 +77,8 @@ export interface ScriptEntryDescriptor {
   defaultEnabled?: boolean;
   defaultInQueue?: boolean;
   params?: ScriptParamsSchema;
-  /** 可选：声明该入口按指定环境变量名自动多账号执行（如 `"MY_COOKIE"`），覆盖顶层 `manifest.accountEnv`。 */
-  accountEnv?: string;
-  /** 可选：声明该入口允许访问的额外环境变量名白名单（`accountEnv` 自动包含在白名单内，无需重复填写）。 */
-  allowedEnv?: string[];
+  /** 可选：声明该入口使用的环境变量名白名单（同时作为控制台槽位绑定声明）。 */
+  envAllowlist?: string[];
 }
 
 export interface ScriptRunRecoveryHint {
@@ -132,10 +130,8 @@ export interface ScriptManifest {
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   entries?: ScriptEntryDescriptor[];
-  /** 可选：声明该脚本按指定环境变量名自动多账号执行（如 `"MY_COOKIE"`）。声明后所有运行入口均自动按账号隔离执行，无需手写循环。 */
-  accountEnv?: string;
-  /** 可选：声明该脚本允许读取、修改状态或回写凭据值的环境变量名白名单（`accountEnv` 自动包含在内）。申请 `env.read` / `env.status` / `env.write` 权限时必须至少声明 `accountEnv` 或 `allowedEnv` 之一。 */
-  allowedEnv?: string[];
+  /** 可选：声明该脚本使用的环境变量名白名单（同时作为控制台槽位绑定声明）。申请 `env.read` / `env.status` / `env.write` 权限时必须声明 `envAllowlist`。 */
+  envAllowlist?: string[];
 }
 
 export type Bounds = readonly [left: number, top: number, right: number, bottom: number];
@@ -823,17 +819,6 @@ export interface ScriptCryptoApi {
   randomBytes(size: number, encoding?: CryptoEncoding): string;
 }
 
-export interface ScriptRunAccountInfo {
-  /** 当前扇出账号对应的环境变量 ID（可直接传入 `ctx.env.markStatus(ctx.run.account.envId, "expired")`）。 */
-  readonly envId: string;
-  /** 绑定的环境变量名（如 `"MY_COOKIE"`）。 */
-  readonly envName: string;
-  /** 账号备注（如 `"主号"`）。 */
-  readonly remark?: string;
-  /** 账号标签。 */
-  readonly tags?: readonly string[];
-}
-
 export interface ScriptArtifactInfo {
   /** 附件唯一 ID。 */
   readonly artifactId: string;
@@ -854,11 +839,9 @@ export interface ScriptRunInfo {
   readonly targetId: string;
   /** 当前运行该脚本的 Pilotlight 主程序版本（SemVer，如 `"0.8.0"`），用于运行期版本探测与渐进降级。 */
   readonly pilotVersion: string;
-  /** 多账号扇出模式下的当前账号上下文；普通单次运行为 `undefined`。 */
-  readonly account?: ScriptRunAccountInfo;
   /**
    * 写入或增量合并本次运行的结构化产出（单次运行上限 64 KB，自动脱敏凭据）。
-   * 产出将展示在历史记录卡片、多账号批次汇总表，并可在通知模板中通过 `{{output.xxx}}` 引用。
+   * 产出将展示在历史记录卡片，并可在通知模板中通过 `{{output.xxx}}` 引用。
    */
   setOutput(data: Record<string, unknown>): void;
   /**
@@ -921,17 +904,11 @@ export interface ScriptEnvApi {
   list(name: string): Promise<ScriptEnvEntry[]>;
   /** 回写某条凭据的健康状态，如失效/过期（需要 `env.status` 权限）。 */
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
-  /** 快捷标记当前多账号执行上下文中的账号状态（无需手动传入 `envId`，需要 `env.status` 权限）。 */
-  markCurrent(status: ScriptEnvStatus, message?: string): Promise<void>;
   /**
-   * 受控写回指定变量名下的凭据值（需要 `env.write` 权限，且 `name` 必须在 `accountEnv`/`allowedEnv` 白名单内）。
+   * 受控写回指定变量名下的凭据值（需要 `env.write` 权限，且 `name` 必须在 `manifest.envAllowlist` 白名单内）。
    * 写入成功后自动将条目状态重置为 `active`，并立即将新凭据注册到沙箱脱敏器；试运行模式下仅写入本次运行内存层，不落盘。
    */
   set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry>;
-  /**
-   * 快捷写回当前账号上下文（多账号扇出或跨模态恢复）的凭据值并重置状态为 `active`（需要 `env.write` 权限且对应变量名在白名单内）。
-   */
-  setCurrent(value: string): Promise<ScriptEnvEntry>;
 }
 
 export type ScriptAiTier = "fast" | "balanced" | "strong";

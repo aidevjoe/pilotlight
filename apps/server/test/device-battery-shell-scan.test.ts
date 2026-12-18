@@ -21,22 +21,26 @@ afterEach(async () => {
   }
 });
 
-function makeMockAdapter(deviceId: string): DeviceAdapter {
+function makeMockAdapter(deviceId: string, transportAddr = deviceId): DeviceAdapter {
   return {
+    name: "mock-android",
     deviceId,
-    isConnected: () => true,
-    disconnect: async () => {},
+    platform: "android",
+    transportAddr,
     getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+    refreshDisplaySize: async () => ({ width: 1080, height: 2400 }),
     screenshot: async () => new Uint8Array(),
+    dumpHierarchy: async () => "<hierarchy />",
+    currentApp: async () => "com.example.app",
     click: async () => {},
     swipe: async () => {},
-    keyevent: async () => {},
+    swipePoints: async () => {},
+    back: async () => {},
+    pressKey: async () => {},
     inputText: async () => {},
     startApp: async () => {},
-    stopApp: async () => {},
-    clearApp: async () => {},
-    getForegroundApp: async () => ({ packageName: "com.example.app", activity: ".Main" }),
-    dumpUiHierarchy: async () => "<hierarchy />",
+    startUrl: async () => {},
+    close: async () => {},
   };
 }
 
@@ -62,7 +66,7 @@ describe("@pilot/server device scan dedup, battery cache, and ADB shell", () => 
           hardwareSerial: "android:TEST0001",
         },
       ],
-      connect: async (deviceId) => makeMockAdapter(deviceId),
+      connect: async (deviceId, transportAddr) => makeMockAdapter(deviceId, transportAddr),
     };
 
     const inst = await startControlPlane({
@@ -215,7 +219,9 @@ describe("@pilot/server device scan dedup, battery cache, and ADB shell", () => 
   });
 
   it("validates platform before connect, guards leading dash, truncates output, and writes audit logs in POST /api/devices/:id/shell", async () => {
-    const connectSpy = vi.fn(async (deviceId: string) => makeMockAdapter(deviceId));
+    const connectSpy = vi.fn(async (deviceId: string, transportAddr: string) =>
+      makeMockAdapter(deviceId, transportAddr),
+    );
     const mockPlatform: PlatformAdapter = {
       name: "mock-multi",
       platform: "android",

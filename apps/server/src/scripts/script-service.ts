@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { type ScriptRecord, type StoredScriptManifest, ValidationError } from "@pilot/contracts";
-import { createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, resolveEffectiveEnvAllowlist } from "@pilot/script-runner";
 import type {
   ScriptManifest,
   ScriptPermission,
@@ -96,7 +96,6 @@ export type ScriptEnvSlotStatus = "matched" | "bound" | "missing" | "broken";
 
 export interface ScriptEnvSlotInfo {
   slotName: string;
-  isAccountEnv: boolean;
   status: ScriptEnvSlotStatus;
   targetName: string;
   targetEnvId?: string;
@@ -145,7 +144,7 @@ export function collectDeclaredEnvSlots(
     activeManifest?: Partial<ScriptManifest>;
     entries?: ReturnType<typeof mergeScriptEntriesState>;
   },
-): { accountEnv?: string; allowedEnv: string[]; entryAccountEnvs: Set<string> } {
+): { envAllowlist: string[] } {
   const activeManifest =
     preloaded?.activeManifest ??
     (ctx.scriptVersionRepo.getActive(item.scriptId)?.manifest as
@@ -158,25 +157,16 @@ export function collectDeclaredEnvSlots(
       ctx.scriptMetaRepo.getEntryEnabledMap(item.scriptId),
       ctx.scriptMetaRepo.getSavedParamsMap(item.scriptId),
     );
-  const accountEnv =
-    activeManifest?.accountEnv ?? (item.manifest as { accountEnv?: string }).accountEnv;
-  const entryAccountEnvs = new Set<string>();
-  for (const entry of entries) {
-    if (entry.accountEnv) entryAccountEnvs.add(entry.accountEnv);
-  }
-  const allowedEnv = Array.from(
-    new Set([
-      ...(accountEnv ? [accountEnv] : []),
-      ...(activeManifest?.allowedEnv ?? []),
-      ...entries.flatMap((e) => [...(e.accountEnv ? [e.accountEnv] : []), ...(e.allowedEnv ?? [])]),
-    ]),
-  );
-  return { accountEnv, allowedEnv, entryAccountEnvs };
+  const envAllowlist = resolveEffectiveEnvAllowlist({
+    envAllowlist: activeManifest?.envAllowlist,
+    entries,
+  });
+  return { envAllowlist };
 }
 
 /**
  * 校验并归一化脚本级环境变量槽位绑定（`POST /api/scripts/:id/env-bindings`）：
- * - 槽位必须由脚本声明（含多入口 `accountEnv` / `allowedEnv`）；
+ * - 槽位必须由脚本声明（含多入口 `envAllowlist`）；
  * - `targetEnvId` 必须指向存在的环境变量条目，并回填其当前 `targetName`；
  * - `targetName` 与槽位同名视为默认映射，不落库；
  * - 目标为 `null` / `undefined` 表示清除该槽位绑定。
@@ -189,7 +179,7 @@ export function normalizeScriptEnvBindings(
   if (typeof rawBindings !== "object" || rawBindings === null || Array.isArray(rawBindings)) {
     throw new ValidationError("bindings must be a plain object");
   }
-  const declaredSlotSet = new Set(collectDeclaredEnvSlots(ctx, item).allowedEnv);
+  const declaredSlotSet = new Set(collectDeclaredEnvSlots(ctx, item).envAllowlist);
   const normalized: ScriptEnvBindingMap = {};
   for (const [rawSlot, rawTarget] of Object.entries(rawBindings as Record<string, unknown>)) {
     const slotName = rawSlot.trim();
@@ -248,7 +238,7 @@ export function buildScriptResponseItem(
   const entries = mergeScriptEntriesState(activeManifest, overrides, savedParamsMap);
   const includeSource = options?.includeSource !== false;
   const { sourceCode, ...itemWithoutSource } = item;
-  const { accountEnv, allowedEnv, entryAccountEnvs } = collectDeclaredEnvSlots(ctx, item, {
+  const { envAllowlist } = collectDeclaredEnvSlots(ctx, item, {
     activeManifest,
     entries,
   });
@@ -259,15 +249,13 @@ export function buildScriptResponseItem(
       ? envLookup.listEnabledByName(name)
       : ctx.envRepo.listByName(name, { enabledOnly: true });
   const envBindings = ctx.scriptMetaRepo.getEnvBindings(item.scriptId);
-  const envSlots: ScriptEnvSlotInfo[] = allowedEnv.map((slotName) => {
-    const isAccountEnv = slotName === accountEnv || entryAccountEnvs.has(slotName);
+  const envSlots: ScriptEnvSlotInfo[] = envAllowlist.map((slotName) => {
     const binding = envBindings[slotName];
     if (binding?.targetEnvId) {
       const rec = getEnvById(binding.targetEnvId);
       if (rec?.enabled) {
         return {
           slotName,
-          isAccountEnv,
           status: "bound",
           targetName: rec.name,
           targetEnvId: rec.id,
@@ -277,7 +265,6 @@ export function buildScriptResponseItem(
       }
       return {
         slotName,
-        isAccountEnv,
         status: "broken",
         targetName: rec?.name ?? binding.targetName ?? slotName,
         targetEnvId: binding.targetEnvId,
@@ -289,7 +276,6 @@ export function buildScriptResponseItem(
       const matches = listEnabledByName(binding.targetName);
       return {
         slotName,
-        isAccountEnv,
         status: matches.length > 0 ? "bound" : "broken",
         targetName: binding.targetName,
         matchCount: matches.length,
@@ -298,7 +284,6 @@ export function buildScriptResponseItem(
     const matches = listEnabledByName(slotName);
     return {
       slotName,
-      isAccountEnv,
       status: matches.length > 0 ? "matched" : "missing",
       targetName: slotName,
       matchCount: matches.length,
@@ -318,8 +303,7 @@ export function buildScriptResponseItem(
     triggerMode: activeManifest?.triggerMode,
     defaultInQueue: activeManifest?.defaultInQueue,
     platforms: activeManifest?.platforms,
-    accountEnv,
-    allowedEnv,
+    envAllowlist,
     envBindings,
     envSlots,
     targetDevices: ctx.scriptMetaRepo.getTargetBindings(item.scriptId),
@@ -383,7 +367,7 @@ export function syncInstalledVersionToRepos(
   ctx.scriptVersionRepo.upsertVersion({
     scriptId: installed.id,
     version: installed.version,
-    manifest: installed.manifest as unknown as Record<string, unknown>,
+    manifest: installed.manifest,
     installDir: installed.installDir,
     bundlePath: installed.bundlePath,
     packageSha256: installed.packageSha256,
@@ -458,8 +442,7 @@ export interface SaveEditableScriptInput {
   defaultInQueue?: boolean;
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
-  accountEnv?: string;
-  allowedEnv?: string[];
+  envAllowlist?: string[];
   params?: ScriptManifest["params"];
   enabled?: boolean;
 }
@@ -481,14 +464,10 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
     input.minPilotVersion !== undefined
       ? input.minPilotVersion.trim() || undefined
       : existingActiveManifest?.minPilotVersion;
-  const resolvedAccountEnv =
-    input.accountEnv !== undefined
-      ? input.accountEnv.trim() || undefined
-      : existingActiveManifest?.accountEnv;
-  const rawAllowedEnv =
-    input.allowedEnv !== undefined ? input.allowedEnv : existingActiveManifest?.allowedEnv;
-  const resolvedAllowedEnv = Array.isArray(rawAllowedEnv)
-    ? Array.from(new Set(rawAllowedEnv.map((v) => String(v).trim()).filter(Boolean)))
+  const rawEnvAllowlist =
+    input.envAllowlist !== undefined ? input.envAllowlist : existingActiveManifest?.envAllowlist;
+  const resolvedEnvAllowlist = Array.isArray(rawEnvAllowlist)
+    ? Array.from(new Set(rawEnvAllowlist.map((v) => String(v).trim()).filter(Boolean)))
     : undefined;
   const resolvedTriggerMode =
     input.triggerMode !== undefined ? input.triggerMode : existingActiveManifest?.triggerMode;
@@ -516,9 +495,8 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
     ...(resolvedDefaultInQueue !== undefined ? { defaultInQueue: resolvedDefaultInQueue } : {}),
     ...(input.platforms && input.platforms.length > 0 ? { platforms: input.platforms } : {}),
     ...(input.taskKinds !== undefined ? { taskKinds: input.taskKinds } : {}),
-    ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
-    ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
-      ? { allowedEnv: resolvedAllowedEnv }
+    ...(resolvedEnvAllowlist && resolvedEnvAllowlist.length > 0
+      ? { envAllowlist: resolvedEnvAllowlist }
       : {}),
     ...(input.params !== undefined ? { params: input.params } : {}),
     ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
@@ -632,7 +610,7 @@ export async function installScriptZip(ctx: ControlPlaneContext, input: InstallS
     ctx.scriptVersionRepo.upsertVersion({
       scriptId: installed.id,
       version: installed.version,
-      manifest: installed.manifest as unknown as Record<string, unknown>,
+      manifest: installed.manifest,
       installDir: installed.installDir,
       bundlePath: installed.bundlePath,
       packageSha256: installed.packageSha256,

@@ -109,7 +109,6 @@ describe("HTTP import routes (/api/scripts/import-http/*)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         importId: parsed.importId,
-        useAccountEnv: true,
         saveExtractedEnv: true,
       }),
     });
@@ -119,13 +118,13 @@ describe("HTTP import routes (/api/scripts/import-http/*)", () => {
     expect(genText).not.toContain("PLACEHOLDER_SERVER_TEST_SECRET_999");
 
     const generated = JSON.parse(genText) as {
-      manifest: { id: string; accountEnv?: string; permissions: string[] };
+      manifest: { id: string; envAllowlist?: string[]; permissions: string[] };
       sourceCode: string;
       createdEnvVar?: { id: string; name: string; masked: true };
     };
     expect(generated.manifest.id).toBe("custom.example_status_2");
-    expect(generated.manifest.accountEnv).toBe("EXAMPLE_COOKIE");
-    expect(generated.manifest.permissions).toEqual(["http.outbound", "env.read", "env.status"]);
+    expect(generated.manifest.envAllowlist).toEqual(["EXAMPLE_COOKIE"]);
+    expect(generated.manifest.permissions).toEqual(["http.outbound", "env.read"]);
     expect(generated.createdEnvVar?.name).toBe("EXAMPLE_COOKIE");
     expect(generated.createdEnvVar?.masked).toBe(true);
 
@@ -274,10 +273,10 @@ describe("HTTP import routes (/api/scripts/import-http/*)", () => {
     });
     expect(genRes.status).toBe(200);
     const gen = (await genRes.json()) as {
-      manifest: { accountEnv?: string };
+      manifest: { envAllowlist?: string[] };
       createdEnvVar?: { id: string; name: string };
     };
-    expect(gen.createdEnvVar?.name).toBe(gen.manifest.accountEnv);
+    expect(gen.createdEnvVar?.name).toBe(gen.manifest.envAllowlist?.[0]);
     const saved = gen.createdEnvVar?.id
       ? inst.context.envRepo.getById(gen.createdEnvVar.id)
       : undefined;

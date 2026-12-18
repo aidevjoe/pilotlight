@@ -355,23 +355,23 @@ describe("@pilot/server control plane", () => {
         ];
         const mockDevice: DeviceAdapter = {
           deviceId,
+          name: "mock-android",
           platform: "android",
+          transportAddr: "127.0.0.1:5555",
           getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          refreshDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          currentApp: async () => "com.example.app",
           screenshot: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
           dumpHierarchy: async () => "<hierarchy />",
           click: async () => {},
           swipe: async () => {},
           swipePoints: async () => {},
           back: async () => {},
-          home: async () => {},
-          wakeUp: async () => {},
           startApp: async () => {},
           startUrl: async () => {},
           inputText: async () => {},
           pressKey: async () => {},
-          setClipboard: async () => {},
-          getClipboard: async () => "",
-          dispose: async () => {},
+          close: async () => {},
         };
         return new AutomationSession({
           deviceId,
@@ -669,6 +669,7 @@ describe("@pilot/server control plane", () => {
       transportAddr: "127.0.0.1:5555",
       name: "Inspect Demo",
       getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+      refreshDisplaySize: async () => ({ width: 1080, height: 2400 }),
       currentApp: async () => "com.demo.app",
       screenshot: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
       dumpHierarchy: async () =>
@@ -680,7 +681,8 @@ describe("@pilot/server control plane", () => {
       inputText: async () => {},
       startApp: async () => {},
       startUrl: async () => {},
-      pressKeyCode: async () => {},
+      pressKey: async () => {},
+      close: async () => {},
     };
     const mockPlatform: PlatformAdapter = {
       name: "mock-inspect",
@@ -1016,6 +1018,7 @@ describe("@pilot/server control plane", () => {
       startApp: async () => {},
       startUrl: async () => {},
       inputText: async () => {},
+      pressKey: async () => {},
       close: async () => {},
     };
     const session = new AutomationSession({
@@ -1027,7 +1030,7 @@ describe("@pilot/server control plane", () => {
           width: 390,
           height: 844,
           packageName: "com.example.app",
-          source: "tree",
+          source: "ui" as const,
           capturedAt: Date.now(),
           nodes: [],
         }),
@@ -2039,11 +2042,11 @@ describe("@pilot/server admin login & session auth", () => {
       targetKind: "device",
       targetId: "dev-cleanup",
       activityId: "script:demo.pkg",
-      state: "cooldown",
+      state: "waiting",
       reason: "cooling",
       nextRunAt: Date.now() + 60_000,
       failStreak: 0,
-      updatedAt: Date.now(),
+      dayKey: "2026-12-02",
     });
     inst.context.scriptRepo.upsert({
       scriptId: "demo.pkg",

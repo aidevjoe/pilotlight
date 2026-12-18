@@ -59,10 +59,10 @@ describe("KvStoreHandle", () => {
     const repo = new FakeKvRepo();
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon", "dryRun");
 
-    const prev = ((await store.get<number>("runCount")) ?? 0) + 1;
+    const prev = (((await store.get("runCount")) as number | undefined) ?? 0) + 1;
     await store.set("runCount", prev);
 
-    expect(await store.get<number>("runCount")).toBe(1);
+    expect(await store.get("runCount")).toBe(1);
     expect(repo.setCalls).toBe(0);
   });
 

@@ -229,44 +229,6 @@ export async function routeScheduleRequests(
     const steps = schedule.steps.map((activityId) => ({ activityId }));
 
     if (schedule.targetKind === "headless") {
-      const accountEnv = ctx.runManager.resolveStepsAccountEnv(steps);
-      if (accountEnv) {
-        const batch = await ctx.runManager.startFanOutQueueRun({
-          targetKind: "headless",
-          targetId: body.targetId?.trim() || DEFAULT_HEADLESS_POOL_ID,
-          steps,
-          label: schedule.label || schedule.id,
-          envName: accountEnv,
-          accountRun: schedule.accountRun,
-          dryRun: body.dryRun,
-          allowedTaskKinds: schedule.taskKinds.length > 0 ? schedule.taskKinds : undefined,
-          taskTimeoutSeconds: schedule.taskTimeoutSeconds,
-          retryLimit: schedule.retryLimit,
-          retryDelaySeconds: schedule.retryDelaySeconds,
-          recovery: schedule.recovery,
-        });
-        recordAudit(ctx, req, {
-          category: "schedule",
-          action: "schedule.trigger",
-          resourceType: "schedule",
-          resourceId: schedule.id,
-          resourceName: schedule.label,
-          summary: `Triggered schedule "${schedule.label}" (${batch.totalAccounts} account(s))`,
-          detail: {
-            targetKind: "headless",
-            totalAccounts: batch.totalAccounts,
-            dryRun: Boolean(body.dryRun),
-          },
-        });
-        sendJson(res, 202, {
-          ...(batch.batchId ? { batchId: batch.batchId } : {}),
-          totalAccounts: batch.totalAccounts,
-          item: batch.items[0],
-          items: batch.items,
-          errors: [],
-        });
-        return true;
-      }
       const item = await ctx.runManager.startQueueRun({
         targetKind: "headless",
         targetId: body.targetId?.trim() || DEFAULT_HEADLESS_POOL_ID,

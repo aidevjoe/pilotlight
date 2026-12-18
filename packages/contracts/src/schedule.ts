@@ -37,17 +37,6 @@ export interface ScheduleRecoveryConfig {
   maxAttempts?: number;
 }
 
-export interface ScheduleAccountRunConfig {
-  /** 同时执行的账号并发数（1 = 串行，默认 1，上限 8）。 */
-  concurrency?: number;
-  /** 账号间错峰延迟秒数（0 = 无延迟，默认 0，上限 300）。 */
-  staggerSeconds?: number;
-  /** 跳过已标记为 `expired` 或 `invalid` 的异常账号（默认 true）。 */
-  skipAbnormal?: boolean;
-  /** 可选：仅执行包含指定标签的账号子集（匹配任一标签即命中；为空表示全部启用账号）。 */
-  accountTags?: string[];
-}
-
 export interface ScheduleDefinition {
   id: string;
   label: string;
@@ -83,8 +72,6 @@ export interface ScheduleDefinition {
   taskKinds: string[];
   /** 可选：无设备（Headless）任务遇到 blocked 时的真机恢复联动配置。 */
   recovery?: ScheduleRecoveryConfig;
-  /** 可选：多账号脚本的并发、错峰与异常账号跳过微调参数（脚本在 manifest.json 声明 accountEnv 时自动生效）。 */
-  accountRun?: ScheduleAccountRunConfig;
 }
 
 export interface ScheduleHistoryRecord {

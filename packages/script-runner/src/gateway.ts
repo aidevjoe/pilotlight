@@ -420,10 +420,7 @@ export interface EnvHandle {
   get(name: string): Promise<string | undefined>;
   list(name: string): Promise<ScriptEnvEntry[]>;
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
-  markCurrent?(status: ScriptEnvStatus, message?: string): Promise<void>;
   set?(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry>;
-  setCurrent?(value: string): Promise<ScriptEnvEntry>;
-  getCurrentEnvName?(): string | undefined;
   getNameById?(id: string): Promise<string | undefined>;
 }
 
@@ -438,7 +435,6 @@ export class InMemoryEnvHandle implements EnvHandle {
     status: ScriptEnvStatus;
     statusMessage?: string;
   }>;
-  private scopedEnvId?: string;
 
   constructor(
     initial: Array<{
@@ -450,14 +446,12 @@ export class InMemoryEnvHandle implements EnvHandle {
       enabled?: boolean;
       status?: ScriptEnvStatus;
     }> = [],
-    options?: { scopedEnvId?: string },
   ) {
     this.items = initial.map((item) => ({
       ...item,
       enabled: item.enabled !== false,
       status: item.status ?? "active",
     }));
-    this.scopedEnvId = options?.scopedEnvId;
   }
 
   private toEntry(item: {
@@ -492,18 +486,6 @@ export class InMemoryEnvHandle implements EnvHandle {
     }
   }
 
-  async markCurrent(status: ScriptEnvStatus, message?: string): Promise<void> {
-    if (!this.scopedEnvId) {
-      throw new Error("ctx.env.markCurrent() is only available inside an accountEnv script run");
-    }
-    await this.markStatus(this.scopedEnvId, status, message);
-  }
-
-  getCurrentEnvName(): string | undefined {
-    if (!this.scopedEnvId) return undefined;
-    return this.items.find((i) => i.id === this.scopedEnvId)?.name;
-  }
-
   async set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> {
     if (options?.id) {
       const found = this.items.find((i) => i.id === options.id);
@@ -520,18 +502,6 @@ export class InMemoryEnvHandle implements EnvHandle {
       if (options.tags !== undefined) found.tags = [...options.tags];
       if (options.enabled !== undefined) found.enabled = options.enabled;
       return this.toEntry(found);
-    }
-
-    if (this.scopedEnvId && options?.remark === undefined) {
-      const scoped = this.items.find((i) => i.id === this.scopedEnvId && i.name === name);
-      if (scoped) {
-        scoped.value = value;
-        scoped.status = "active";
-        scoped.statusMessage = "";
-        if (options?.tags !== undefined) scoped.tags = [...options.tags];
-        if (options?.enabled !== undefined) scoped.enabled = options.enabled;
-        return this.toEntry(scoped);
-      }
     }
 
     if (options?.remark !== undefined) {
@@ -592,22 +562,6 @@ export class InMemoryEnvHandle implements EnvHandle {
     };
     this.items.push(created);
     return this.toEntry(created);
-  }
-
-  async setCurrent(value: string): Promise<ScriptEnvEntry> {
-    if (!this.scopedEnvId) {
-      throw new Error(
-        "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
-      );
-    }
-    const found = this.items.find((i) => i.id === this.scopedEnvId);
-    if (!found) {
-      throw new Error(`Current account env '${this.scopedEnvId}' not found`);
-    }
-    found.value = value;
-    found.status = "active";
-    found.statusMessage = "";
-    return this.toEntry(found);
   }
 
   async getNameById(id: string): Promise<string | undefined> {
@@ -1023,7 +977,7 @@ export class InMemorySshHandle implements SshHandle {
 }
 
 export interface CapabilityGatewayOptions {
-  manifest: Pick<ScriptManifest, "id" | "permissions" | "accountEnv" | "allowedEnv" | "entries">;
+  manifest: Pick<ScriptManifest, "id" | "permissions" | "envAllowlist" | "entries">;
   /** 当前真实运行脚本 ID（用于 SSH 主机白名单校验；匿名代码片段评估显式传 undefined）。 */
   scriptId?: string;
   /** 物理设备句柄；headless 无设备模式下不传入，调用 device/screen RPC 时将拒绝。 */
@@ -1056,15 +1010,15 @@ export interface CapabilityGatewayOptions {
   scriptDir?: string;
   /** 可选：注入模板匹配器，未注入时仅在调用 screen.findAllImages 时按需动态加载。 */
   templateMatcher?: TemplateMatcherFn;
-  /** 可选：覆盖本次运行允许访问的环境变量名白名单（默认由 manifest.accountEnv + manifest.allowedEnv 推导）。 */
-  allowedEnv?: readonly string[];
+  /** 可选：覆盖本次运行允许访问的环境变量名白名单（默认由 manifest.envAllowlist 推导）。 */
+  envAllowlist?: readonly string[];
   /** 可选：运行启动时预注册到脱敏器的敏感值列表（例如异步审批密码字段透传）。 */
   initialSecrets?: readonly string[];
 }
 
 export class CapabilityGateway {
   private readonly permissions: Set<ScriptPermission>;
-  private readonly allowedEnvNames: Set<string>;
+  private readonly envAllowlist: Set<string>;
   private readonly device?: DeviceHandle;
   private readonly store: StoreHandle;
   private readonly env: EnvHandle;
@@ -1299,23 +1253,21 @@ export class CapabilityGateway {
   constructor(options: CapabilityGatewayOptions) {
     this.permissions = new Set(options.manifest.permissions);
     const derivedEnv = new Set<string>();
-    if (options.allowedEnv) {
-      for (const n of options.allowedEnv) {
+    if (options.envAllowlist) {
+      for (const n of options.envAllowlist) {
         if (n.trim()) derivedEnv.add(n.trim());
       }
     } else {
-      if (options.manifest.accountEnv) derivedEnv.add(options.manifest.accountEnv);
-      for (const n of options.manifest.allowedEnv ?? []) {
+      for (const n of options.manifest.envAllowlist ?? []) {
         if (n.trim()) derivedEnv.add(n.trim());
       }
       for (const entry of options.manifest.entries ?? []) {
-        if (entry.accountEnv) derivedEnv.add(entry.accountEnv);
-        for (const n of entry.allowedEnv ?? []) {
+        for (const n of entry.envAllowlist ?? []) {
           if (n.trim()) derivedEnv.add(n.trim());
         }
       }
     }
-    this.allowedEnvNames = derivedEnv;
+    this.envAllowlist = derivedEnv;
     this.device = options.device;
     this.store = options.store ?? new InMemoryStoreHandle();
     this.env = options.env ?? new InMemoryEnvHandle();
@@ -1389,11 +1341,11 @@ export class CapabilityGateway {
     }
   }
 
-  private requireAllowedEnv(name: string, permission: ScriptPermission, method: string): void {
-    if (!name || !this.allowedEnvNames.has(name)) {
+  private requireEnvAllowed(name: string, permission: ScriptPermission, method: string): void {
+    if (!name || !this.envAllowlist.has(name)) {
       throw new PermissionDeniedError(
         permission,
-        `${method} (env '${name}' is not declared in manifest allowedEnv/accountEnv)`,
+        `${method} (env '${name}' is not declared in manifest.envAllowlist)`,
       );
     }
   }
@@ -1663,7 +1615,7 @@ export class CapabilityGateway {
       case "env.get": {
         this.requirePermission("env.read", method);
         const name = String(params.name ?? "").trim();
-        this.requireAllowedEnv(name, "env.read", method);
+        this.requireEnvAllowed(name, "env.read", method);
         const value = await this.env.get(name);
         this.registerSecret(value);
         return value;
@@ -1671,7 +1623,7 @@ export class CapabilityGateway {
       case "env.list": {
         this.requirePermission("env.read", method);
         const name = String(params.name ?? "").trim();
-        this.requireAllowedEnv(name, "env.read", method);
+        this.requireEnvAllowed(name, "env.read", method);
         const entries = await this.env.list(name);
         for (const item of entries) {
           this.registerSecret(item.value);
@@ -1681,17 +1633,17 @@ export class CapabilityGateway {
       case "env.markStatus": {
         this.requirePermission("env.status", method);
         const id = String(params.id ?? "").trim();
-        if (this.allowedEnvNames.size === 0 || !this.env.getNameById) {
+        if (this.envAllowlist.size === 0 || !this.env.getNameById) {
           throw new PermissionDeniedError(
             "env.status",
-            `${method} (env '${id}' cannot be verified against manifest allowedEnv/accountEnv)`,
+            `${method} (env '${id}' cannot be verified against manifest.envAllowlist)`,
           );
         }
         const targetName = id ? await this.env.getNameById(id) : undefined;
-        if (!targetName || !this.allowedEnvNames.has(targetName)) {
+        if (!targetName || !this.envAllowlist.has(targetName)) {
           throw new PermissionDeniedError(
             "env.status",
-            `${method} (env '${targetName ?? id}' is not in manifest allowedEnv/accountEnv)`,
+            `${method} (env '${targetName ?? id}' is not in manifest.envAllowlist)`,
           );
         }
         const status = String(params.status ?? "active");
@@ -1705,31 +1657,10 @@ export class CapabilityGateway {
         );
         return null;
       }
-      case "env.markCurrent": {
-        this.requirePermission("env.status", method);
-        if (!this.env?.markCurrent) {
-          throw new Error(
-            "ctx.env.markCurrent() is only available inside an accountEnv script run",
-          );
-        }
-        const currentEnvName = this.env.getCurrentEnvName?.();
-        if (currentEnvName) {
-          this.requireAllowedEnv(currentEnvName, "env.status", method);
-        }
-        const status = String(params.status ?? "active");
-        if (status !== "active" && status !== "expired" && status !== "invalid") {
-          throw new Error(`Invalid env status: ${status}`);
-        }
-        await this.env.markCurrent(
-          status,
-          typeof params.message === "string" ? this.redactText(params.message) : undefined,
-        );
-        return null;
-      }
       case "env.set": {
         this.requirePermission("env.write", method);
         const name = String(params.name ?? "").trim();
-        this.requireAllowedEnv(name, "env.write", method);
+        this.requireEnvAllowed(name, "env.write", method);
         if (typeof params.value !== "string" || params.value.trim().length === 0) {
           throw new Error("ctx.env.set() requires a non-empty string value");
         }
@@ -1765,30 +1696,6 @@ export class CapabilityGateway {
         }
         this.registerSecret(params.value);
         const updated = await this.env.set(name, params.value, writeOpts);
-        this.registerSecret(updated.value);
-        return updated;
-      }
-      case "env.setCurrent": {
-        this.requirePermission("env.write", method);
-        if (typeof params.value !== "string" || params.value.trim().length === 0) {
-          throw new Error("ctx.env.setCurrent() requires a non-empty string value");
-        }
-        if (Buffer.byteLength(params.value, "utf8") > MAX_ENV_VALUE_BYTES) {
-          throw new Error(
-            `ctx.env.setCurrent() value exceeds maximum size (${MAX_ENV_VALUE_BYTES} bytes)`,
-          );
-        }
-        if (!this.env.setCurrent) {
-          throw new Error(
-            "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
-          );
-        }
-        const currentEnvName = this.env.getCurrentEnvName?.();
-        if (currentEnvName) {
-          this.requireAllowedEnv(currentEnvName, "env.write", method);
-        }
-        this.registerSecret(params.value);
-        const updated = await this.env.setCurrent(params.value);
         this.registerSecret(updated.value);
         return updated;
       }

@@ -51,7 +51,7 @@ export async function ensureInstalledScriptVersion(input: {
       const savedVersion = scriptVersionRepo?.upsertVersion({
         scriptId: installed.id,
         version: installed.version,
-        manifest: installed.manifest as unknown as Record<string, unknown>,
+        manifest: installed.manifest,
         installDir: installed.installDir,
         bundlePath: installed.bundlePath,
         packageSha256: installed.packageSha256,

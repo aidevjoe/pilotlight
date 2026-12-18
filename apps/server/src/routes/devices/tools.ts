@@ -20,6 +20,7 @@ import {
   applySecurityHeaders,
   assertOptionalBooleanField,
   assertOptionalObjectArray,
+  assertOptionalStringArray,
   assertOptionalStringField,
   assertStringField,
   readJsonBody,
@@ -494,8 +495,7 @@ export const devicesToolsRouter = new Router()
       language?: unknown;
       scriptId?: unknown;
       permissions?: unknown;
-      accountEnv?: unknown;
-      allowedEnv?: unknown;
+      envAllowlist?: unknown;
       timeoutMs?: unknown;
       dryRun?: unknown;
       params?: unknown;
@@ -521,13 +521,7 @@ export const devicesToolsRouter = new Router()
     const permissions = Array.isArray(body.permissions)
       ? body.permissions.filter((p): p is ScriptPermission => typeof p === "string")
       : undefined;
-    const accountEnv = assertOptionalStringField(body.accountEnv, "accountEnv", 128)?.trim();
-    const allowedEnv = Array.isArray(body.allowedEnv)
-      ? body.allowedEnv
-          .filter((v): v is string => typeof v === "string")
-          .map((v) => v.trim())
-          .filter(Boolean)
-      : undefined;
+    const envAllowlist = assertOptionalStringArray(body.envAllowlist, "envAllowlist", 64);
     const defaultTimeout = mode === "script" ? 60_000 : 20_000;
     const timeoutRaw = Number(body.timeoutMs ?? defaultTimeout);
     const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : defaultTimeout;
@@ -557,8 +551,7 @@ export const devicesToolsRouter = new Router()
         language,
         scriptId,
         permissions,
-        accountEnv,
-        allowedEnv,
+        envAllowlist,
         timeoutMs,
         dryRun,
         params: paramsObj,

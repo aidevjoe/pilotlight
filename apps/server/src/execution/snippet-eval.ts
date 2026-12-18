@@ -20,6 +20,7 @@ import {
   extractStructuredRunOutput,
   InMemoryArtifactHandle,
   type RunMode,
+  resolveEffectiveEnvAllowlist,
   type ScriptLogEntry,
   type StoreHandle,
 } from "@pilot/script-runner";
@@ -97,8 +98,7 @@ export interface SnippetEvalInput {
   language?: "ts" | "js";
   scriptId?: string;
   permissions?: ScriptPermission[];
-  accountEnv?: string;
-  allowedEnv?: string[];
+  envAllowlist?: string[];
   timeoutMs?: number;
   dryRun?: boolean;
   params?: Record<string, unknown>;
@@ -315,33 +315,15 @@ export async function executeSnippetEval(
     const appCfg = opts.configRepo.getConfig();
     const gatewayLimits = appCfg.scriptGateway;
     const runMode: RunMode = dryRun ? "dryRun" : "live";
-    const resolvedAccountEnv = input.accountEnv?.trim() || activeManifest?.accountEnv;
-    const resolvedAllowedEnv = Array.from(
+    const resolvedEnvAllowlist = Array.from(
       new Set([
-        ...(resolvedAccountEnv ? [resolvedAccountEnv] : []),
-        ...(input.allowedEnv ?? []).map((v) => v.trim()).filter(Boolean),
-        ...(activeManifest?.allowedEnv ?? []),
-        ...(activeManifest?.entries?.flatMap((e) => [
-          ...(e.accountEnv ? [e.accountEnv] : []),
-          ...(e.allowedEnv ?? []),
-        ]) ?? []),
+        ...(input.envAllowlist ?? []).map((v) => v.trim()).filter(Boolean),
+        ...(activeManifest ? resolveEffectiveEnvAllowlist(activeManifest) : []),
       ]),
     );
     const envBindings = input.scriptId
       ? opts.scriptMetaRepo?.getEnvBindings(input.scriptId)
       : undefined;
-    const accountBinding = resolvedAccountEnv ? envBindings?.[resolvedAccountEnv] : undefined;
-    const scopedAccountEntry =
-      resolvedAccountEnv && opts.envRepo
-        ? accountBinding?.targetEnvId
-          ? (() => {
-              const rec = opts.envRepo.getById(accountBinding.targetEnvId);
-              return rec?.enabled ? rec : undefined;
-            })()
-          : opts.envRepo.listByName(accountBinding?.targetName ?? resolvedAccountEnv, {
-              enabledOnly: true,
-            })[0]
-        : undefined;
     const manifest: ScriptManifest = {
       id: input.scriptId || (mode === "script" ? "__eval_draft" : "__eval_snippet"),
       name: mode === "script" ? "Draft script" : "Ad-hoc snippet",
@@ -353,8 +335,7 @@ export async function executeSnippetEval(
             ? "__eval_entry.js"
             : "__eval_entry.ts",
       permissions,
-      ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
-      ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
+      ...(resolvedEnvAllowlist.length > 0 ? { envAllowlist: resolvedEnvAllowlist } : {}),
       timeoutMs,
     };
 
@@ -407,28 +388,14 @@ export async function executeSnippetEval(
     const gateway = new CapabilityGateway({
       manifest,
       scriptId: input.scriptId,
-      ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
+      ...(resolvedEnvAllowlist.length > 0 ? { envAllowlist: resolvedEnvAllowlist } : {}),
       ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
         input.scriptId && opts.kvRepo
-          ? new KvStoreHandle(
-              opts.kvRepo,
-              input.scriptId,
-              runMode,
-              scopedAccountEntry ? scopedAccountEntry.id : undefined,
-            )
+          ? new KvStoreHandle(opts.kvRepo, input.scriptId, runMode)
           : new InMemoryStoreHandle(),
       env: opts.envRepo
-        ? new EnvVarHandle(
-            opts.envRepo,
-            runMode,
-            memTrace,
-            scopedAccountEntry
-              ? { envId: scopedAccountEntry.id, envName: scopedAccountEntry.name }
-              : undefined,
-            undefined,
-            envBindings,
-          )
+        ? new EnvVarHandle(opts.envRepo, runMode, memTrace, undefined, envBindings)
         : undefined,
       notify: capabilities.notify,
       ...(capabilities.interact ? { interact: capabilities.interact } : {}),
@@ -476,16 +443,6 @@ export async function executeSnippetEval(
         targetId: target.id,
         pilotVersion: readCurrentAppVersion(),
         startedAt: Date.now(),
-        ...(scopedAccountEntry
-          ? {
-              account: {
-                envId: scopedAccountEntry.id,
-                envName: scopedAccountEntry.name,
-                ...(scopedAccountEntry.remark ? { remark: scopedAccountEntry.remark } : {}),
-                ...(scopedAccountEntry.tags ? { tags: scopedAccountEntry.tags } : {}),
-              },
-            }
-          : {}),
       },
     });
 

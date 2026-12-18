@@ -40,7 +40,7 @@ describe("structured run output & artifacts", () => {
       version: "1.0.0",
       entry: "bundle.mjs",
       permissions: ["env.read"],
-      allowedEnv: ["API_KEY"],
+      envAllowlist: ["API_KEY"],
       platforms: ["headless"],
     };
 

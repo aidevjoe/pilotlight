@@ -211,8 +211,7 @@ const scriptRouter = new Router()
       defaultInQueue?: boolean;
       platforms?: ScriptPlatform[];
       taskKinds?: ScriptTaskKindOption[];
-      accountEnv?: string;
-      allowedEnv?: string[];
+      envAllowlist?: string[];
       params?: ScriptManifest["params"];
       enabled?: boolean;
     }>(req);
@@ -268,8 +267,8 @@ const scriptRouter = new Router()
           : assertOptionalBooleanField(body.manifest?.defaultInQueue, "manifest.defaultInQueue"),
       platforms: body.platforms,
       taskKinds: body.taskKinds,
-      accountEnv: body.accountEnv !== undefined ? body.accountEnv : body.manifest?.accountEnv,
-      allowedEnv: body.allowedEnv !== undefined ? body.allowedEnv : body.manifest?.allowedEnv,
+      envAllowlist:
+        body.envAllowlist !== undefined ? body.envAllowlist : body.manifest?.envAllowlist,
       params: (body.params ?? body.manifest?.params) as ScriptManifest["params"],
       enabled: body.enabled,
     });
@@ -284,7 +283,6 @@ const scriptRouter = new Router()
         isNew: !prevScript,
         version: installed.version,
         permissions: installed.manifest.permissions,
-        accountEnv: installed.manifest.accountEnv,
       },
     });
     sendJson(res, 200, { item, version: installed });
@@ -778,7 +776,7 @@ const scriptRouter = new Router()
     res.setHeader("Cache-Control", "no-store");
     res.end(zipBuf);
   })
-  // ---------- 脚本私有 KV 存储面板（按账号分组查看 / 编辑 / 清空）----------
+  // ---------- 脚本私有 KV 存储面板（查看 / 编辑 / 清空）----------
   .get("/api/scripts/:id/kv", ({ res, ctx, params }) => {
     const scriptId = params.id ?? "";
     const item = ctx.scriptRepo.getById(scriptId);
@@ -786,140 +784,44 @@ const scriptRouter = new Router()
       sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
       return;
     }
-    const baseNs = `script:${scriptId}`;
-    const envNsPrefix = `${baseNs}:env:`;
+    const namespace = `script:${scriptId}`;
     const now = Date.now();
-    const namespaces = ctx.kvRepo.listNamespacesByPrefix(baseNs);
-
-    const scopes: Array<{
-      scopeId: string;
-      scopeType: "shared" | "account";
-      namespace: string;
-      label?: string;
-      envName?: string;
-      envRemark?: string;
-      orphaned?: boolean;
-      entryCount: number;
-      totalBytes: number;
-      entries: Array<{
-        key: string;
-        value: unknown;
-        updatedAt: number;
-        sizeBytes: number;
-        expiresAt?: number;
-        expired: boolean;
-      }>;
-    }> = [];
-
-    let totalEntries = 0;
-    let totalBytes = 0;
+    const rows = ctx.kvRepo.listEntriesByNamespace(namespace);
     let expiredCount = 0;
-
-    for (const ns of namespaces) {
-      const rows = ctx.kvRepo.listEntriesByNamespace(ns);
-      const entries = rows.map((row) => {
-        const unwrapped = unwrapTtlValue(row.value, now);
-        const rawObj =
-          row.value && typeof row.value === "object"
-            ? (row.value as { __pilotTtl?: unknown; v?: unknown })
-            : null;
-        const displayValue = unwrapped.expired
-          ? rawObj?.__pilotTtl === 1
-            ? rawObj.v
-            : undefined
-          : unwrapped.value;
-        if (unwrapped.expired) {
-          expiredCount += 1;
-        }
-        return {
-          key: row.key,
-          value: displayValue,
-          updatedAt: row.updatedAt,
-          sizeBytes: row.sizeBytes,
-          ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
-          expired: unwrapped.expired,
-        };
-      });
-      const scopeBytes = entries.reduce((sum, e) => sum + e.sizeBytes, 0);
-      totalEntries += entries.length;
-      totalBytes += scopeBytes;
-
-      if (ns === baseNs) {
-        scopes.push({
-          scopeId: "shared",
-          scopeType: "shared",
-          namespace: ns,
-          entryCount: entries.length,
-          totalBytes: scopeBytes,
-          entries,
-        });
-      } else if (ns.startsWith(envNsPrefix)) {
-        const envId = ns.slice(envNsPrefix.length);
-        const envRec = ctx.envRepo.getById(envId);
-        scopes.push({
-          scopeId: envId,
-          scopeType: "account",
-          namespace: ns,
-          label: envRec ? envRec.remark || envRec.name : envId,
-          ...(envRec ? { envName: envRec.name, envRemark: envRec.remark } : {}),
-          orphaned: !envRec,
-          entryCount: entries.length,
-          totalBytes: scopeBytes,
-          entries,
-        });
+    const entries = rows.map((row) => {
+      const unwrapped = unwrapTtlValue(row.value, now);
+      const rawObj =
+        row.value && typeof row.value === "object"
+          ? (row.value as { __pilotTtl?: unknown; v?: unknown })
+          : null;
+      const displayValue = unwrapped.expired
+        ? rawObj?.__pilotTtl === 1
+          ? rawObj.v
+          : undefined
+        : unwrapped.value;
+      if (unwrapped.expired) {
+        expiredCount += 1;
       }
-    }
-
-    scopes.sort((a, b) => {
-      if (a.scopeType !== b.scopeType) return a.scopeType === "shared" ? -1 : 1;
-      return (a.label ?? a.scopeId).localeCompare(b.label ?? b.scopeId);
+      return {
+        key: row.key,
+        value: displayValue,
+        updatedAt: row.updatedAt,
+        sizeBytes: row.sizeBytes,
+        ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
+        expired: unwrapped.expired,
+      };
     });
-
-    // 解析当前脚本关联的多账号环境变量，供前端新增指定账号的 KV 时下拉选择
-    const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
-    const activeManifest = (activeVer?.manifest ?? item.manifest) as Partial<ScriptManifest>;
-    const accountEnvSlot = activeManifest.accountEnv?.trim() || undefined;
-    const availableAccounts: Array<{
-      envId: string;
-      envName: string;
-      remark: string;
-      enabled: boolean;
-    }> = [];
-    if (accountEnvSlot) {
-      const bindings = ctx.scriptMetaRepo.getEnvBindings(scriptId);
-      const binding = bindings[accountEnvSlot];
-      if (binding?.targetEnvId) {
-        const rec = ctx.envRepo.getById(binding.targetEnvId);
-        if (rec) {
-          availableAccounts.push({
-            envId: rec.id,
-            envName: rec.name,
-            remark: rec.remark,
-            enabled: rec.enabled,
-          });
-        }
-      } else {
-        const physicalName = binding?.targetName || accountEnvSlot;
-        for (const rec of ctx.envRepo.listByName(physicalName)) {
-          availableAccounts.push({
-            envId: rec.id,
-            envName: rec.name,
-            remark: rec.remark,
-            enabled: rec.enabled,
-          });
-        }
-      }
-    }
+    const totalEntries = entries.length;
+    const totalBytes = entries.reduce((sum, e) => sum + e.sizeBytes, 0);
 
     sendJson(res, 200, {
       scriptId,
       scriptName: item.name,
-      ...(accountEnvSlot ? { accountEnv: accountEnvSlot } : {}),
+      namespace,
       totalEntries,
       totalBytes,
       expiredCount,
-      scopes,
-      availableAccounts,
+      entries,
     });
   })
   .put("/api/scripts/:id/kv", async ({ req, res, ctx, params }) => {
@@ -930,15 +832,10 @@ const scriptRouter = new Router()
       return;
     }
     const body = await readJsonBody<{
-      scope?: unknown;
       key?: unknown;
       value?: unknown;
       ttlSec?: unknown;
     }>(req, 2 * 1024 * 1024);
-    const rawScope = assertOptionalStringField(body.scope, "scope", 128)?.trim() || "shared";
-    if (rawScope !== "shared" && (/[:\r\n\s]/.test(rawScope) || rawScope.length === 0)) {
-      throw new ValidationError("Invalid KV scope identifier");
-    }
     const key = assertStringField(body.key, "key", 256).trim();
     if (!key) {
       throw new ValidationError("KV key must not be empty");
@@ -959,8 +856,7 @@ const scriptRouter = new Router()
     if (Buffer.byteLength(serialized, "utf8") > 1024 * 1024) {
       throw new PayloadTooLargeError("KV value exceeds 1 MiB limit");
     }
-    const namespace =
-      rawScope === "shared" ? `script:${scriptId}` : `script:${scriptId}:env:${rawScope}`;
+    const namespace = `script:${scriptId}`;
     ctx.kvRepo.set(namespace, key, stored);
     recordAudit(ctx, req, {
       category: "script",
@@ -968,10 +864,10 @@ const scriptRouter = new Router()
       resourceType: "script",
       resourceId: scriptId,
       resourceName: existing.name,
-      summary: `Updated KV key "${key}" (${rawScope}) for script "${existing.name}"`,
-      detail: { scope: rawScope, key, ...(ttlSec ? { ttlSec } : {}) },
+      summary: `Updated KV key "${key}" for script "${existing.name}"`,
+      detail: { key, ...(ttlSec ? { ttlSec } : {}) },
     });
-    sendJson(res, 200, { ok: true, scriptId, scope: rawScope, namespace, key });
+    sendJson(res, 200, { ok: true, scriptId, namespace, key });
   })
   .delete("/api/scripts/:id/kv", async ({ req, res, ctx, url, params }) => {
     const scriptId = params.id ?? "";
@@ -981,40 +877,10 @@ const scriptRouter = new Router()
       return;
     }
     const body = await readJsonBody<{
-      all?: unknown;
-      scope?: unknown;
       key?: unknown;
-    }>(req).catch(() => ({}) as { all?: unknown; scope?: unknown; key?: unknown });
+    }>(req).catch(() => ({}) as { key?: unknown });
 
-    const clearAll =
-      url.searchParams.get("all") === "1" ||
-      url.searchParams.get("all") === "true" ||
-      body.all === true;
-    const baseNs = `script:${scriptId}`;
-
-    if (clearAll) {
-      const deleted = ctx.kvRepo.deleteByNamespacePrefix(baseNs);
-      recordAudit(ctx, req, {
-        category: "script",
-        action: "script.store_clear",
-        resourceType: "script",
-        resourceId: scriptId,
-        resourceName: existing.name,
-        summary: `Cleared all KV entries (${deleted}) for script "${existing.name}"`,
-        detail: { all: true, deleted },
-      });
-      sendJson(res, 200, { ok: true, scriptId, all: true, deleted });
-      return;
-    }
-
-    const rawScope =
-      url.searchParams.get("scope")?.trim() ||
-      assertOptionalStringField(body.scope, "scope", 128)?.trim() ||
-      "shared";
-    if (rawScope !== "shared" && /[:\r\n\s]/.test(rawScope)) {
-      throw new ValidationError("Invalid KV scope identifier");
-    }
-    const namespace = rawScope === "shared" ? baseNs : `${baseNs}:env:${rawScope}`;
+    const namespace = `script:${scriptId}`;
     const rawKey = url.searchParams.get("key") ?? assertOptionalStringField(body.key, "key", 256);
     const key = rawKey?.trim();
 
@@ -1026,10 +892,10 @@ const scriptRouter = new Router()
         resourceType: "script",
         resourceId: scriptId,
         resourceName: existing.name,
-        summary: `Deleted KV key "${key}" (${rawScope}) for script "${existing.name}"`,
-        detail: { scope: rawScope, key, deleted },
+        summary: `Deleted KV key "${key}" for script "${existing.name}"`,
+        detail: { key, deleted },
       });
-      sendJson(res, 200, { ok: true, scriptId, scope: rawScope, key, deleted });
+      sendJson(res, 200, { ok: true, scriptId, key, deleted });
       return;
     }
 
@@ -1040,10 +906,10 @@ const scriptRouter = new Router()
       resourceType: "script",
       resourceId: scriptId,
       resourceName: existing.name,
-      summary: `Cleared KV scope "${rawScope}" (${deleted} entries) for script "${existing.name}"`,
-      detail: { scope: rawScope, deleted },
+      summary: `Cleared all KV entries (${deleted}) for script "${existing.name}"`,
+      detail: { deleted },
     });
-    sendJson(res, 200, { ok: true, scriptId, scope: rawScope, deleted });
+    sendJson(res, 200, { ok: true, scriptId, deleted });
   })
   // ---------- 单脚本详情与删除 ----------
   .get("/api/scripts/:id", ({ res, ctx, params }) => {
@@ -1077,7 +943,7 @@ const scriptRouter = new Router()
     const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
     const deleted = ctx.scriptRepo.delete(scriptId);
     ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
-    const clearedKvEntries = ctx.kvRepo.deleteByNamespacePrefix(`script:${scriptId}`);
+    const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
     const refCleanup = cleanupScriptReferences(ctx, scriptId);
     if (deleted) {
       recordAudit(ctx, req, {
