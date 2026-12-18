@@ -19,9 +19,9 @@ import type {
   ScriptTaskKindOption,
   ScriptTriggerMode,
 } from "@pilot/script-sdk";
-import { SCRIPT_ROOT_ENTRY_KEY } from "@pilot/storage";
+import { SCRIPT_ROOT_ENTRY_KEY, type ScriptEnvBindingMap } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
-import { mergeScriptEntriesState } from "./script-entries.js";
+import { collectCooldownActivityIds, mergeScriptEntriesState } from "./script-entries.js";
 
 const EXPORT_SKIP_NAMES = new Set([
   "bundle.mjs",
@@ -32,6 +32,7 @@ const EXPORT_SKIP_NAMES = new Set([
 ]);
 
 const EDITABLE_TEXT_EXT_RE = /\.(?:ts|mts|cts|js|mjs|cjs|json|md|txt|ya?ml)$/i;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 
 export const MAX_SCRIPT_VERSIONS_KEPT = 3;
 
@@ -91,10 +92,153 @@ export function collectExportFiles(
   return files;
 }
 
+export type ScriptEnvSlotStatus = "matched" | "bound" | "missing" | "broken";
+
+export interface ScriptEnvSlotInfo {
+  slotName: string;
+  isAccountEnv: boolean;
+  status: ScriptEnvSlotStatus;
+  targetName: string;
+  targetEnvId?: string;
+  targetRemark?: string;
+  matchCount: number;
+}
+
+export interface EnvSlotLookup {
+  getById(id: string): { id: string; name: string; remark: string; enabled: boolean } | undefined;
+  listEnabledByName(
+    name: string,
+  ): Array<{ id: string; name: string; remark: string; enabled: boolean }>;
+}
+
+/**
+ * 预加载环境变量索引供列表接口复用，避免 `GET /api/scripts` 按脚本 × 槽位触发 N+1 查询。
+ */
+export function createEnvSlotLookup(envRepo: ControlPlaneContext["envRepo"]): EnvSlotLookup {
+  const all = envRepo.list();
+  const byId = new Map<string, (typeof all)[number]>();
+  const enabledByName = new Map<string, Array<(typeof all)[number]>>();
+  for (const rec of all) {
+    byId.set(rec.id, rec);
+    if (rec.enabled) {
+      const list = enabledByName.get(rec.name);
+      if (list) {
+        list.push(rec);
+      } else {
+        enabledByName.set(rec.name, [rec]);
+      }
+    }
+  }
+  return {
+    getById: (id) => byId.get(id),
+    listEnabledByName: (name) => enabledByName.get(name) ?? [],
+  };
+}
+
+/**
+ * 汇总脚本（含激活版本 manifest 及多入口 `entries[]`）声明的全部环境变量槽位。
+ */
+export function collectDeclaredEnvSlots(
+  ctx: ControlPlaneContext,
+  item: ScriptRecord,
+  preloaded?: {
+    activeManifest?: Partial<ScriptManifest>;
+    entries?: ReturnType<typeof mergeScriptEntriesState>;
+  },
+): { accountEnv?: string; allowedEnv: string[]; entryAccountEnvs: Set<string> } {
+  const activeManifest =
+    preloaded?.activeManifest ??
+    (ctx.scriptVersionRepo.getActive(item.scriptId)?.manifest as
+      | Partial<ScriptManifest>
+      | undefined);
+  const entries =
+    preloaded?.entries ??
+    mergeScriptEntriesState(
+      activeManifest,
+      ctx.scriptMetaRepo.getEntryEnabledMap(item.scriptId),
+      ctx.scriptMetaRepo.getSavedParamsMap(item.scriptId),
+    );
+  const accountEnv =
+    activeManifest?.accountEnv ?? (item.manifest as { accountEnv?: string }).accountEnv;
+  const entryAccountEnvs = new Set<string>();
+  for (const entry of entries) {
+    if (entry.accountEnv) entryAccountEnvs.add(entry.accountEnv);
+  }
+  const allowedEnv = Array.from(
+    new Set([
+      ...(accountEnv ? [accountEnv] : []),
+      ...(activeManifest?.allowedEnv ?? []),
+      ...entries.flatMap((e) => [...(e.accountEnv ? [e.accountEnv] : []), ...(e.allowedEnv ?? [])]),
+    ]),
+  );
+  return { accountEnv, allowedEnv, entryAccountEnvs };
+}
+
+/**
+ * 校验并归一化脚本级环境变量槽位绑定（`POST /api/scripts/:id/env-bindings`）：
+ * - 槽位必须由脚本声明（含多入口 `accountEnv` / `allowedEnv`）；
+ * - `targetEnvId` 必须指向存在的环境变量条目，并回填其当前 `targetName`；
+ * - `targetName` 与槽位同名视为默认映射，不落库；
+ * - 目标为 `null` / `undefined` 表示清除该槽位绑定。
+ */
+export function normalizeScriptEnvBindings(
+  ctx: ControlPlaneContext,
+  item: ScriptRecord,
+  rawBindings: unknown,
+): ScriptEnvBindingMap {
+  if (typeof rawBindings !== "object" || rawBindings === null || Array.isArray(rawBindings)) {
+    throw new ValidationError("bindings must be a plain object");
+  }
+  const declaredSlotSet = new Set(collectDeclaredEnvSlots(ctx, item).allowedEnv);
+  const normalized: ScriptEnvBindingMap = {};
+  for (const [rawSlot, rawTarget] of Object.entries(rawBindings as Record<string, unknown>)) {
+    const slotName = rawSlot.trim();
+    if (!slotName || slotName.length > 128) {
+      throw new ValidationError(`Invalid env slot name: ${rawSlot}`);
+    }
+    if (rawTarget === null || rawTarget === undefined) {
+      continue;
+    }
+    if (!declaredSlotSet.has(slotName)) {
+      throw new ValidationError(
+        `Env slot '${slotName}' is not declared by script '${item.scriptId}'`,
+      );
+    }
+    if (typeof rawTarget !== "object" || Array.isArray(rawTarget)) {
+      throw new ValidationError(`Invalid binding value for slot '${slotName}'`);
+    }
+    const target = rawTarget as { targetEnvId?: unknown; targetName?: unknown };
+    const targetEnvId =
+      typeof target.targetEnvId === "string" && target.targetEnvId.trim()
+        ? target.targetEnvId.trim()
+        : undefined;
+    if (targetEnvId) {
+      const envRec = ctx.envRepo.getById(targetEnvId);
+      if (!envRec) {
+        throw new ValidationError(
+          `Target env entry '${targetEnvId}' for slot '${slotName}' not found`,
+        );
+      }
+      normalized[slotName] = { targetName: envRec.name, targetEnvId: envRec.id };
+      continue;
+    }
+    const targetName = typeof target.targetName === "string" ? target.targetName.trim() : "";
+    if (!targetName || targetName === slotName) {
+      // 同名变量组映射为默认行为，无需持久化冗余绑定
+      continue;
+    }
+    if (!ENV_NAME_RE.test(targetName)) {
+      throw new ValidationError(`Invalid target env name '${targetName}' for slot '${slotName}'`);
+    }
+    normalized[slotName] = { targetName };
+  }
+  return normalized;
+}
+
 export function buildScriptResponseItem(
   ctx: ControlPlaneContext,
   item: ScriptRecord,
-  options?: { includeSource?: boolean },
+  options?: { includeSource?: boolean; envLookup?: EnvSlotLookup },
 ) {
   const versions = ctx.scriptVersionRepo.listByScript(item.scriptId);
   const activeVer = versions.find((v) => v.isActive) ?? versions[0];
@@ -104,6 +248,63 @@ export function buildScriptResponseItem(
   const entries = mergeScriptEntriesState(activeManifest, overrides, savedParamsMap);
   const includeSource = options?.includeSource !== false;
   const { sourceCode, ...itemWithoutSource } = item;
+  const { accountEnv, allowedEnv, entryAccountEnvs } = collectDeclaredEnvSlots(ctx, item, {
+    activeManifest,
+    entries,
+  });
+  const envLookup = options?.envLookup;
+  const getEnvById = (id: string) => (envLookup ? envLookup.getById(id) : ctx.envRepo.getById(id));
+  const listEnabledByName = (name: string) =>
+    envLookup
+      ? envLookup.listEnabledByName(name)
+      : ctx.envRepo.listByName(name, { enabledOnly: true });
+  const envBindings = ctx.scriptMetaRepo.getEnvBindings(item.scriptId);
+  const envSlots: ScriptEnvSlotInfo[] = allowedEnv.map((slotName) => {
+    const isAccountEnv = slotName === accountEnv || entryAccountEnvs.has(slotName);
+    const binding = envBindings[slotName];
+    if (binding?.targetEnvId) {
+      const rec = getEnvById(binding.targetEnvId);
+      if (rec?.enabled) {
+        return {
+          slotName,
+          isAccountEnv,
+          status: "bound",
+          targetName: rec.name,
+          targetEnvId: rec.id,
+          ...(rec.remark ? { targetRemark: rec.remark } : {}),
+          matchCount: 1,
+        };
+      }
+      return {
+        slotName,
+        isAccountEnv,
+        status: "broken",
+        targetName: rec?.name ?? binding.targetName ?? slotName,
+        targetEnvId: binding.targetEnvId,
+        ...(rec?.remark ? { targetRemark: rec.remark } : {}),
+        matchCount: 0,
+      };
+    }
+    if (binding?.targetName) {
+      const matches = listEnabledByName(binding.targetName);
+      return {
+        slotName,
+        isAccountEnv,
+        status: matches.length > 0 ? "bound" : "broken",
+        targetName: binding.targetName,
+        matchCount: matches.length,
+      };
+    }
+    const matches = listEnabledByName(slotName);
+    return {
+      slotName,
+      isAccountEnv,
+      status: matches.length > 0 ? "matched" : "missing",
+      targetName: slotName,
+      matchCount: matches.length,
+    };
+  });
+
   return {
     ...itemWithoutSource,
     ...(includeSource ? { sourceCode } : {}),
@@ -117,17 +318,10 @@ export function buildScriptResponseItem(
     triggerMode: activeManifest?.triggerMode,
     defaultInQueue: activeManifest?.defaultInQueue,
     platforms: activeManifest?.platforms,
-    accountEnv: activeManifest?.accountEnv ?? (item.manifest as { accountEnv?: string }).accountEnv,
-    allowedEnv: Array.from(
-      new Set([
-        ...(activeManifest?.accountEnv ? [activeManifest.accountEnv] : []),
-        ...(activeManifest?.allowedEnv ?? []),
-        ...entries.flatMap((e) => [
-          ...(e.accountEnv ? [e.accountEnv] : []),
-          ...(e.allowedEnv ?? []),
-        ]),
-      ]),
-    ),
+    accountEnv,
+    allowedEnv,
+    envBindings,
+    envSlots,
     targetDevices: ctx.scriptMetaRepo.getTargetBindings(item.scriptId),
     taskKinds: activeManifest?.taskKinds,
     params: activeManifest?.params,
@@ -196,6 +390,14 @@ export function syncInstalledVersionToRepos(
     bundleSha256: installed.bundleSha256,
     isActive: true,
     installedAt: installed.installedAt,
+  });
+
+  const cooldownActivityIds = collectCooldownActivityIds(installed.id, installed.manifest);
+  ctx.patrolRepo.pruneByActivityPrefix(`script:${installed.id}`, cooldownActivityIds);
+  ctx.eventBus.emit("script:updated", {
+    scriptId: installed.id,
+    action: "installed",
+    version: installed.version,
   });
 
   return saved;
@@ -492,6 +694,14 @@ export async function rollbackScriptVersion(
     sourceCode: rolledSource,
     manifest: rolledManifest,
     enabled: existing.enabled,
+  });
+
+  const cooldownActivityIds = collectCooldownActivityIds(scriptId, rolled.manifest);
+  ctx.patrolRepo.pruneByActivityPrefix(`script:${scriptId}`, cooldownActivityIds);
+  ctx.eventBus.emit("script:updated", {
+    scriptId,
+    action: "rolled_back",
+    version: rolled.version,
   });
 
   return {

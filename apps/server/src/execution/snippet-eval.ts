@@ -327,9 +327,20 @@ export async function executeSnippetEval(
         ]) ?? []),
       ]),
     );
+    const envBindings = input.scriptId
+      ? opts.scriptMetaRepo?.getEnvBindings(input.scriptId)
+      : undefined;
+    const accountBinding = resolvedAccountEnv ? envBindings?.[resolvedAccountEnv] : undefined;
     const scopedAccountEntry =
       resolvedAccountEnv && opts.envRepo
-        ? opts.envRepo.listByName(resolvedAccountEnv, { enabledOnly: true })[0]
+        ? accountBinding?.targetEnvId
+          ? (() => {
+              const rec = opts.envRepo.getById(accountBinding.targetEnvId);
+              return rec?.enabled ? rec : undefined;
+            })()
+          : opts.envRepo.listByName(accountBinding?.targetName ?? resolvedAccountEnv, {
+              enabledOnly: true,
+            })[0]
         : undefined;
     const manifest: ScriptManifest = {
       id: input.scriptId || (mode === "script" ? "__eval_draft" : "__eval_snippet"),
@@ -357,7 +368,9 @@ export async function executeSnippetEval(
       trace: memTrace,
     });
 
-    const memArtifacts = new InMemoryArtifactHandle();
+    const memArtifacts = opts.artifactStore
+      ? (opts.artifactStore.createHandle(evalRunId, "dryRun") as InMemoryArtifactHandle)
+      : new InMemoryArtifactHandle();
     const aiService = opts.aiService;
     const aiHandle: AiHandle | undefined = aiService
       ? {
@@ -413,6 +426,8 @@ export async function executeSnippetEval(
             scopedAccountEntry
               ? { envId: scopedAccountEntry.id, envName: scopedAccountEntry.name }
               : undefined,
+            undefined,
+            envBindings,
           )
         : undefined,
       notify: capabilities.notify,
@@ -509,6 +524,7 @@ export async function executeSnippetEval(
       logs,
     };
   } finally {
+    opts.artifactStore?.releaseDryRun(evalRunId);
     input.signal?.removeEventListener("abort", onExternalAbort);
     snippetLease.release();
     await fsp.rm(evalDir, { recursive: true, force: true }).catch(() => undefined);

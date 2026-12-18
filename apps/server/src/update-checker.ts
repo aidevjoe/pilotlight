@@ -9,9 +9,11 @@ export const PROJECT_ISSUES_URL = `${PROJECT_REPO_URL}/issues`;
 export const PROJECT_LICENSE = "Apache-2.0";
 
 const GITHUB_RELEASES_API = `https://api.github.com/repos/${PROJECT_REPO}/releases?per_page=20`;
+const GITHUB_LATEST_RELEASE_WEB = `${PROJECT_RELEASES_URL}/latest`;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FORCE_COOLDOWN_OK_MS = 60 * 1000; // 60 seconds after successful fetch
 const FORCE_COOLDOWN_ERR_MS = 5 * 1000; // 5 seconds after failed fetch
+const MAX_RATE_LIMIT_BACKOFF_MS = 60 * 60 * 1000; // cap rate-limit backoff at 1 hour
 const FETCH_TIMEOUT_MS = 6000;
 const MAX_RELEASE_NOTES_CHARS = 2400;
 
@@ -37,6 +39,7 @@ export interface UpdateCheckPayload {
   releasesUrl: string;
   issuesUrl: string;
   license: string;
+  rateLimitResetAt?: number;
   error?: string;
 }
 
@@ -157,7 +160,19 @@ interface GitHubReleaseItem {
 }
 
 let cachedResult: UpdateCheckPayload | null = null;
+let cachedOkResult: UpdateCheckPayload | null = null;
+let cachedEtag: string | null = null;
+let rateLimitUntilMs: number | null = null;
 let inflightPromise: Promise<UpdateCheckPayload> | null = null;
+
+/** Reset in-memory update-check cache (used by tests). */
+export function resetUpdateCheckCache(): void {
+  cachedResult = null;
+  cachedOkResult = null;
+  cachedEtag = null;
+  rateLimitUntilMs = null;
+  inflightPromise = null;
+}
 
 function buildBasePayload(
   checkedAt: number,
@@ -171,6 +186,7 @@ function buildBasePayload(
   | "releaseNotes"
   | "publishedAt"
   | "cached"
+  | "rateLimitResetAt"
   | "error"
 > {
   const currentVersion = readCurrentAppVersion();
@@ -189,9 +205,72 @@ function buildBasePayload(
 
 const ERROR_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes for transient offline/error states
 
-export async function checkForUpdates(opts?: { force?: boolean }): Promise<UpdateCheckPayload> {
+function parseRateLimitResetMs(headers: Headers, nowMs: number): number | undefined {
+  const raw = headers.get("x-ratelimit-reset")?.trim();
+  if (!raw) return undefined;
+  const epochSec = Number(raw);
+  if (!Number.isFinite(epochSec) || epochSec <= 0) return undefined;
+  const resetMs = Math.floor(epochSec * 1000);
+  return resetMs > nowMs ? resetMs : undefined;
+}
+
+async function tryFallbackLatestReleaseTag(
+  fetchImpl: typeof fetch,
+  base: ReturnType<typeof buildBasePayload>,
+): Promise<UpdateCheckPayload | null> {
+  try {
+    const res = await fetchImpl(GITHUB_LATEST_RELEASE_WEB, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Accept: "text/html",
+        "User-Agent": `Pilotlight/${base.currentVersion}`,
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (res.status < 300 || res.status >= 400) {
+      return null;
+    }
+    const location = res.headers.get("location")?.trim();
+    if (!location) {
+      return null;
+    }
+    const resolvedUrl = new URL(location, GITHUB_LATEST_RELEASE_WEB).toString();
+    const match = /\/releases\/tag\/([^/?#]+)/i.exec(resolvedUrl);
+    if (!match?.[1]) {
+      return null;
+    }
+    const rawTag = decodeURIComponent(match[1]).trim();
+    if (!rawTag || parseSemver(rawTag) === null) {
+      return null;
+    }
+    const latestVersion = rawTag.replace(/^v/i, "");
+    const hasUpdate = compareSemver(latestVersion, base.currentVersion) > 0;
+    return {
+      ...base,
+      latestVersion,
+      hasUpdate,
+      status: hasUpdate ? "update_available" : "up_to_date",
+      releaseUrl: resolvedUrl,
+      releaseName: rawTag,
+      releaseNotes: null,
+      publishedAt: null,
+      cached: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function checkForUpdates(opts?: {
+  force?: boolean;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}): Promise<UpdateCheckPayload> {
   const force = opts?.force === true;
-  const now = Date.now();
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const nowFn = opts?.now ?? Date.now;
+  const now = nowFn();
 
   if (cachedResult) {
     const age = now - cachedResult.checkedAt;
@@ -199,6 +278,10 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
       cachedResult.status === "up_to_date" ||
       cachedResult.status === "update_available" ||
       cachedResult.status === "no_release";
+
+    if (rateLimitUntilMs !== null && now < rateLimitUntilMs) {
+      return { ...cachedResult, cached: true };
+    }
     const ttl = isOkState ? CACHE_TTL_MS : ERROR_CACHE_TTL_MS;
     if (!force && age < ttl) {
       return { ...cachedResult, cached: true };
@@ -214,18 +297,40 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
   }
 
   inflightPromise = (async () => {
-    const checkedAt = Date.now();
+    const checkedAt = nowFn();
     const base = buildBasePayload(checkedAt);
     try {
-      const res = await fetch(GITHUB_RELEASES_API, {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": `Pilotlight/${base.currentVersion}`,
-        },
+      const headers: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "User-Agent": `Pilotlight/${base.currentVersion}`,
+      };
+      if (cachedEtag && cachedOkResult) {
+        headers["If-None-Match"] = cachedEtag;
+      }
+
+      const res = await fetchImpl(GITHUB_RELEASES_API, {
+        headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
 
+      if (res.status === 304 && cachedOkResult) {
+        const nextEtag = res.headers.get("etag")?.trim();
+        if (nextEtag) {
+          cachedEtag = nextEtag;
+        }
+        rateLimitUntilMs = null;
+        const renewed: UpdateCheckPayload = {
+          ...cachedOkResult,
+          checkedAt,
+          cached: false,
+        };
+        cachedResult = renewed;
+        cachedOkResult = renewed;
+        return renewed;
+      }
+
       if (res.status === 404) {
+        rateLimitUntilMs = null;
         const result: UpdateCheckPayload = {
           ...base,
           latestVersion: null,
@@ -238,6 +343,60 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
           cached: false,
         };
         cachedResult = result;
+        cachedOkResult = result;
+        return result;
+      }
+
+      if (res.status === 403 || res.status === 429) {
+        const isRateLimited =
+          res.status === 429 || res.headers.get("x-ratelimit-remaining")?.trim() === "0";
+        const resetAt = isRateLimited ? parseRateLimitResetMs(res.headers, checkedAt) : undefined;
+        if (isRateLimited) {
+          const fallbackUntil = checkedAt + ERROR_CACHE_TTL_MS;
+          rateLimitUntilMs = resetAt
+            ? Math.min(resetAt, checkedAt + MAX_RATE_LIMIT_BACKOFF_MS)
+            : fallbackUntil;
+        }
+
+        if (!cachedOkResult) {
+          const fallback = await tryFallbackLatestReleaseTag(fetchImpl, base);
+          if (fallback) {
+            cachedResult = fallback;
+            cachedOkResult = fallback;
+            return fallback;
+          }
+        }
+
+        const errorMsg = isRateLimited
+          ? `GitHub API HTTP ${res.status} (rate limited)`
+          : `GitHub API HTTP ${res.status}`;
+
+        if (cachedOkResult) {
+          const preserved: UpdateCheckPayload = {
+            ...cachedOkResult,
+            checkedAt,
+            cached: true,
+            ...(resetAt ? { rateLimitResetAt: resetAt } : {}),
+            error: errorMsg,
+          };
+          cachedResult = preserved;
+          return preserved;
+        }
+
+        const result: UpdateCheckPayload = {
+          ...base,
+          latestVersion: null,
+          hasUpdate: false,
+          status: "error",
+          releaseUrl: PROJECT_RELEASES_URL,
+          releaseName: null,
+          releaseNotes: null,
+          publishedAt: null,
+          cached: false,
+          ...(resetAt ? { rateLimitResetAt: resetAt } : {}),
+          error: errorMsg,
+        };
+        cachedResult = result;
         return result;
       }
 
@@ -246,7 +405,7 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
           ...base,
           latestVersion: null,
           hasUpdate: false,
-          status: res.status === 403 ? "error" : "offline",
+          status: "offline",
           releaseUrl: PROJECT_RELEASES_URL,
           releaseName: null,
           releaseNotes: null,
@@ -257,6 +416,12 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
         cachedResult = result;
         return result;
       }
+
+      const nextEtag = res.headers.get("etag")?.trim();
+      if (nextEtag) {
+        cachedEtag = nextEtag;
+      }
+      rateLimitUntilMs = null;
 
       const releases = (await res.json()) as GitHubReleaseItem[];
       // Only consider stable main-app SemVer tags (e.g. v0.2.1), ignoring tooling-v* / assets-v* tags
@@ -283,6 +448,7 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
           cached: false,
         };
         cachedResult = result;
+        cachedOkResult = result;
         return result;
       }
 
@@ -315,6 +481,7 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
         cached: false,
       };
       cachedResult = result;
+      cachedOkResult = result;
       return result;
     } catch (err) {
       const result: UpdateCheckPayload = {

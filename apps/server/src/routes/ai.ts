@@ -3,9 +3,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   AI_REASONING_MODES,
   AI_TIERS,
+  AI_USAGE_WINDOWS,
   type AiProviderModel,
   type AiReasoningMode,
   type AiTier,
+  type AiUsageWindowKey,
   makeAiModelEntryId,
   toAiProviderPublicView,
   ValidationError,
@@ -24,7 +26,17 @@ import { Router } from "../router.js";
 
 const VALID_TIERS = new Set<string>(AI_TIERS);
 const VALID_REASONING_MODES = new Set<string>(AI_REASONING_MODES);
+const VALID_USAGE_WINDOWS = new Set<string>(AI_USAGE_WINDOWS);
 const MAX_MODELS_PER_PROVIDER = 100;
+
+function parseUsageWindow(raw: string | null): AiUsageWindowKey {
+  const clean = raw?.trim();
+  if (!clean) return "allTime";
+  if (!VALID_USAGE_WINDOWS.has(clean)) {
+    throw new ValidationError(`Query window must be one of ${AI_USAGE_WINDOWS.join(" | ")}`);
+  }
+  return clean as AiUsageWindowKey;
+}
 
 /** 校验 OpenAI 兼容接口地址（允许 http/https，包含本机 Ollama/vLLM 与局域网部署）。 */
 export function assertAiBaseUrl(raw: unknown): string {
@@ -148,15 +160,17 @@ function parseProviderModels(providerId: string, raw: unknown): AiProviderModel[
 }
 
 const aiRouter = new Router()
-  .get("/api/ai/providers", ({ res, ctx }) => {
+  .get("/api/ai/providers", ({ res, ctx, url }) => {
     const items = ctx.aiProviderRepo.list().map(toAiProviderPublicView);
     const routing = ctx.aiProviderRepo.getRoutingConfig();
     const capabilities = ctx.aiService.getCapabilities();
-    const usage = ctx.aiProviderRepo.getUsageSummary();
+    const usageWindow = parseUsageWindow(url.searchParams.get("window"));
+    const usage = ctx.aiProviderRepo.getUsageSummary(Date.now(), usageWindow);
     sendJson(res, 200, { items, routing, capabilities, usage });
   })
-  .get("/api/ai/usage", ({ res, ctx }) => {
-    const usage = ctx.aiProviderRepo.getUsageSummary();
+  .get("/api/ai/usage", ({ res, ctx, url }) => {
+    const usageWindow = parseUsageWindow(url.searchParams.get("window"));
+    const usage = ctx.aiProviderRepo.getUsageSummary(Date.now(), usageWindow);
     sendJson(res, 200, { usage });
   })
   .get("/api/ai/providers/:id/reveal", ({ req, res, ctx, params }) => {

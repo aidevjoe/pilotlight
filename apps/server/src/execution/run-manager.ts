@@ -213,7 +213,7 @@ export class RunManager {
       onEnvUnhealthy: opts.onEnvUnhealthy,
     });
 
-    if (opts.deviceRepo) {
+    if (opts.deviceRepo && this.runtimeRegistry.has("device")) {
       this.recovery = new RecoveryOrchestrator({
         deviceRepo: opts.deviceRepo,
         runRepo: opts.runRepo,
@@ -446,7 +446,33 @@ export class RunManager {
       );
     }
 
-    return runOnce();
+    const res = await runOnce();
+    if (
+      input.target.kind === "headless" &&
+      res.ok &&
+      !input.control.shouldStop &&
+      !input.dryRun &&
+      res.output &&
+      typeof res.output === "object" &&
+      !Array.isArray(res.output) &&
+      (res.output as { status?: unknown }).status === "blocked"
+    ) {
+      const rec = res.output as Record<string, unknown>;
+      const reason =
+        typeof rec.reason === "string" && rec.reason.trim()
+          ? rec.reason
+          : typeof rec.summary === "string" && rec.summary.trim()
+            ? rec.summary
+            : typeof rec.message === "string"
+              ? rec.message
+              : "Script blocked (recovery unavailable in headless mode)";
+      return {
+        ...res,
+        ok: false,
+        error: reason,
+      };
+    }
+    return res;
   }
 
   private failRunBeforeExecution(
@@ -1162,10 +1188,50 @@ export class RunManager {
     if (!envName) {
       throw new ValidationError("Account envName cannot be empty");
     }
-    const allEnabled = this.opts.envRepo.listByName(envName, { enabledOnly: true });
-    const skipAbnormal = input.accountRun?.skipAbnormal !== false;
+    // 检查步骤中的脚本是否对当前 accountEnv 槽位配置了 envBindings 映射
+    let resolvedBinding: { targetName?: string; targetEnvId?: string } | undefined;
+    if (this.opts.scriptMetaRepo && (!input.onlyEnvIds || input.onlyEnvIds.length === 0)) {
+      let resolvedScriptId: string | undefined;
+      for (const step of input.steps) {
+        const parsed = parseScriptTargetId(step.activityId);
+        if (!parsed) continue;
+        const binding = this.opts.scriptMetaRepo.getEnvBindings(parsed.scriptId)?.[envName];
+        if (!binding) continue;
+        if (!resolvedBinding) {
+          resolvedBinding = binding;
+          resolvedScriptId = parsed.scriptId;
+          continue;
+        }
+        const sameTarget =
+          resolvedBinding.targetEnvId === binding.targetEnvId &&
+          resolvedBinding.targetName === binding.targetName;
+        if (!sameTarget) {
+          throw new ValidationError(
+            `Conflicting envBindings for accountEnv '${envName}' between scripts '${resolvedScriptId}' and '${parsed.scriptId}'; align bindings in the same multi-account plan`,
+          );
+        }
+      }
+    }
+    const boundTargetRec = resolvedBinding?.targetEnvId
+      ? this.opts.envRepo.getById(resolvedBinding.targetEnvId)
+      : undefined;
+    const effectiveEnvName = boundTargetRec?.name ?? resolvedBinding?.targetName ?? envName;
     const onlySet =
       input.onlyEnvIds && input.onlyEnvIds.length > 0 ? new Set(input.onlyEnvIds) : undefined;
+    let allEnabled = resolvedBinding?.targetEnvId
+      ? boundTargetRec?.enabled
+        ? [boundTargetRec]
+        : []
+      : this.opts.envRepo.listByName(effectiveEnvName, { enabledOnly: true });
+    if (onlySet && allEnabled.length === 0) {
+      const byIds = Array.from(onlySet)
+        .map((id) => this.opts.envRepo?.getById(id))
+        .filter((rec): rec is NonNullable<typeof rec> => Boolean(rec?.enabled));
+      if (byIds.length > 0) {
+        allEnabled = byIds;
+      }
+    }
+    const skipAbnormal = input.accountRun?.skipAbnormal !== false;
     const tagFilter =
       !onlySet && input.accountRun?.accountTags && input.accountRun.accountTags.length > 0
         ? new Set(input.accountRun.accountTags.map((t) => t.trim()).filter(Boolean))
@@ -1180,12 +1246,14 @@ export class RunManager {
       return true;
     });
     if (accounts.length === 0) {
+      const displayEnvName =
+        effectiveEnvName !== envName ? `${envName} -> ${effectiveEnvName}` : envName;
       throw new ValidationError(
         onlySet
-          ? `No matching enabled env entries found for retry in '${envName}'`
+          ? `No matching enabled env entries found for retry in '${displayEnvName}'`
           : tagFilter && tagFilter.size > 0
-            ? `No eligible active env entries matching tags [${Array.from(tagFilter).join(", ")}] found for '${envName}'`
-            : `No eligible active env entries found for '${envName}'; add or enable entries in Env Vars`,
+            ? `No eligible active env entries matching tags [${Array.from(tagFilter).join(", ")}] found for '${displayEnvName}'`
+            : `No eligible active env entries found for '${displayEnvName}'; add or enable entries in Env Vars`,
       );
     }
 

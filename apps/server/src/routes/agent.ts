@@ -47,11 +47,7 @@ export async function routePublicAgentRequests(
 
   const dm = ctx.deviceModule;
   if (!dm) {
-    sendJson(res, 501, {
-      error: "DEVICE_MODULE_DISABLED",
-      message: "Device module is disabled in headless mode",
-    });
-    return true;
+    return false;
   }
 
   const tokenHeader = req.headers["x-pilotlight-agent-token"];

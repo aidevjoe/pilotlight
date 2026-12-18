@@ -74,6 +74,30 @@ export function formatScriptTargetId(scriptId: string, entryId?: string): string
   return entryId ? `script:${scriptId}:${entryId}` : `script:${scriptId}`;
 }
 
+/**
+ * 计算脚本当前激活清单中属于 `cooldown` 触发模式的活动 ID 集合。
+ */
+export function collectCooldownActivityIds(
+  scriptId: string,
+  manifest: Partial<ScriptManifest> | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  if (!manifest) {
+    return ids;
+  }
+  if (Array.isArray(manifest.entries) && manifest.entries.length > 0) {
+    for (const entry of manifest.entries) {
+      const mode = entry.triggerMode ?? manifest.triggerMode;
+      if (mode === "cooldown") {
+        ids.add(formatScriptTargetId(scriptId, entry.id));
+      }
+    }
+  } else if (manifest.triggerMode === "cooldown") {
+    ids.add(formatScriptTargetId(scriptId));
+  }
+  return ids;
+}
+
 export interface ExtractedCooldownOutcome {
   claimed: boolean;
   state: ClaimState;

@@ -2070,6 +2070,10 @@ export async function executeMcpTool(
         const clearedKvEntries = ctx.kvRepo.deleteByNamespacePrefix(`script:${scriptId}`);
         const refCleanup = cleanupScriptReferences(ctx, scriptId);
         if (deleted) {
+          ctx.eventBus.emit("script:updated", {
+            scriptId,
+            action: "deleted",
+          });
           recordMcpAudit(ctx, req, {
             toolName: name,
             category: "script",

@@ -1561,4 +1561,102 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     expect(delSchedJson.disabledWebhooks).toBe(1);
     expect(inst.context.webhookRepo.getById(whSchedule.webhookId)?.enabled).toBe(false);
   });
+
+  it("prunes patrol states when a script switches from cooldown to standard and ignores cooldown outcomes for standard scripts", async () => {
+    const tmpDir = fs.realpathSync(mkdtempSync(path.join(os.tmpdir(), "pilot-patrol-mode-")));
+    cleanups.push(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      runtimeDir: tmpDir,
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    cleanups.push(() => inst.close());
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    const makeZip = (version: string, triggerMode: "cooldown" | "standard") =>
+      createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "acme.mode-switch",
+            name: "Mode Switch Demo",
+            version,
+            entry: "index.ts",
+            triggerMode,
+            platforms: ["headless"],
+            permissions: [],
+            timeoutMs: 10_000,
+          }),
+        },
+        {
+          name: "index.ts",
+          content: `
+            import { defineScript } from "@pilot/script-sdk";
+            export default defineScript({
+              async run() {
+                return {
+                  status: "waiting",
+                  nextRunAfterSec: 600,
+                  reason: "Cooling down",
+                };
+              },
+            });
+          `,
+        },
+      ]);
+
+    // 1) Install as cooldown and run -> persists patrol entry
+    const installV1 = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zipBase64: makeZip("1.0.0", "cooldown").toString("base64") }),
+    });
+    expect(installV1.status).toBe(200);
+
+    const run1Res = await fetch(`${baseUrl}/api/scripts/acme.mode-switch/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetKind: "headless", dryRun: false }),
+    });
+    expect(run1Res.status).toBe(202);
+    const { item: run1 } = (await run1Res.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(run1.runId);
+    const run1Detail = (await (await fetch(`${baseUrl}/api/runs/${run1.runId}`)).json()) as {
+      item: { status: string };
+    };
+    expect(run1Detail.item.status).toBe("success");
+
+    const patrolsAfterV1 = (await (await fetch(`${baseUrl}/api/patrols`)).json()) as {
+      items: Array<{ activityId: string; state: string }>;
+    };
+    expect(patrolsAfterV1.items.some((p) => p.activityId === "script:acme.mode-switch")).toBe(true);
+
+    // 2) Upgrade to standard -> stale patrol entry is pruned immediately
+    const installV2 = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zipBase64: makeZip("1.1.0", "standard").toString("base64") }),
+    });
+    expect(installV2.status).toBe(200);
+    expect(
+      inst.context.patrolRepo.listAll().some((p) => p.activityId === "script:acme.mode-switch"),
+    ).toBe(false);
+
+    // 3) Run again as standard returning status="blocked" -> must NOT recreate patrol entry
+    const run2Res = await fetch(`${baseUrl}/api/scripts/acme.mode-switch/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetKind: "headless", dryRun: false }),
+    });
+    expect(run2Res.status).toBe(202);
+    const { item: run2 } = (await run2Res.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(run2.runId);
+    expect(
+      inst.context.patrolRepo.listAll().some((p) => p.activityId === "script:acme.mode-switch"),
+    ).toBe(false);
+  });
 });

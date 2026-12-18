@@ -44,6 +44,13 @@ function isDeviceOnlyApiPath(pathname: string): boolean {
   );
 }
 
+function sendDeviceModuleDisabled(res: ServerResponse): void {
+  sendJson(res, 501, {
+    error: "DEVICE_MODULE_DISABLED",
+    message: "Device module is disabled in headless mode",
+  });
+}
+
 export async function routeHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -72,8 +79,14 @@ export async function routeHttpRequest(
   }
 
   // 公开 Android 端侧端口上报入口（通过每设备独立 HMAC token 鉴权）
-  if (await routePublicAgentRequests(req, res, ctx, method, url)) {
-    return;
+  if (method === "POST" && pathname === "/api/agent/report-port") {
+    if (!ctx.deviceModule) {
+      sendDeviceModuleDisabled(res);
+      return;
+    }
+    if (await routePublicAgentRequests(req, res, ctx, method, url)) {
+      return;
+    }
   }
 
   // 公开 CookieCloud 单向接收入口（通过路径密钥 + UUID 白名单鉴权，支持局域网 CORS/PNA）
@@ -134,10 +147,7 @@ export async function routeHttpRequest(
   }
 
   if (!ctx.deviceModule && isDeviceOnlyApiPath(pathname)) {
-    sendJson(res, 501, {
-      error: "DEVICE_MODULE_DISABLED",
-      message: "Device module is disabled in headless mode",
-    });
+    sendDeviceModuleDisabled(res);
     return;
   }
 

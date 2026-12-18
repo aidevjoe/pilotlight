@@ -45,8 +45,10 @@ import { mergeScriptEntriesState } from "./script-entries.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
+  createEnvSlotLookup,
   installScriptZip,
   isEditableScriptTextFile,
+  normalizeScriptEnvBindings,
   pruneOldScriptVersions,
   resolveScriptAssetContext,
   rollbackScriptVersion,
@@ -176,7 +178,10 @@ const scriptRouter = new Router()
     });
   })
   .get("/api/scripts", ({ res, ctx }) => {
-    const items = ctx.scriptRepo.list().map((item) => buildScriptResponseItem(ctx, item));
+    const envLookup = createEnvSlotLookup(ctx.envRepo);
+    const items = ctx.scriptRepo
+      .list()
+      .map((item) => buildScriptResponseItem(ctx, item, { envLookup }));
     sendJson(res, 200, { items });
   })
   .post("/api/scripts", async ({ req, res, ctx }) => {
@@ -374,6 +379,31 @@ const scriptRouter = new Router()
     });
     sendJson(res, 200, { scriptId, targetDevices });
   })
+  .post("/api/scripts/:id/env-bindings", async ({ req, res, ctx, params }) => {
+    const scriptId = params.id ?? "";
+    const existing = ctx.scriptRepo.getById(scriptId);
+    if (!existing) {
+      sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
+      return;
+    }
+    const body = await readJsonBody<{ bindings?: unknown }>(req);
+    const normalized = normalizeScriptEnvBindings(ctx, existing, body.bindings ?? {});
+    const envBindings = ctx.scriptMetaRepo.setEnvBindings(scriptId, normalized);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.env_bindings",
+      resourceType: "script",
+      resourceId: scriptId,
+      resourceName: existing.name,
+      summary: `Updated env bindings for script "${existing.name}" (${Object.keys(envBindings).length} binding(s))`,
+      detail: { envBindings },
+    });
+    sendJson(res, 200, {
+      scriptId,
+      envBindings,
+      item: buildScriptResponseItem(ctx, existing),
+    });
+  })
   .post("/api/scripts/:id/toggle", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
     const existing = ctx.scriptRepo.getById(scriptId);
@@ -530,6 +560,10 @@ const scriptRouter = new Router()
     await ctx.scriptInstaller.uninstallVersion(scriptId, version);
     const deleted = ctx.scriptVersionRepo.deleteVersion(scriptId, version);
     if (deleted) {
+      ctx.eventBus.emit("script:updated", {
+        scriptId,
+        action: "deleted",
+      });
       recordAudit(ctx, req, {
         category: "script",
         action: "script.version_delete",

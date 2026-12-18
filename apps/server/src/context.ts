@@ -37,6 +37,7 @@ import {
   type DeviceConnectionStatus,
   DeviceModule,
 } from "./device/device-module.js";
+import { ApprovalAttachmentStore } from "./execution/approval-attachment-store.js";
 import { ApprovalManager } from "./execution/approval-manager.js";
 import { RunArtifactStore } from "./execution/artifact-store.js";
 import { RunManager, type SessionFactory } from "./execution/run-manager.js";
@@ -178,6 +179,7 @@ export function createControlPlaneContext(options: {
           ...(ev.usage ? { usage: ev.usage } : {}),
           ...(ev.failoverFrom?.length ? { failoverFrom: ev.failoverFrom } : {}),
           ...(ev.errorCode ? { errorCode: ev.errorCode } : {}),
+          ...(ev.errorMessage ? { errorMessage: ev.errorMessage } : {}),
         },
       });
     },
@@ -306,13 +308,35 @@ export function createControlPlaneContext(options: {
   }
 
   const sseHub = new SseEventHub(eventBus, runRepo);
+  const approvalAttachmentStore = new ApprovalAttachmentStore(runtimeDir);
   const approvalManager = new ApprovalManager({
     approvalRepo,
     eventBus,
     auditRepo,
+    attachmentStore: approvalAttachmentStore,
+    resolveRunArtifact: (runId, artifactId) => {
+      const dryRunArtifact = artifactStore.readDryRunArtifact(runId, artifactId);
+      if (dryRunArtifact) {
+        return dryRunArtifact;
+      }
+      const artifact = runRepo.getArtifact(runId, artifactId);
+      if (!artifact || artifact.runId !== runId) {
+        return undefined;
+      }
+      const buf = artifactStore.readContent(artifact);
+      if (!buf) {
+        return undefined;
+      }
+      return {
+        name: artifact.name,
+        mimeType: artifact.mimeType,
+        bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+      };
+    },
   });
-  // 清理上次进程异常退出/重启遗留的阻塞式（mode='wait'）审批，保留异步审批
+  // 清理上次进程异常退出/重启遗留的阻塞式（mode='wait'）审批，保留异步审批，并清理孤儿附件目录
   approvalManager.cancelOrphanedWaitApprovals();
+  void approvalManager.cleanupOrphanAttachments({ maxMtimeMs: Date.now() });
 
   const runtimeRegistry = new TargetRuntimeRegistry();
   runtimeRegistry.register(
@@ -368,7 +392,7 @@ export function createControlPlaneContext(options: {
     approvalManager,
     eventBus,
     runtimeRegistry,
-    deviceRepo,
+    deviceRepo: deviceModule ? deviceRepo : undefined,
     gateway: deviceModule?.gateway,
     deviceSessions: deviceModule?.deviceSessions,
     interventions: deviceModule?.interventions,

@@ -86,6 +86,12 @@ export interface BackupEnvVarItem {
   statusMessage: string;
 }
 
+export interface BackupScriptEnvBinding {
+  targetName: string;
+  targetEnvId?: string;
+  targetRemark?: string;
+}
+
 export interface BackupScriptItem {
   scriptId: string;
   enabled: boolean;
@@ -94,6 +100,7 @@ export interface BackupScriptItem {
   targetBindings?: string[];
   entryEnabled?: Record<string, boolean>;
   savedParams?: Record<string, Record<string, unknown>>;
+  envBindings?: Record<string, BackupScriptEnvBinding>;
 }
 
 export interface BackupWebhookItem {
@@ -385,6 +392,17 @@ export async function exportConfigBackupZip(ctx: ControlPlaneContext): Promise<B
     const targetBindings = ctx.scriptMetaRepo.getTargetBindings(s.scriptId);
     const entryEnabled = ctx.scriptMetaRepo.getEntryEnabledMap(s.scriptId);
     const savedParams = ctx.scriptMetaRepo.getSavedParamsMap(s.scriptId);
+    const rawEnvBindings = ctx.scriptMetaRepo.getEnvBindings(s.scriptId);
+    const envBindings: Record<string, BackupScriptEnvBinding> = {};
+    for (const [slotName, binding] of Object.entries(rawEnvBindings)) {
+      const targetRec = binding.targetEnvId ? ctx.envRepo.getById(binding.targetEnvId) : undefined;
+      const targetName = targetRec?.name ?? binding.targetName ?? slotName;
+      envBindings[slotName] = {
+        targetName,
+        ...(binding.targetEnvId ? { targetEnvId: binding.targetEnvId } : {}),
+        ...(targetRec?.remark ? { targetRemark: targetRec.remark } : {}),
+      };
+    }
     archiveScripts.push({
       scriptId: s.scriptId,
       enabled: s.enabled,
@@ -392,6 +410,7 @@ export async function exportConfigBackupZip(ctx: ControlPlaneContext): Promise<B
       ...(targetBindings.length > 0 ? { targetBindings } : {}),
       ...(Object.keys(entryEnabled).length > 0 ? { entryEnabled } : {}),
       ...(Object.keys(savedParams).length > 0 ? { savedParams } : {}),
+      ...(Object.keys(envBindings).length > 0 ? { envBindings } : {}),
     });
   }
 
@@ -1208,6 +1227,7 @@ export async function importConfigBackup(
     targetBindings?: string[];
     entryEnabled?: Record<string, boolean>;
     savedParams?: Record<string, Record<string, unknown>>;
+    envBindings?: Record<string, BackupScriptEnvBinding>;
   }
   const plannedScripts: PlannedScript[] = [];
   const rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
@@ -1272,6 +1292,32 @@ export async function importConfigBackup(
           ),
         )
       : undefined;
+    const envBindings: Record<string, BackupScriptEnvBinding> | undefined = isPlainObject(
+      item.envBindings,
+    )
+      ? Object.fromEntries(
+          Object.entries(item.envBindings)
+            .filter(
+              (pair): pair is [string, Record<string, unknown>] =>
+                Boolean(pair[0].trim()) &&
+                isPlainObject(pair[1]) &&
+                typeof pair[1].targetName === "string" &&
+                pair[1].targetName.trim().length > 0,
+            )
+            .map(([slot, val]) => [
+              slot.trim(),
+              {
+                targetName: String(val.targetName).trim(),
+                ...(typeof val.targetEnvId === "string" && val.targetEnvId.trim()
+                  ? { targetEnvId: val.targetEnvId.trim() }
+                  : {}),
+                ...(typeof val.targetRemark === "string" && val.targetRemark.trim()
+                  ? { targetRemark: val.targetRemark.trim() }
+                  : {}),
+              },
+            ]),
+        )
+      : undefined;
     plannedScripts.push({
       scriptId,
       zipBuf,
@@ -1280,6 +1326,7 @@ export async function importConfigBackup(
       targetBindings,
       entryEnabled,
       savedParams,
+      ...(envBindings && Object.keys(envBindings).length > 0 ? { envBindings } : {}),
     });
   }
 
@@ -1433,6 +1480,32 @@ export async function importConfigBackup(
               entryKey === "__default__" ? undefined : entryKey,
             );
           }
+        }
+        if (staged.plan.envBindings) {
+          const resolvedBindings: Record<string, { targetName: string; targetEnvId?: string }> = {};
+          for (const [slotName, binding] of Object.entries(staged.plan.envBindings)) {
+            if (binding.targetEnvId) {
+              const byId = ctx.envRepo.getById(binding.targetEnvId);
+              if (byId) {
+                resolvedBindings[slotName] = { targetName: byId.name, targetEnvId: byId.id };
+                continue;
+              }
+              if (binding.targetRemark !== undefined) {
+                const byRemark = ctx.envRepo
+                  .listByName(binding.targetName)
+                  .find((e) => e.remark === binding.targetRemark);
+                if (byRemark) {
+                  resolvedBindings[slotName] = {
+                    targetName: byRemark.name,
+                    targetEnvId: byRemark.id,
+                  };
+                  continue;
+                }
+              }
+            }
+            resolvedBindings[slotName] = { targetName: binding.targetName };
+          }
+          ctx.scriptMetaRepo.setEnvBindings(staged.installed.id, resolvedBindings);
         }
       }
     });

@@ -447,6 +447,7 @@ export class ScriptExecutor {
         trace: input.trace,
       });
 
+      const envBindings = this.deps.scriptMetaRepo?.getEnvBindings(script.scriptId);
       const envHandle = this.deps.envRepo
         ? new EnvVarHandle(
             this.deps.envRepo,
@@ -456,6 +457,7 @@ export class ScriptExecutor {
               ? { envId: input.account.envId, envName: input.account.envName }
               : undefined,
             this.deps.onEnvUnhealthy,
+            envBindings,
           )
         : undefined;
       const aiService = this.deps.aiService;
@@ -585,18 +587,20 @@ export class ScriptExecutor {
       const safeError = res.error !== undefined ? gateway.redactText(res.error) : undefined;
       const safeRunOutput = gateway.redactUnknown(gateway.getRunOutput());
       const structuredOutput = extractStructuredRunOutput(safeRunOutput, safeOutput);
+      const effectiveTriggerMode = entryResolved.entry?.triggerMode ?? manifest.triggerMode;
       let claimed = false;
 
       if (res.ok) {
-        const persisted = effectiveDryRun
-          ? null
-          : this.persistScriptCooldownIfNeeded({
-              targetKind: input.target.kind,
-              targetId: input.target.id,
-              scriptId: script.scriptId,
-              entryId: input.entryId,
-              output: safeOutput,
-            });
+        const persisted =
+          effectiveDryRun || effectiveTriggerMode !== "cooldown"
+            ? null
+            : this.persistScriptCooldownIfNeeded({
+                targetKind: input.target.kind,
+                targetId: input.target.id,
+                scriptId: script.scriptId,
+                entryId: input.entryId,
+                output: safeOutput,
+              });
         claimed = persisted?.outcome.claimed ?? false;
         input.trace.lifecycle(
           "info",
@@ -631,6 +635,7 @@ export class ScriptExecutor {
           : {}),
       };
     } finally {
+      this.deps.artifactStore?.releaseDryRun(input.runId);
       releaseRunningVersion();
     }
   }

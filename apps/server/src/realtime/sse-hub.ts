@@ -58,6 +58,9 @@ export class SseEventHub {
       eventBus.on("approval:updated", (payload) => {
         this.broadcast("approval:updated", payload);
       }),
+      eventBus.on("script:updated", (payload) => {
+        this.broadcast("script:updated", payload);
+      }),
     );
 
     this.heartbeatTimer = setInterval(() => {

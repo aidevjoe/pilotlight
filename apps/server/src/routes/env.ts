@@ -44,8 +44,11 @@ export function assertValidEnvValue(raw: unknown): string {
 
 export function maskEnvValue(value: string): string {
   if (!value) return "";
+  if (value.length <= 2) {
+    return "•".repeat(12);
+  }
   if (value.length <= 8) {
-    return "•".repeat(Math.min(value.length, 6));
+    return `${value.slice(0, 1)}${"•".repeat(10)}${value.slice(-1)}`;
   }
   return `${value.slice(0, 3)}${"•".repeat(6)}${value.slice(-3)}`;
 }
@@ -102,7 +105,34 @@ export async function routeEnvRequests(
           ? false
           : undefined;
     const search = url.searchParams.get("search")?.trim() || undefined;
-    const items = ctx.envRepo.list({ name, status, enabled, search }).map(toMaskedEnvItem);
+    const allBindingRefs = ctx.scriptMetaRepo.listEnvBindingRefs();
+    const scriptNameMap = new Map(ctx.scriptRepo.list().map((s) => [s.scriptId, s.name]));
+    const refsByEnvId = new Map<string, typeof allBindingRefs>();
+    const refsByName = new Map<string, typeof allBindingRefs>();
+    for (const ref of allBindingRefs) {
+      if (ref.targetEnvId) {
+        const list = refsByEnvId.get(ref.targetEnvId);
+        if (list) list.push(ref);
+        else refsByEnvId.set(ref.targetEnvId, [ref]);
+      } else if (ref.targetName) {
+        const list = refsByName.get(ref.targetName);
+        if (list) list.push(ref);
+        else refsByName.set(ref.targetName, [ref]);
+      }
+    }
+    const items = ctx.envRepo.list({ name, status, enabled, search }).map((rec) => {
+      const matched = [...(refsByEnvId.get(rec.id) ?? []), ...(refsByName.get(rec.name) ?? [])];
+      const boundScripts = matched.map((ref) => ({
+        scriptId: ref.scriptId,
+        scriptName: scriptNameMap.get(ref.scriptId) ?? ref.scriptId,
+        slotName: ref.slotName,
+        mode: (ref.targetEnvId ? "id" : "name") as "id" | "name",
+      }));
+      return {
+        ...toMaskedEnvItem(rec),
+        boundScripts,
+      };
+    });
     sendJson(res, 200, { items });
     return true;
   }

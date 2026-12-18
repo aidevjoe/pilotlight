@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
-import { matchTemplateImage } from "@pilot/script-runner";
+import { matchTemplateImage } from "@pilot/script-runner/vision";
 import type { ImageMatchMode, ImageMatchResult } from "@pilot/script-sdk";
 import type { ControlPlaneContext } from "../context.js";
 import { assertStringField } from "../http-utils.js";
