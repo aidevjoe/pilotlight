@@ -13,7 +13,7 @@ export function PendingApprovalsSection({
   onPendingItemsChange?: (items: ApprovalPublicView[]) => void;
 } = {}) {
   const { t } = useI18n();
-  const { pendingApprovalsCount, approvalVersion, setTab, pushToast, refreshStatus } =
+  const { pendingApprovalsCount, approvalVersion, navigate, pushToast, refreshStatus } =
     useAppStore();
 
   const [items, setItems] = useState<ApprovalPublicView[]>([]);
@@ -71,14 +71,6 @@ export function PendingApprovalsSection({
     void approvalVersion;
     void loadPending();
   }, [loadPending, approvalVersion]);
-
-  useEffect(() => {
-    const onPullRefresh = () => {
-      void loadPending();
-    };
-    window.addEventListener("pilot:pull-refresh", onPullRefresh);
-    return () => window.removeEventListener("pilot:pull-refresh", onPullRefresh);
-  }, [loadPending]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -158,7 +150,7 @@ export function PendingApprovalsSection({
             </span>
           }
           action={
-            <Button size="sm" variant="ghost" onClick={() => setTab("approvals")}>
+            <Button size="sm" variant="ghost" onClick={() => navigate("approvals", null)}>
               {t("dashboard.viewAllApprovals")}
             </Button>
           }

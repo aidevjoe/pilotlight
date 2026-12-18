@@ -1,6 +1,6 @@
 import type { ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
 import { Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ApprovalActionSubmitPayload,
   ApprovalItemContent,
@@ -24,9 +24,11 @@ type FilterTab = "pending" | "all" | "resolved" | "expired" | "cancelled";
 
 export function ApprovalsPage() {
   const { t } = useI18n();
-  const { subTab, pushToast, refreshStatus, approvalVersion, pendingApprovalsCount } =
+  const { subTab, navigate, pushToast, refreshStatus, approvalVersion, pendingApprovalsCount } =
     useAppStore();
-  const [filter, setFilter] = useState<FilterTab>("pending");
+  const [filter, setFilter] = useState<FilterTab>(() =>
+    !subTab && pendingApprovalsCount > 0 ? "pending" : "all",
+  );
   const [items, setItems] = useState<ApprovalPublicView[]>([]);
   const [finishedCount, setFinishedCount] = useState(0);
   const [scriptLabels, setScriptLabels] = useState<Record<string, string>>({});
@@ -40,6 +42,17 @@ export function ApprovalsPage() {
   const [confirmCancel, setConfirmCancel] = useState<ApprovalPublicView | null>(null);
   const [confirmAction, setConfirmAction] = useState<ApprovalActionSubmitPayload | null>(null);
   const [inspectRunId, setInspectRunId] = useState<string | null>(null);
+  const autoAlignedSubTabRef = useRef<string | null>(null);
+  const userPickedFilterRef = useRef(false);
+  const autoSelectedPendingRef = useRef(!subTab && pendingApprovalsCount > 0);
+
+  useEffect(() => {
+    if (subTab || userPickedFilterRef.current || autoSelectedPendingRef.current) return;
+    if (pendingApprovalsCount > 0) {
+      autoSelectedPendingRef.current = true;
+      setFilter("pending");
+    }
+  }, [pendingApprovalsCount, subTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,15 +88,26 @@ export function ApprovalsPage() {
         const found = res.items.find((it) => it.approvalId === subTab);
         if (found) {
           setFocusedItem(found);
+          if (autoAlignedSubTabRef.current !== subTab && found.status !== filter) {
+            autoAlignedSubTabRef.current = subTab;
+            setFilter(found.status);
+          } else {
+            autoAlignedSubTabRef.current = subTab;
+          }
         } else {
           try {
             const detail = await api.getApproval(subTab);
             setFocusedItem(detail.approval);
+            if (autoAlignedSubTabRef.current !== subTab && detail.approval.status !== filter) {
+              autoAlignedSubTabRef.current = subTab;
+              setFilter(detail.approval.status);
+            }
           } catch {
             setFocusedItem(null);
           }
         }
       } else {
+        autoAlignedSubTabRef.current = null;
         setFocusedItem(null);
       }
     } catch (err) {
@@ -105,9 +129,10 @@ export function ApprovalsPage() {
 
   const displayedItems = useMemo(() => {
     if (!focusedItem) return items;
+    if (filter !== "all" && focusedItem.status !== filter) return items;
     const rest = items.filter((it) => it.approvalId !== focusedItem.approvalId);
     return [focusedItem, ...rest];
-  }, [focusedItem, items]);
+  }, [filter, focusedItem, items]);
 
   const hasPending = displayedItems.some((it) => it.status === "pending");
   useEffect(() => {
@@ -133,6 +158,9 @@ export function ApprovalsPage() {
           detail: res.message,
         });
       }
+      if ((res.ok || res.alreadyResolved) && subTab === item.approvalId) {
+        navigate("approvals", null);
+      }
       await Promise.all([loadApprovals(), refreshStatus()]);
     } catch (err) {
       pushToast(t("approvals.toastActionFailed"), {
@@ -149,6 +177,9 @@ export function ApprovalsPage() {
     try {
       await api.cancelApproval(item.approvalId);
       pushToast(t("approvals.toastCancelled"), { tone: "info" });
+      if (subTab === item.approvalId) {
+        navigate("approvals", null);
+      }
       await Promise.all([loadApprovals(), refreshStatus()]);
     } catch (err) {
       pushToast(t("approvals.toastActionFailed"), {
@@ -192,8 +223,12 @@ export function ApprovalsPage() {
 
       <Tabs
         value={filter}
-        onChange={(next) => setFilter(next as FilterTab)}
+        onChange={(next) => {
+          userPickedFilterRef.current = true;
+          setFilter(next as FilterTab);
+        }}
         items={[
+          { id: "all", label: t("approvals.tabAll") },
           {
             id: "pending",
             label:
@@ -201,7 +236,6 @@ export function ApprovalsPage() {
                 ? `${t("approvals.tabPending")} (${pendingApprovalsCount})`
                 : t("approvals.tabPending"),
           },
-          { id: "all", label: t("approvals.tabAll") },
           { id: "resolved", label: t("approvals.tabResolved") },
           { id: "expired", label: t("approvals.tabExpired") },
           { id: "cancelled", label: t("approvals.tabCancelled") },

@@ -19,6 +19,7 @@ import { resolveClientIp } from "./auth.js";
 
 const APPROVAL_RESOLVE_RE = /^\/api\/approvals\/([^/]+)\/resolve$/;
 const APPROVAL_CANCEL_RE = /^\/api\/approvals\/([^/]+)\/cancel$/;
+const APPROVAL_ATTACHMENT_RE = /^\/api\/approvals\/([^/]+)\/attachments\/([^/]+)$/;
 const APPROVAL_DETAIL_RE = /^\/api\/approvals\/([^/]+)$/;
 const TELEGRAM_CALLBACK_RE = /^\/api\/approvals\/callbacks\/telegram\/([^/]+)$/;
 const FEISHU_CALLBACK_RE = /^\/api\/approvals\/callbacks\/feishu\/([^/]+)$/;
@@ -491,6 +492,7 @@ export async function routePublicChannelApprovalCallback(
  * - `GET /api/approvals`（支持 `?status=...&runId=...&limit=...`）
  * - `DELETE /api/approvals`（清空已结束的历史审批，支持可选 `?status=resolved|expired|cancelled`）
  * - `GET /api/approvals/:id`
+ * - `GET /api/approvals/:id/attachments/:attachmentId`
  * - `POST /api/approvals/:id/resolve`
  * - `POST /api/approvals/:id/cancel`
  */
@@ -527,7 +529,7 @@ export async function routeApprovalRequests(
     }
     const status = rawStatus as "resolved" | "expired" | "cancelled" | undefined;
     const actor = getRequestActor(req);
-    const deleted = ctx.approvalManager.clearHistory({
+    const deleted = await ctx.approvalManager.clearHistory({
       status,
       actor: actor?.actorLabel ?? "admin",
       actorType: actor?.actorType ?? "admin",
@@ -580,6 +582,41 @@ export async function routeApprovalRequests(
       return true;
     }
     sendJson(res, 200, { ok: true, approval: cancelled });
+    return true;
+  }
+
+  const attachmentMatch = APPROVAL_ATTACHMENT_RE.exec(pathname);
+  if (method === "GET" && attachmentMatch) {
+    const approvalId = safeDecodeURIComponent(attachmentMatch[1] ?? "", "approvalId");
+    const attachmentId = safeDecodeURIComponent(attachmentMatch[2] ?? "", "attachmentId");
+    const found = await ctx.approvalManager.getAttachmentContent(approvalId, attachmentId);
+    if (found.status === "redacted") {
+      sendJson(res, 410, {
+        error: "ATTACHMENT_REDACTED",
+        message: "Sensitive attachment has been cleared after resolution",
+      });
+      return true;
+    }
+    if (found.status === "not_found") {
+      sendJson(res, 404, { error: "NOT_FOUND", message: "Approval attachment not found" });
+      return true;
+    }
+    const safeFileName = Array.from(found.meta.name, (ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return ch === '"' || ch === "\\" || ch === ";" || code < 0x20 || code === 0x7f ? "_" : ch;
+    }).join("");
+    const rfc5987Name = encodeURIComponent(found.meta.name).replace(
+      /['()*]/g,
+      (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    res.writeHead(200, {
+      "Content-Type": found.meta.mimeType,
+      "Content-Length": String(found.buffer.byteLength),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      "Content-Disposition": `inline; filename="${safeFileName}"; filename*=UTF-8''${rfc5987Name}`,
+    });
+    res.end(found.buffer);
     return true;
   }
 

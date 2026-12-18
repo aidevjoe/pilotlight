@@ -69,6 +69,33 @@ export interface ApprovalCallbackContext {
   selfCallback?: boolean;
 }
 
+export type ApprovalAttachmentKind = "image" | "qrcode";
+
+export type ApprovalAttachmentMimeType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+export interface ApprovalAttachmentMeta {
+  /** 附件唯一 ID */
+  attachmentId: string;
+  /** 展示文件名 */
+  name: string;
+  /** 图片 MIME 类型 */
+  mimeType: ApprovalAttachmentMimeType;
+  /** 图片字节大小 */
+  sizeBytes: number;
+  /** 可选图注（最多 200 字） */
+  caption?: string;
+  /** 附件视觉类型：`qrcode` 在前端暗黑模式下会添加白色静区与像素化渲染 */
+  kind: ApprovalAttachmentKind;
+  /** 审批结束后是否自动删除磁盘原图（默认 false） */
+  redactOnResolve?: boolean;
+  /** 是否已在审批结束后被自动清除 */
+  redacted?: boolean;
+  /** 内部磁盘相对路径（仅服务端落库使用，不暴露给前端 API） */
+  relPath?: string;
+}
+
+export type ApprovalAttachmentPublicView = Omit<ApprovalAttachmentMeta, "relPath">;
+
 export interface ApprovalRecord {
   approvalId: string;
   mode: ApprovalMode;
@@ -78,6 +105,7 @@ export interface ApprovalRecord {
   severity: NotificationSeverity;
   actions: ApprovalActionSpec[];
   fields?: ApprovalFieldSpec[];
+  attachments?: ApprovalAttachmentMeta[];
   /** 仅模式 B（async）：发起审批时保存的业务上下文快照，回调时透传到 `approval.payload` */
   payload?: Record<string, unknown>;
   scriptId?: string;
@@ -106,6 +134,7 @@ export interface ApprovalPublicView {
   severity: NotificationSeverity;
   actions: ApprovalActionSpec[];
   fields?: ApprovalFieldSpec[];
+  attachments?: ApprovalAttachmentPublicView[];
   payload?: Record<string, unknown>;
   scriptId?: string;
   runId?: string;
@@ -133,6 +162,10 @@ export interface ApprovalResolveResult {
 }
 
 export function toApprovalPublicView(record: ApprovalRecord): ApprovalPublicView {
+  const publicAttachments: ApprovalAttachmentPublicView[] | undefined =
+    record.attachments && record.attachments.length > 0
+      ? record.attachments.map(({ relPath: _relPath, ...rest }) => rest)
+      : undefined;
   return {
     approvalId: record.approvalId,
     mode: record.mode,
@@ -142,6 +175,7 @@ export function toApprovalPublicView(record: ApprovalRecord): ApprovalPublicView
     severity: record.severity,
     actions: record.actions,
     ...(record.fields && record.fields.length > 0 ? { fields: record.fields } : {}),
+    ...(publicAttachments ? { attachments: publicAttachments } : {}),
     ...(record.payload ? { payload: record.payload } : {}),
     ...(record.scriptId ? { scriptId: record.scriptId } : {}),
     ...(record.runId ? { runId: record.runId } : {}),

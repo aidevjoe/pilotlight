@@ -1196,14 +1196,14 @@ describe("ApprovalManager", () => {
     expect(h.manager.countFinished()).toBe(2);
 
     // Clear only cancelled records first
-    expect(h.manager.clearHistory({ status: "cancelled", actor: "admin" })).toBe(1);
+    expect(await h.manager.clearHistory({ status: "cancelled", actor: "admin" })).toBe(1);
     expect(h.manager.countFinished()).toBe(1);
     expect(h.approvalRepo.getById(cancelledReceipt.approvalId)).toBeUndefined();
     expect(h.approvalRepo.getById(resolvedReceipt.approvalId)).toBeDefined();
     expect(h.approvalRepo.getById(pendingReceipt.approvalId)).toBeDefined();
 
     // Clear remaining finished records
-    expect(h.manager.clearHistory({ actor: "admin" })).toBe(1);
+    expect(await h.manager.clearHistory({ actor: "admin" })).toBe(1);
     expect(h.manager.countFinished()).toBe(0);
     expect(h.manager.countPending()).toBe(1);
     expect(h.approvalRepo.getById(pendingReceipt.approvalId)?.status).toBe("pending");

@@ -37,6 +37,7 @@ function safeExt(name: string): string {
  */
 export class RunArtifactStore {
   readonly rootDir: string;
+  private readonly dryRunHandles = new Map<string, InMemoryArtifactHandle>();
 
   constructor(
     runtimeDir: string,
@@ -45,14 +46,45 @@ export class RunArtifactStore {
     this.rootDir = path.resolve(runtimeDir, "artifacts");
   }
 
-  /** 创建绑定到指定 `runId` 的沙箱附件句柄；`dryRun` 模式下使用内存句柄不落盘也不入库。 */
+  /** 创建绑定到指定 `runId` 的沙箱附件句柄；`dryRun` 模式下复用内存句柄不落盘也不入库，供当次运行的审批附件解析读取。 */
   createHandle(runId: string, runMode: RunMode = "live"): ArtifactHandle {
     if (runMode === "dryRun") {
-      return new InMemoryArtifactHandle();
+      const existing = this.dryRunHandles.get(runId);
+      if (existing) {
+        return existing;
+      }
+      const handle = new InMemoryArtifactHandle();
+      this.dryRunHandles.set(runId, handle);
+      return handle;
     }
     return {
       save: (input: ArtifactSaveInput) => this.save(runId, input),
     };
+  }
+
+  /** 读取当前运行在 `dryRun` 模式下暂存于内存中的附件（仅限同一 `runId`）。 */
+  readDryRunArtifact(
+    runId: string,
+    artifactId: string,
+  ): { name: string; mimeType: string; bytes: Uint8Array } | undefined {
+    const handle = this.dryRunHandles.get(runId);
+    if (!handle) {
+      return undefined;
+    }
+    const found = handle.items.find((item) => item.artifactId === artifactId);
+    if (!found) {
+      return undefined;
+    }
+    return {
+      name: found.name,
+      mimeType: found.mimeType,
+      bytes: new Uint8Array(found.content),
+    };
+  }
+
+  /** 释放指定 `runId` 的 `dryRun` 内存附件句柄，防止运行结束后内存驻留。 */
+  releaseDryRun(runId: string): void {
+    this.dryRunHandles.delete(runId);
   }
 
   async save(runId: string, input: ArtifactSaveInput): Promise<ScriptArtifactInfo> {

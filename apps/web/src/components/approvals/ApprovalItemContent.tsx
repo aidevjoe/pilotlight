@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import type { BadgeTone } from "../../lib/labels.js";
 import { Badge, Button } from "../ui/index.js";
+import { ApprovalAttachments } from "./ApprovalAttachments.js";
 import {
   type ApprovalFormErrors,
   ApprovalFormFields,
@@ -124,15 +125,17 @@ export function ApprovalItemContent({
   const showTriggeredRunBtn = Boolean(triggeredRunId && triggeredRunId !== currentRunId);
 
   return (
-    <>
+    <div className="pl-flex-col pl-gap-3">
       <div className="pl-row pl-justify-between pl-items-start pl-gap-2-5">
         <div className="pl-min-w-0 pl-flex-1">
           <div className="pl-row pl-gap-2 pl-flex-wrap">
             <span className="pl-font-semibold pl-text-md">{item.title}</span>
-            {showStatusBadge && (
-              <Badge tone={statusTone(item.status)}>{t(`approvals.status.${item.status}`)}</Badge>
-            )}
-            <Badge tone="info">{t(`approvals.mode.${item.mode}`)}</Badge>
+            <span className="pl-row pl-gap-1-5 pl-flex-nowrap pl-shrink-0">
+              {showStatusBadge && (
+                <Badge tone={statusTone(item.status)}>{t(`approvals.status.${item.status}`)}</Badge>
+              )}
+              <Badge tone="info">{t(`approvals.mode.${item.mode}`)}</Badge>
+            </span>
           </div>
           <div className="pl-row muted pl-gap-3 pl-text-xs pl-mt-1 pl-flex-wrap">
             <span className="pl-row pl-gap-1-5">
@@ -219,10 +222,10 @@ export function ApprovalItemContent({
       {item.body && (
         <div
           style={{
-            marginTop: 10,
-            padding: "8px 12px",
+            padding: "10px 14px",
             borderRadius: 8,
-            background: "var(--bg-subtle)",
+            background: "var(--bg-sunken)",
+            border: "1px solid var(--border-subtle)",
             fontSize: "var(--text-sm)",
             lineHeight: 1.55,
             whiteSpace: "pre-wrap",
@@ -231,6 +234,14 @@ export function ApprovalItemContent({
         >
           {item.body}
         </div>
+      )}
+
+      {item.attachments && item.attachments.length > 0 && (
+        <ApprovalAttachments
+          approvalId={item.approvalId}
+          attachments={item.attachments}
+          isPending={item.status === "pending"}
+        />
       )}
 
       {item.status === "pending" ? (
@@ -244,7 +255,7 @@ export function ApprovalItemContent({
               onChange={handleFieldChange}
             />
           )}
-          <div className="pl-mt-3">
+          <div>
             <div className="pl-row pl-gap-2 pl-flex-wrap">
               {item.actions.map((action) => (
                 <Button
@@ -278,7 +289,7 @@ export function ApprovalItemContent({
           </div>
         </>
       ) : (
-        <div className="muted pl-mt-2" style={{ fontSize: "var(--text-sm)" }}>
+        <div className="muted" style={{ fontSize: "var(--text-sm)" }}>
           {item.chosenAction && item.resolvedAt ? (
             <span>
               {t("approvals.resolvedSummary", {
@@ -291,6 +302,6 @@ export function ApprovalItemContent({
           <ApprovalResponseSummary fields={item.fields} responseValues={item.responseValues} />
         </div>
       )}
-    </>
+    </div>
   );
 }

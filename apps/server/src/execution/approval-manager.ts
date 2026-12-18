@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   type ApprovalActionSpec,
+  type ApprovalAttachmentMeta,
   type ApprovalCallbackContext,
   type ApprovalFieldOption,
   type ApprovalFieldSpec,
@@ -12,6 +13,7 @@ import {
   type ApprovalStatus,
   type AuditActorType,
   isPlainObject,
+  type NotificationAttachment,
   type NotificationSeverity,
   type TargetKind,
   toApprovalPublicView,
@@ -25,6 +27,7 @@ import type {
   ApprovalWaitResult,
 } from "@pilot/script-sdk";
 import type { ApprovalRepository, AuditRepository } from "@pilot/storage";
+import type { ApprovalAttachmentStore, ResolveRunArtifactFn } from "./approval-attachment-store.js";
 
 const MIN_WAIT_TIMEOUT_MS = 5_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -520,14 +523,22 @@ export interface ApprovalManagerOptions {
   eventBus: TypedEventBus;
   auditRepo?: AuditRepository;
   onTriggerScript?: ApprovalTriggerScriptHandler;
+  attachmentStore?: ApprovalAttachmentStore;
+  resolveRunArtifact?: ResolveRunArtifactFn;
 }
+
+export type ApprovalAttachmentReadResult =
+  | { status: "ok"; meta: ApprovalAttachmentMeta; buffer: Buffer }
+  | { status: "redacted" }
+  | { status: "not_found" };
 
 /**
  * 交互式审批管理器：
  * - 模式 A（`waitForApproval`）：挂起当前脚本等待用户决策与可选表单提交，支持超时与运行中止双向联动；
  * - 模式 B（`requestApproval`）：发送异步审批并立即返回，用户点击含 `callback: true` 的动作时自动以 `onApproval(ctx, approval)` 回调原脚本（传入 `action` / `values` / `payload`，不污染 `ctx.params`），也支持通过 `runScript` 触发其他脚本；
  * - 所有审批通知通过 `bypassRules: true` 直通已启用渠道；带表单字段的审批省略通知栏快捷按钮，点击直达详情页填写；
- * - `password` 字段全链路脱敏：落库/SSE/审计仅保存 `"***"`，模式 A 与模式 B 均自动注册到沙箱脱敏器。
+ * - `password` 字段全链路脱敏：落库/SSE/审计仅保存 `"***"`，模式 A 与模式 B 均自动注册到沙箱脱敏器；
+ * - 支持附带最多 4 张图片 / 运行产物 / 二维码附件，独立落盘存储并在需要时按 `redactOnResolve` 自动销毁敏感原图。
  */
 export class ApprovalManager {
   private readonly waiters = new Map<string, PendingWaiter>();
@@ -550,6 +561,75 @@ export class ApprovalManager {
     return rec ? toApprovalPublicView(rec) : undefined;
   }
 
+  async getAttachmentContent(
+    approvalId: string,
+    attachmentId: string,
+  ): Promise<ApprovalAttachmentReadResult> {
+    const rec = this.opts.approvalRepo.getById(approvalId);
+    const meta = rec?.attachments?.find((a) => a.attachmentId === attachmentId);
+    if (!meta) {
+      return { status: "not_found" };
+    }
+    if (meta.redacted) {
+      return { status: "redacted" };
+    }
+    if (!this.opts.attachmentStore) {
+      return { status: "not_found" };
+    }
+    const buffer = await this.opts.attachmentStore.readContent(meta, approvalId);
+    if (!buffer) {
+      return { status: "not_found" };
+    }
+    return { status: "ok", meta, buffer };
+  }
+
+  async cleanupOrphanAttachments(opts?: { maxMtimeMs?: number }): Promise<number> {
+    if (!this.opts.attachmentStore) return 0;
+    const records = this.opts.approvalRepo.list({ limit: 100_000 });
+    const existingIds = new Set(this.opts.approvalRepo.listAllIds());
+    const validRelPaths = new Set<string>();
+    for (const rec of records) {
+      for (const att of rec.attachments ?? []) {
+        if (!att.redacted && att.relPath) {
+          validRelPaths.add(att.relPath);
+        }
+      }
+    }
+    return await this.opts.attachmentStore.cleanupOrphans(existingIds, {
+      validRelPaths,
+      maxMtimeMs: opts?.maxMtimeMs,
+    });
+  }
+
+  private redactRecordAttachmentsImpl(record: ApprovalRecord): {
+    record: ApprovalRecord;
+    cleanupPromise: Promise<void>;
+  } {
+    if (!this.opts.attachmentStore || !record.attachments || record.attachments.length === 0) {
+      return { record, cleanupPromise: Promise.resolve() };
+    }
+    const { updated, changed, cleanupPromise } = this.opts.attachmentStore.redactAttachments(
+      record.attachments,
+    );
+    if (!changed) {
+      return { record, cleanupPromise: Promise.resolve() };
+    }
+    this.opts.approvalRepo.updateAttachments(record.approvalId, updated);
+    return { record: { ...record, attachments: updated }, cleanupPromise };
+  }
+
+  private redactRecordAttachments(record: ApprovalRecord): ApprovalRecord {
+    const { record: updated, cleanupPromise } = this.redactRecordAttachmentsImpl(record);
+    void cleanupPromise;
+    return updated;
+  }
+
+  private async redactRecordAttachmentsAndWait(record: ApprovalRecord): Promise<ApprovalRecord> {
+    const { record: updated, cleanupPromise } = this.redactRecordAttachmentsImpl(record);
+    await cleanupPromise;
+    return updated;
+  }
+
   countPending(nowMs = Date.now()): number {
     return this.opts.approvalRepo.countPending(nowMs);
   }
@@ -558,13 +638,15 @@ export class ApprovalManager {
     return this.opts.approvalRepo.countFinished();
   }
 
-  clearHistory(opts?: {
+  async clearHistory(opts?: {
     status?: "resolved" | "expired" | "cancelled";
     actor?: string;
     actorType?: AuditActorType;
-  }): number {
-    const deleted = this.opts.approvalRepo.clearFinished(opts?.status);
+  }): Promise<number> {
+    const deletedIds = this.opts.approvalRepo.clearFinishedReturningIds(opts?.status);
+    const deleted = deletedIds.length;
     if (deleted > 0) {
+      await this.opts.attachmentStore?.deleteApprovalDirs(deletedIds);
       this.appendAudit({
         actorType: opts?.actorType ?? "admin",
         actorLabel: opts?.actor ?? "admin",
@@ -582,7 +664,11 @@ export class ApprovalManager {
     return deleted;
   }
 
-  private emitApprovalNotification(record: ApprovalRecord, rawToken: string): void {
+  private emitApprovalNotification(
+    record: ApprovalRecord,
+    rawToken: string,
+    notificationAttachments?: NotificationAttachment[],
+  ): void {
     const hashPath = `/#/approvals/${encodeURIComponent(record.approvalId)}`;
     const hasFields = Boolean(record.fields && record.fields.length > 0);
     this.opts.eventBus.emit("notification:emit", {
@@ -603,6 +689,9 @@ export class ApprovalManager {
             })),
           }
         : {}),
+      ...(notificationAttachments && notificationAttachments.length > 0
+        ? { attachments: notificationAttachments }
+        : {}),
       pushData: {
         approvalId: record.approvalId,
         token: rawToken,
@@ -614,6 +703,7 @@ export class ApprovalManager {
         approvalId: record.approvalId,
         mode: record.mode,
         hasFields,
+        ...(record.attachments?.length ? { attachmentCount: record.attachments.length } : {}),
         ...(record.scriptId ? { scriptId: record.scriptId } : {}),
       },
     });
@@ -659,6 +749,75 @@ export class ApprovalManager {
     }
   }
 
+  private async materializeAttachments(
+    approvalId: string,
+    attachments: ApprovalWaitRequest["attachments"],
+    runId?: string,
+  ): Promise<{
+    metas: ApprovalAttachmentMeta[];
+    notificationAttachments: NotificationAttachment[];
+  }> {
+    if (!this.opts.attachmentStore) {
+      throw new ValidationError("Approval attachment storage is not configured");
+    }
+    return await this.opts.attachmentStore.materialize(approvalId, attachments ?? [], {
+      runId,
+      resolveRunArtifact: this.opts.resolveRunArtifact,
+    });
+  }
+
+  private createRecordAndNotify(input: {
+    approvalId: string;
+    mode: "wait" | "async";
+    title: string;
+    body: string;
+    level?: "info" | "warn" | "error";
+    actions: ApprovalActionSpec[];
+    fields?: ApprovalFieldSpec[];
+    attachmentMetas?: ApprovalAttachmentMeta[];
+    notificationAttachments?: NotificationAttachment[];
+    payload?: Record<string, unknown>;
+    scriptId?: string;
+    runId?: string;
+    targetKind?: TargetKind;
+    targetId?: string;
+    createdAt: number;
+    expiresAt: number;
+  }): ApprovalRecord {
+    const rawToken = randomBytes(24).toString("base64url");
+    let record: ApprovalRecord;
+    try {
+      record = this.opts.approvalRepo.create({
+        approvalId: input.approvalId,
+        mode: input.mode,
+        title: input.title,
+        body: input.body,
+        severity: mapLevelToSeverity(input.level),
+        actions: input.actions,
+        fields: input.fields,
+        attachments: input.attachmentMetas,
+        payload: input.payload,
+        scriptId: input.scriptId,
+        runId: input.runId,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        tokenHash: sha256Hex(rawToken),
+        createdAt: input.createdAt,
+        expiresAt: input.expiresAt,
+      });
+    } catch (err) {
+      if (input.attachmentMetas && input.attachmentMetas.length > 0) {
+        // 建单失败无法等待：异步清理已落盘附件目录，失败不覆盖原始错误
+        void this.opts.attachmentStore?.deleteApprovalDirs([input.approvalId]).catch(() => {});
+      }
+      throw err;
+    }
+
+    this.emitUpdated(record);
+    this.emitApprovalNotification(record, rawToken, input.notificationAttachments);
+    return record;
+  }
+
   async waitForApproval(
     request: ApprovalWaitRequest,
     context: {
@@ -695,33 +854,49 @@ export class ApprovalManager {
 
     const startedAt = Date.now();
     if (context.signal?.aborted) {
-      return {
-        approvalId: "",
-        status: "cancelled",
-        note: "Run already aborted",
-        waitedMs: 0,
-      };
+      return { approvalId: "", status: "cancelled", note: "Run already aborted", waitedMs: 0 };
     }
 
-    const rawToken = randomBytes(24).toString("base64url");
-    const record = this.opts.approvalRepo.create({
+    const approvalId = `apr-${randomBytes(8).toString("hex")}`;
+    let attachmentMetas: ApprovalAttachmentMeta[] | undefined;
+    let notificationAttachments: NotificationAttachment[] | undefined;
+    if (request.attachments && request.attachments.length > 0) {
+      const materialized = await this.materializeAttachments(
+        approvalId,
+        request.attachments,
+        context.runId,
+      );
+      if (context.signal?.aborted) {
+        await this.opts.attachmentStore?.deleteApprovalDirs([approvalId]);
+        return {
+          approvalId: "",
+          status: "cancelled",
+          note: "Run already aborted",
+          waitedMs: Math.max(0, Date.now() - startedAt),
+        };
+      }
+      attachmentMetas = materialized.metas;
+      notificationAttachments = materialized.notificationAttachments;
+    }
+
+    // 同步建单并紧接着注册 waiter，避免无附件场景下出现微任务窗口导致同步 cancel/resolve 竞态
+    const record = this.createRecordAndNotify({
+      approvalId,
       mode: "wait",
       title,
       body,
-      severity: mapLevelToSeverity(request.level),
+      level: request.level,
       actions,
       fields,
+      attachmentMetas,
+      notificationAttachments,
       scriptId: context.scriptId,
       runId: context.runId,
       targetKind: context.targetKind,
       targetId: context.targetId,
-      tokenHash: sha256Hex(rawToken),
       createdAt: startedAt,
       expiresAt: startedAt + timeoutMs,
     });
-
-    this.emitUpdated(record);
-    this.emitApprovalNotification(record, rawToken);
 
     return await new Promise<ApprovalWaitResult>((resolvePromise) => {
       let settled = false;
@@ -738,14 +913,25 @@ export class ApprovalManager {
       };
 
       const timer = setTimeout(() => {
-        const expired = this.opts.approvalRepo.expireOverdue(Date.now());
+        const nowMs = Date.now();
+        const expired = this.opts.approvalRepo.expireOverdue(nowMs);
         for (const item of expired) {
-          this.emitUpdated(item);
+          this.emitUpdated(this.redactRecordAttachments(item));
+          if (item.approvalId !== record.approvalId) {
+            const otherWaiter = this.waiters.get(item.approvalId);
+            if (otherWaiter) {
+              otherWaiter.settle({
+                approvalId: item.approvalId,
+                status: "timeout",
+                waitedMs: Math.max(0, nowMs - otherWaiter.startedAt),
+              });
+            }
+          }
         }
         settle({
           approvalId: record.approvalId,
           status: "timeout",
-          waitedMs: Math.max(0, Date.now() - startedAt),
+          waitedMs: Math.max(0, nowMs - startedAt),
         });
       }, timeoutMs);
       timer.unref?.();
@@ -759,7 +945,7 @@ export class ApprovalManager {
             "Run aborted",
           );
           if (cancelled) {
-            this.emitUpdated(cancelled);
+            this.emitUpdated(this.redactRecordAttachments(cancelled));
           }
           settle({
             approvalId: record.approvalId,
@@ -817,27 +1003,38 @@ export class ApprovalManager {
       ),
     );
 
+    const approvalId = `apr-${randomBytes(8).toString("hex")}`;
+    let attachmentMetas: ApprovalAttachmentMeta[] | undefined;
+    let notificationAttachments: NotificationAttachment[] | undefined;
+    if (request.attachments && request.attachments.length > 0) {
+      const materialized = await this.materializeAttachments(
+        approvalId,
+        request.attachments,
+        context.runId,
+      );
+      attachmentMetas = materialized.metas;
+      notificationAttachments = materialized.notificationAttachments;
+    }
+
     const nowMs = Date.now();
-    const rawToken = randomBytes(24).toString("base64url");
-    const record = this.opts.approvalRepo.create({
+    const record = this.createRecordAndNotify({
+      approvalId,
       mode: "async",
       title,
       body,
-      severity: mapLevelToSeverity(request.level),
+      level: request.level,
       actions,
       fields,
+      attachmentMetas,
+      notificationAttachments,
       payload,
       scriptId: context.scriptId,
       runId: context.runId,
       targetKind: context.targetKind,
       targetId: context.targetId,
-      tokenHash: sha256Hex(rawToken),
       createdAt: nowMs,
       expiresAt: nowMs + ttlMs,
     });
-
-    this.emitUpdated(record);
-    this.emitApprovalNotification(record, rawToken);
 
     return {
       approvalId: record.approvalId,
@@ -916,7 +1113,7 @@ export class ApprovalManager {
     if (existing.expiresAt <= nowMs) {
       const expired = this.opts.approvalRepo.expireOverdue(nowMs);
       for (const item of expired) {
-        this.emitUpdated(item);
+        this.emitUpdated(this.redactRecordAttachments(item));
         const waiter = this.waiters.get(item.approvalId);
         if (waiter) {
           waiter.settle({
@@ -997,7 +1194,7 @@ export class ApprovalManager {
       };
     }
 
-    let finalRecord = cas.record ?? existing;
+    let finalRecord = await this.redactRecordAttachmentsAndWait(cas.record ?? existing);
     let triggeredRunId: string | undefined;
     let triggerWarning: string | undefined;
 
@@ -1125,16 +1322,17 @@ export class ApprovalManager {
         waitedMs: Math.max(0, Date.now() - waiter.startedAt),
       });
     }
+    const finalCancelled = this.redactRecordAttachments(cancelled);
     this.appendAudit({
       actorType,
       actorLabel: resolvedBy,
       action: "approval.cancel",
       approvalId,
-      summary: `Cancelled approval '${cancelled.title}'`,
+      summary: `Cancelled approval '${finalCancelled.title}'`,
       detail: { ...(note ? { note } : {}) },
     });
-    this.emitUpdated(cancelled);
-    return toApprovalPublicView(cancelled);
+    this.emitUpdated(finalCancelled);
+    return toApprovalPublicView(finalCancelled);
   }
 
   cancelByRunId(runId: string, note = "Run stopped"): number {
@@ -1150,7 +1348,7 @@ export class ApprovalManager {
           waitedMs: Math.max(0, Date.now() - waiter.startedAt),
         });
       }
-      this.emitUpdated(item);
+      this.emitUpdated(this.redactRecordAttachments(item));
     }
     return cancelled.length;
   }
@@ -1159,7 +1357,7 @@ export class ApprovalManager {
   cancelOrphanedWaitApprovals(note = "Server restarted"): number {
     const cancelled = this.opts.approvalRepo.cancelOrphanedWaitApprovals(note);
     for (const item of cancelled) {
-      this.emitUpdated(item);
+      this.emitUpdated(this.redactRecordAttachments(item));
     }
     return cancelled.length;
   }
@@ -1176,10 +1374,14 @@ export class ApprovalManager {
           waitedMs: Math.max(0, nowMs - waiter.startedAt),
         });
       }
-      this.emitUpdated(item);
+      this.emitUpdated(this.redactRecordAttachments(item));
     }
-    const pruned = this.opts.approvalRepo.pruneOld(nowMs - RETENTION_MS);
-    return { expired: expiredItems.length, pruned };
+    const prunedIds = this.opts.approvalRepo.pruneOldReturningIds(nowMs - RETENTION_MS);
+    if (prunedIds.length > 0) {
+      // tick 为同步定时回调，异步清理已删记录的附件目录
+      void this.opts.attachmentStore?.deleteApprovalDirs(prunedIds).catch(() => {});
+    }
+    return { expired: expiredItems.length, pruned: prunedIds.length };
   }
 
   dispose(): void {

@@ -13,9 +13,11 @@
     "@pilot/script-runner": "0.10.0",
     "@pilot/script-sdk": "0.10.0",
     "@pilot/storage": "0.10.0",
+    "qrcode": "^1.5.4",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1"
   },
   "files": [

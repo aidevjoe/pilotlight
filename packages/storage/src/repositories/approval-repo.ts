@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ApprovalActionSpec,
+  ApprovalAttachmentMeta,
   ApprovalFieldSpec,
   ApprovalMode,
   ApprovalRecord,
@@ -19,6 +20,7 @@ interface ApprovalRow {
   severity: string;
   actions_json: string;
   fields_json: string | null;
+  attachments_json: string | null;
   payload_json: string | null;
   script_id: string | null;
   run_id: string | null;
@@ -58,6 +60,18 @@ function rowToRecord(row: ApprovalRow): ApprovalRecord {
     }
   }
 
+  let attachments: ApprovalAttachmentMeta[] | undefined;
+  if (row.attachments_json) {
+    try {
+      const parsed = JSON.parse(row.attachments_json) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        attachments = parsed as ApprovalAttachmentMeta[];
+      }
+    } catch {
+      attachments = undefined;
+    }
+  }
+
   let payload: Record<string, unknown> | undefined;
   if (row.payload_json) {
     try {
@@ -91,6 +105,7 @@ function rowToRecord(row: ApprovalRow): ApprovalRecord {
     severity: (row.severity || "info") as NotificationSeverity,
     actions,
     ...(fields ? { fields } : {}),
+    ...(attachments ? { attachments } : {}),
     ...(payload ? { payload } : {}),
     ...(row.script_id ? { scriptId: row.script_id } : {}),
     ...(row.run_id ? { runId: row.run_id } : {}),
@@ -125,6 +140,7 @@ export interface CreateApprovalInput {
   severity?: NotificationSeverity;
   actions: ApprovalActionSpec[];
   fields?: ApprovalFieldSpec[];
+  attachments?: ApprovalAttachmentMeta[];
   payload?: Record<string, unknown>;
   scriptId?: string;
   runId?: string;
@@ -154,14 +170,16 @@ export class ApprovalRepository {
     const severity: NotificationSeverity = input.severity ?? "info";
     const fieldsJson =
       input.fields && input.fields.length > 0 ? JSON.stringify(input.fields) : null;
+    const attachmentsJson =
+      input.attachments && input.attachments.length > 0 ? JSON.stringify(input.attachments) : null;
     const payloadJson = input.payload ? JSON.stringify(input.payload) : null;
     this.db.raw
       .prepare(
         `INSERT INTO approvals (
-           approval_id, mode, status, title, body, severity, actions_json, fields_json, payload_json,
+           approval_id, mode, status, title, body, severity, actions_json, fields_json, attachments_json, payload_json,
            script_id, run_id, target_kind, target_id, token_hash,
            created_at, expires_at
-         ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         approvalId,
@@ -171,6 +189,7 @@ export class ApprovalRepository {
         severity,
         JSON.stringify(input.actions),
         fieldsJson,
+        attachmentsJson,
         payloadJson,
         input.scriptId ?? null,
         input.runId ?? null,
@@ -185,6 +204,42 @@ export class ApprovalRepository {
       throw new Error(`Failed to persist approval ${approvalId}`);
     }
     return saved;
+  }
+
+  updateAttachments(approvalId: string, attachments: ApprovalAttachmentMeta[]): void {
+    const attachmentsJson = attachments.length > 0 ? JSON.stringify(attachments) : null;
+    this.db.raw
+      .prepare("UPDATE approvals SET attachments_json = ? WHERE approval_id = ?")
+      .run(attachmentsJson, approvalId);
+  }
+
+  listAllIds(): string[] {
+    const rows = this.db.raw.prepare("SELECT approval_id FROM approvals").all() as Array<{
+      approval_id: string;
+    }>;
+    return rows.map((r) => r.approval_id);
+  }
+
+  clearFinishedReturningIds(status?: "resolved" | "expired" | "cancelled"): string[] {
+    if (status) {
+      const rows = this.db.raw
+        .prepare("DELETE FROM approvals WHERE status = ? RETURNING approval_id")
+        .all(status) as Array<{ approval_id: string }>;
+      return rows.map((r) => r.approval_id);
+    }
+    const rows = this.db.raw
+      .prepare("DELETE FROM approvals WHERE status != 'pending' RETURNING approval_id")
+      .all() as Array<{ approval_id: string }>;
+    return rows.map((r) => r.approval_id);
+  }
+
+  pruneOldReturningIds(cutoffMs: number): string[] {
+    const rows = this.db.raw
+      .prepare(
+        "DELETE FROM approvals WHERE status != 'pending' AND created_at < ? RETURNING approval_id",
+      )
+      .all(cutoffMs) as Array<{ approval_id: string }>;
+    return rows.map((r) => r.approval_id);
   }
 
   getById(approvalId: string): ApprovalRecord | undefined {
@@ -228,15 +283,6 @@ export class ApprovalRepository {
       .prepare("SELECT COUNT(*) AS cnt FROM approvals WHERE status != 'pending'")
       .get() as { cnt?: number } | undefined;
     return Number(row?.cnt ?? 0);
-  }
-
-  clearFinished(status?: "resolved" | "expired" | "cancelled"): number {
-    if (status) {
-      const res = this.db.raw.prepare("DELETE FROM approvals WHERE status = ?").run(status);
-      return Number(res.changes ?? 0);
-    }
-    const res = this.db.raw.prepare("DELETE FROM approvals WHERE status != 'pending'").run();
-    return Number(res.changes ?? 0);
   }
 
   countByRunId(runId: string): number {
@@ -402,12 +448,5 @@ export class ApprovalRepository {
         .all(nowMs, nowMs) as unknown as ApprovalRow[];
       return rows.map(rowToRecord);
     }, "IMMEDIATE");
-  }
-
-  pruneOld(cutoffMs: number): number {
-    const res = this.db.raw
-      .prepare("DELETE FROM approvals WHERE status != 'pending' AND created_at < ?")
-      .run(cutoffMs);
-    return Number(res.changes ?? 0);
   }
 }
