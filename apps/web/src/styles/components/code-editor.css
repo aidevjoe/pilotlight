@@ -486,6 +486,9 @@
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
   }
+  .pl-editor-code-layout[data-sidebar="closed"] {
+    grid-template-rows: minmax(0, 1fr);
+  }
   .pl-editor-sidebar {
     max-height: 140px;
     border-right: 0;

@@ -30,7 +30,7 @@ export const monitorEnUS = {
     "Run a script or trigger a schedule to see execution history and logs here.",
   "history.emptyFilteredTitle": "No matching run records",
   "history.emptyFilteredDetail": "Try adjusting your search query or resetting filters.",
-  "history.resetFilters": "Reset filters",
+  "history.resetFilters": "Clear filters",
   "history.colTask": "Task",
   "history.colDevice": "Target",
   "history.colKind": "Kind",

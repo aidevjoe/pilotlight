@@ -13,5 +13,7 @@
 @import "./pages/schedules-history.css";
 @import "./pages/env-vars.css";
 @import "./pages/settings.css";
+@import "./pages/settings-webhook.css";
+@import "./pages/settings-audit-ai.css";
 @import "./utilities.css";
 @import "./responsive.css";

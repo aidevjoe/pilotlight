@@ -215,6 +215,7 @@
 
 .pl-break-words {
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* Interaction & Overflow */

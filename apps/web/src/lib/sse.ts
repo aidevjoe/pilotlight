@@ -7,6 +7,12 @@ import type {
 } from "@pilot/contracts";
 import { useEffect, useRef, useState } from "react";
 
+export interface ScriptUpdatedEvent {
+  scriptId: string;
+  action: "installed" | "rolled_back" | "deleted";
+  version?: string;
+}
+
 export function useSseLogStream(options: {
   enabled: boolean;
   targetKind?: TargetKind;
@@ -19,10 +25,13 @@ export function useSseLogStream(options: {
   onDeviceAction?: (evt: DeviceActionEvent) => void;
   onHumanIntervention?: (evt: HumanInterventionEvent) => void;
   onApprovalUpdated?: (evt: ApprovalPublicView) => void;
+  onScriptUpdated?: (evt: ScriptUpdatedEvent) => void;
+  onReconnected?: () => void;
 }): boolean {
   const [connected, setConnected] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
   const connectedRef = useRef(false);
+  const hasConnectedOnceRef = useRef(false);
   const sourceRef = useRef<EventSource | null>(null);
   const hiddenAtRef = useRef<number | null>(null);
   const lastSeenSeqRef = useRef(0);
@@ -35,6 +44,8 @@ export function useSseLogStream(options: {
     onDeviceAction: options.onDeviceAction,
     onHumanIntervention: options.onHumanIntervention,
     onApprovalUpdated: options.onApprovalUpdated,
+    onScriptUpdated: options.onScriptUpdated,
+    onReconnected: options.onReconnected,
   });
   callbacksRef.current = {
     onLog: options.onLog,
@@ -42,6 +53,8 @@ export function useSseLogStream(options: {
     onDeviceAction: options.onDeviceAction,
     onHumanIntervention: options.onHumanIntervention,
     onApprovalUpdated: options.onApprovalUpdated,
+    onScriptUpdated: options.onScriptUpdated,
+    onReconnected: options.onReconnected,
   };
 
   useEffect(() => {
@@ -84,6 +97,7 @@ export function useSseLogStream(options: {
     }
     if (!options.enabled) {
       connectedRef.current = false;
+      hasConnectedOnceRef.current = false;
       setConnected(false);
       return;
     }
@@ -106,8 +120,13 @@ export function useSseLogStream(options: {
 
     source.addEventListener("connected", () => {
       markActivity();
+      const isReconnect = hasConnectedOnceRef.current;
+      hasConnectedOnceRef.current = true;
       connectedRef.current = true;
       setConnected(true);
+      if (isReconnect) {
+        callbacksRef.current.onReconnected?.();
+      }
     });
     source.addEventListener("heartbeat", () => {
       markActivity();
@@ -156,6 +175,17 @@ export function useSseLogStream(options: {
       if (!cb) return;
       try {
         const parsed = JSON.parse((ev as MessageEvent).data) as ApprovalPublicView;
+        cb(parsed);
+      } catch {
+        // Ignore parse error
+      }
+    });
+    source.addEventListener("script:updated", (ev) => {
+      markActivity();
+      const cb = callbacksRef.current.onScriptUpdated;
+      if (!cb) return;
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as ScriptUpdatedEvent;
         cb(parsed);
       } catch {
         // Ignore parse error

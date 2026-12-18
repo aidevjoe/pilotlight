@@ -13,7 +13,7 @@ export const sdkZhCN = {
     "写入结构化实时日志流（debug/info/warn/error/act/decide/step/child/redact），无需特殊权限。",
   "sdk.ctx.store.detail": "ScriptStoreApi · 隔离 KV 存储",
   "sdk.ctx.store.info": "按脚本隔离的持久化 KV 存储，支持 TTL 过期与前缀枚举（dry-run 不落盘）。",
-  "sdk.ctx.env.detail": "ScriptEnvApi · 环境变量与凭据",
+  "sdk.ctx.env.detail": "ScriptEnvApi · 环境变量",
   "sdk.ctx.env.info": "读取托管的多账号 Cookie/Token（自动日志脱敏）并支持回写失效状态。",
   "sdk.ctx.notify.detail": "NotifyApi · 消息通知推送",
   "sdk.ctx.notify.info": "通过已配置的通知渠道发送消息（dry-run 不真实推送）。",
@@ -184,10 +184,10 @@ export const sdkZhCN = {
     "推送纯文本或结构化通知（支持 title、body、level 与可选 actionUrl 点击跳转链接，支持 /#/...、#/... 或 https?://...，不传默认跳转本次运行详情；dry-run 下仅记录日志不真实推送）。",
   "sdk.ctx.interact.waitForApproval.detail": "notify.send · 推送可交互审批/表单并阻塞等待决策",
   "sdk.ctx.interact.waitForApproval.info":
-    "发送必达审批通知（绕过静默期与规则过滤），支持自定义动态表单字段（fields），阻塞等待用户提交并返回 { action, values }。",
+    "发送必达审批通知（绕过静默期与规则过滤），支持自定义动态表单字段（fields）以及最多 4 张附件（artifactId / data / qrText，支持 redactOnResolve 阅后脱敏），阻塞等待用户提交并返回 { action, values }。",
   "sdk.ctx.interact.requestApproval.detail": "notify.send · 发送异步审批并回调 onApproval",
   "sdk.ctx.interact.requestApproval.info":
-    "发送必达审批通知后立即返回 approvalId，脚本无需常驻等待；动作配置 callback: true 时自动回调当前脚本的 onApproval(ctx, approval) 钩子（传入 action、values、payload，不污染 ctx.params），也可使用 runScript 触发其他脚本。",
+    "发送必达审批通知（支持动态表单与最多 4 张附件：artifactId / data / qrText，支持 redactOnResolve 阅后脱敏）后立即返回 approvalId，脚本无需常驻等待；动作配置 callback: true 时自动回调当前脚本的 onApproval(ctx, approval) 钩子（传入 action、values、payload，不污染 ctx.params），也可使用 runScript 触发其他脚本。",
   "sdk.ctx.ai.capabilities.detail": "() => Promise<ScriptAiCapabilities> · 免权限探测",
   "sdk.ctx.ai.capabilities.info":
     "免权限探测当前平台可用 AI 能力与配额（{ text, vision, remainingCalls, maxCallsPerRun, tiers }），供脚本做优雅降级。",

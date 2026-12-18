@@ -33,9 +33,9 @@
 /* ---------- Subtle Read-Only Internal ID Footer (Edit Modals) ---------- */
 .pl-id-meta {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-sunken);
@@ -44,14 +44,36 @@
   color: var(--text-muted);
 }
 
+.pl-id-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
 .pl-id-meta-val {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pl-id-meta-copy {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  flex-shrink: 0;
+}
+
+.pl-copy-btn[data-copied="true"] {
+  color: var(--status-success);
 }
 
 /* ---------- Custom TimeInput & Popover ---------- */
@@ -303,7 +325,6 @@
   flex-shrink: 0;
 }
 
-.pl-schedule-picker-toolbar .pl-input,
 .pl-schedule-picker-toolbar .pl-select {
   min-height: 30px;
   height: 30px;
@@ -322,11 +343,15 @@
 }
 
 .pl-schedule-group {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 72%, transparent);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   overflow: hidden;
   flex-shrink: 0;
+}
+
+.pl-schedule-group[data-incompatible="true"] {
+  opacity: 0.72;
 }
 
 .pl-schedule-group-head {

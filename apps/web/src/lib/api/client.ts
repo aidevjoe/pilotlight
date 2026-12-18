@@ -7,6 +7,7 @@ import type {
   AiRoutingConfig,
   AiTier,
   AiUsageSummary,
+  AiUsageWindowKey,
   AppConfigView,
   ApprovalPublicView,
   ApprovalResolveResult,
@@ -192,6 +193,23 @@ export interface ScriptEntryItem {
   enabled: boolean;
 }
 
+export interface ScriptEnvBindingItem {
+  targetName: string;
+  targetEnvId?: string;
+}
+
+export type ScriptEnvSlotStatus = "matched" | "bound" | "missing" | "broken";
+
+export interface ScriptEnvSlotItem {
+  slotName: string;
+  isAccountEnv: boolean;
+  status: ScriptEnvSlotStatus;
+  targetName: string;
+  targetEnvId?: string;
+  targetRemark?: string;
+  matchCount: number;
+}
+
 export interface ScriptListItem extends ScriptRecord {
   minPilotVersion?: string;
   author?: string;
@@ -200,6 +218,8 @@ export interface ScriptListItem extends ScriptRecord {
   description?: string;
   accountEnv?: string;
   allowedEnv?: string[];
+  envBindings?: Record<string, ScriptEnvBindingItem>;
+  envSlots?: ScriptEnvSlotItem[];
   targetApp?: ScriptTargetAppItem;
   tags?: string[];
   triggerMode?: ScriptTriggerModeItem;
@@ -1163,6 +1183,15 @@ export const api = {
         body: JSON.stringify({ deviceIds }),
       },
     ),
+  setScriptEnvBindings: (scriptId: string, bindings: Record<string, ScriptEnvBindingItem | null>) =>
+    request<{
+      scriptId: string;
+      envBindings: Record<string, ScriptEnvBindingItem>;
+      item: ScriptListItem;
+    }>(`/api/scripts/${encodeURIComponent(scriptId)}/env-bindings`, {
+      method: "POST",
+      body: JSON.stringify({ bindings }),
+    }),
   saveScriptParams: (
     scriptId: string,
     input: { entryId?: string; params: Record<string, unknown> | null },
@@ -1863,10 +1892,12 @@ export const api = {
       capabilities: AiCapabilitiesSummary;
       usage?: AiUsageSummary;
     }>("/api/ai/providers"),
-  getAiUsage: () =>
-    request<{
+  getAiUsage: (window?: AiUsageWindowKey) => {
+    const qs = window ? `?window=${encodeURIComponent(window)}` : "";
+    return request<{
       usage: AiUsageSummary;
-    }>("/api/ai/usage"),
+    }>(`/api/ai/usage${qs}`);
+  },
   fetchAiModels: (input: { providerId?: string; baseUrl?: string; apiKey?: string }) =>
     request<{
       models: AiModelOption[];

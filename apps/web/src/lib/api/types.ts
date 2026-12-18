@@ -598,10 +598,18 @@ export interface UpdateCheckPayload {
   releasesUrl: string;
   issuesUrl: string;
   license: string;
+  rateLimitResetAt?: number;
   error?: string;
 }
 
 export type EnvVarStatus = "active" | "expired" | "invalid";
+
+export interface EnvVarBoundScriptRef {
+  scriptId: string;
+  scriptName: string;
+  slotName: string;
+  mode: "id" | "name";
+}
 
 export interface EnvVarItem {
   id: string;
@@ -616,6 +624,7 @@ export interface EnvVarItem {
   statusMessage: string;
   createdAt: number;
   updatedAt: number;
+  boundScripts?: EnvVarBoundScriptRef[];
 }
 
 export type CookieSyncMode = "push" | "pull";

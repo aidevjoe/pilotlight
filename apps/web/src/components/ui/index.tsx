@@ -1,10 +1,8 @@
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   CheckCircle2,
   ChevronRight,
-  Copy,
   CornerDownLeft,
   Info,
   Loader2,
@@ -25,13 +23,16 @@ import {
 } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
+import { CopyButton } from "./CopyButton.js";
 
+export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
+export { SearchInput, type SearchInputProps } from "./SearchInput.js";
 export { SecretInput, type SecretInputProps } from "./SecretInput.js";
 export { type SortableChipItem, SortableChips, type SortableChipsProps } from "./SortableChips.js";
 export { TimeInput, type TimeInputProps } from "./TimeInput.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "default" | "primary" | "danger" | "ghost";
+  variant?: "default" | "primary" | "danger" | "ghost" | "accent-soft";
   size?: "md" | "sm";
   iconOnly?: boolean;
   loading?: boolean;
@@ -56,7 +57,9 @@ export function Button({
         ? "pl-btn-danger"
         : variant === "ghost"
           ? "pl-btn-ghost"
-          : "",
+          : variant === "accent-soft"
+            ? "pl-btn-accent-soft"
+            : "",
     size === "sm" ? "pl-btn-sm" : "",
     iconOnly ? "pl-btn-icon" : "",
     className,
@@ -146,30 +149,73 @@ export function ToggleSwitch({
   );
 }
 
+/** 分隔启用开关与同行操作按钮的细竖线，避免误触开关 */
+export function ActionDivider({ className = "" }: { className?: string }) {
+  return <span className={`pl-action-divider ${className}`.trim()} aria-hidden="true" />;
+}
+
+/** 统一实体卡片/行操作栏：桌面端「开关 | 按钮组」，移动端或 footer 模式自动切为「顶实线 + 左开关 + 右紧凑按钮组」 */
+export function EntityActionBar({
+  toggle,
+  children,
+  footer = false,
+  bottomOnMobile = false,
+  className = "",
+}: {
+  toggle?: ReactNode;
+  children: ReactNode;
+  footer?: boolean;
+  bottomOnMobile?: boolean;
+  className?: string;
+}) {
+  const cls = [
+    "pl-entity-actions",
+    footer ? "pl-entity-actions--footer" : "",
+    bottomOnMobile ? "pl-entity-actions--bottom" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className={cls}>
+      {toggle && <div className="pl-entity-actions-toggle">{toggle}</div>}
+      {toggle && !footer && <ActionDivider />}
+      <div className="pl-entity-actions-btns">{children}</div>
+    </div>
+  );
+}
+
 export type CheckboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type">;
 
 export function Checkbox({ className = "", ...props }: CheckboxProps) {
   return <input type="checkbox" className={`pl-checkbox ${className}`.trim()} {...props} />;
 }
 
-export function SegmentedControl<T extends string>({
+export function SegmentedControl<T extends string | number>({
   value,
   onChange,
   options,
   ariaLabel,
+  compact = false,
+  className = "",
 }: {
   value: T;
   onChange: (next: T) => void;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  options: ReadonlyArray<{ value: T; label: ReactNode }>;
   ariaLabel?: string;
+  compact?: boolean;
+  className?: string;
 }) {
+  const cls = ["pl-segmented", compact ? "pl-segmented--compact" : "", "pl-m-0", className]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <fieldset className="pl-segmented pl-m-0" aria-label={ariaLabel}>
+    <fieldset className={cls} aria-label={ariaLabel}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (
           <button
-            key={opt.value}
+            key={String(opt.value)}
             type="button"
             aria-pressed={active}
             className="pl-segmented-btn"
@@ -1182,43 +1228,24 @@ export function InternalIdMeta({
   onCopied,
 }: InternalIdMetaProps) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(id).then(() => {
-      setCopied(true);
-      onCopied?.(id);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
-  };
 
   return (
-    <div
-      className="pl-id-meta"
-      style={hint ? { flexDirection: "column", alignItems: "stretch", gap: 4 } : undefined}
-    >
-      <div className="pl-between pl-gap-2">
+    <div className="pl-id-meta">
+      <div className="pl-id-meta-row">
         <span className="pl-id-meta-val mono">
           <span>{label ?? t("schedules.internalIdLabel")}:</span>
           <span>{id}</span>
         </span>
-        <Button
-          size="sm"
+        <CopyButton
+          value={id}
           variant="ghost"
-          style={{
-            height: 24,
-            minHeight: 24,
-            padding: "0 8px",
-            fontSize: "var(--text-xs)",
-            flexShrink: 0,
-          }}
-          onClick={handleCopy}
-        >
-          {copied ? <Check size={11} /> : <Copy size={11} />}
-          {copied
-            ? (copiedLabel ?? t("devices.form.copiedId"))
-            : (copyLabel ?? t("schedules.copyIdBtn"))}
-        </Button>
+          size="sm"
+          iconSize={13}
+          className="pl-id-meta-copy"
+          label={copyLabel ?? t("schedules.copyIdBtn")}
+          copiedLabel={copiedLabel ?? t("devices.form.copiedId")}
+          onCopied={onCopied}
+        />
       </div>
       {hint && <div className="pl-text-xs">{hint}</div>}
     </div>

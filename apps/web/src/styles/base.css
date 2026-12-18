@@ -94,22 +94,6 @@ button {
   min-width: 0;
 }
 
-.pl-source-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
-}
-
-.pl-source-card-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
 /* ---------- Accessibility: Keyboard Focus & Reduced Motion ---------- */
 .pl-btn:focus-visible,
 .pl-nav-item:focus-visible,

@@ -14,7 +14,7 @@ export const sdkEnUS = {
   "sdk.ctx.store.detail": "ScriptStoreApi · isolated KV store",
   "sdk.ctx.store.info":
     "Per-script persistent KV store with TTL & prefix listing (ephemeral in dry-run).",
-  "sdk.ctx.env.detail": "ScriptEnvApi · env vars & secrets",
+  "sdk.ctx.env.detail": "ScriptEnvApi · env vars",
   "sdk.ctx.env.info": "Read managed multi-account secrets (auto-masked in logs) and report status.",
   "sdk.ctx.notify.detail": "NotifyApi · notifications",
   "sdk.ctx.notify.info":
@@ -196,11 +196,11 @@ export const sdkEnUS = {
     "Send a text or structured notification (supports title, body, level, and optional actionUrl click-through link in /#/... , #/... , or https?://... format, defaulting to current run; logged only in dry-run).",
   "sdk.ctx.interact.waitForApproval.detail": "notify.send · send interactive approval/form & wait",
   "sdk.ctx.interact.waitForApproval.info":
-    "Send a guaranteed-delivery approval request with optional dynamic form fields and block until the user submits { action, values } or timeout expires.",
+    "Send a guaranteed-delivery approval request with optional dynamic form fields and up to 4 attachments (artifactId / data / qrText, with optional redactOnResolve), blocking until the user submits { action, values } or timeout expires.",
   "sdk.ctx.interact.requestApproval.detail":
     "notify.send · fire-and-forget approval with onApproval callback",
   "sdk.ctx.interact.requestApproval.info":
-    "Send a guaranteed-delivery approval request and return approvalId immediately; actions with callback: true invoke onApproval(ctx, approval) on the originating script with action, values, and payload without polluting ctx.params, or use runScript to trigger another script.",
+    "Send a guaranteed-delivery approval request (supporting form fields and up to 4 attachments: artifactId / data / qrText, with optional redactOnResolve) and return approvalId immediately; actions with callback: true invoke onApproval(ctx, approval) on the originating script with action, values, and payload without polluting ctx.params, or use runScript to trigger another script.",
   "sdk.ctx.ai.capabilities.detail":
     "() => Promise<ScriptAiCapabilities> · probe without permission",
   "sdk.ctx.ai.capabilities.info":

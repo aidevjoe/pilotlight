@@ -524,7 +524,9 @@
 .pl-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-height: calc(1.45em + 6px);
   padding: 2px 9px;
   border-radius: var(--radius-full);
   border: 1px solid var(--border-subtle);
@@ -652,6 +654,88 @@
   resize: vertical;
 }
 
+/* 统一搜索框：自带左侧搜索图标与右侧清空按钮，隐藏浏览器原生 cancel 避免双叉 */
+.pl-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.pl-search-input-wrap--sm {
+  --pl-search-height: 32px;
+}
+
+.pl-search-input-wrap--xs {
+  --pl-search-height: 30px;
+}
+
+.pl-search-input-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.pl-input.pl-search-input {
+  height: var(--pl-search-height, 38px);
+  min-height: var(--pl-search-height, 38px);
+  padding: 0 11px 0 31px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.pl-search-input-wrap--sm .pl-input.pl-search-input {
+  padding-left: 30px;
+}
+
+.pl-search-input-wrap--xs .pl-input.pl-search-input {
+  padding-left: 28px;
+  font-size: var(--text-xs);
+}
+
+.pl-search-input-wrap--xs .pl-search-input-icon {
+  left: 9px;
+}
+
+.pl-input.pl-search-input.pl-search-input--clearable {
+  padding-right: 28px;
+}
+
+.pl-input.pl-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pl-search-input-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.pl-search-input-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .pl-row {
   display: flex;
   flex-wrap: wrap;
@@ -744,6 +828,16 @@
   font-weight: 600;
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
+}
+
+.pl-table th.pl-text-right,
+.pl-table td.pl-text-right {
+  text-align: right;
+}
+
+.pl-table th.pl-text-center,
+.pl-table td.pl-text-center {
+  text-align: center;
 }
 
 .pl-table td {
@@ -1075,4 +1169,61 @@
   max-width: 460px;
   line-height: 1.5;
   word-break: break-word;
+}
+
+/* ---------- Action Divider, Unified Entity Action Bar & Disabled State ---------- */
+.pl-action-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.pl-entity-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.pl-entity-actions-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.pl-entity-actions-btns {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.pl-entity-actions--footer {
+  display: flex;
+  width: 100%;
+  margin-top: auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pl-entity-actions--footer > .pl-action-divider {
+  display: none;
+}
+
+.pl-entity-actions--footer > .pl-entity-actions-btns {
+  margin-left: auto;
+}
+
+[data-disabled="true"] .pl-disabled-dim,
+tr[data-disabled="true"] > td:not(.pl-actions-cell) {
+  opacity: 0.58;
+  transition: opacity var(--transition-fast);
 }

@@ -30,7 +30,7 @@ import { getActiveLocale, translate } from "./i18n/index.js";
 import { useLogsActions } from "./logs-context.js";
 import { resolveEffectiveMarketHit } from "./market-compat.js";
 import { compareSemver } from "./semver.js";
-import { useSseLogStream } from "./sse.js";
+import { type ScriptUpdatedEvent, useSseLogStream } from "./sse.js";
 
 /** 运行态查询的作用域：脚本 + 入口 + 目标集合（物理设备 ID 或默认 Headless 执行池 ID）。 */
 export interface RunScope {
@@ -191,7 +191,11 @@ interface AppStoreValue {
   tab: NavTab;
   subTab: string | null;
   setTab: (next: NavTab) => void;
-  navigate: (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean }) => void;
+  navigate: (
+    nextTab: NavTab,
+    nextSubTab?: string | null,
+    opts?: { force?: boolean; query?: string },
+  ) => void;
   registerBeforeNavigate: (guard: BeforeNavigateGuard | null) => void;
   theme: ThemePreference;
   resolvedTheme: "dark" | "light";
@@ -262,7 +266,12 @@ interface AppStoreValue {
   updateChecking: boolean;
   hasVisibleUpdate: boolean;
   checkForUpdates: (force?: boolean) => Promise<UpdateCheckPayload | null>;
+  ignoredScriptVersions: Record<string, string>;
+  ignoreScriptUpdateVersion: (scriptId: string, version: string) => void;
+  unignoreScriptUpdateVersion: (scriptId: string) => void;
   scriptUpdates: Record<string, ScriptUpdateItem>;
+  visibleScriptUpdates: Record<string, ScriptUpdateItem>;
+  hasVisibleScriptUpdates: boolean;
   scriptUpdateChecking: boolean;
   checkScriptUpdates: (force?: boolean) => Promise<Record<string, ScriptUpdateItem>>;
   clearScriptUpdate: (scriptId: string) => void;
@@ -275,6 +284,11 @@ const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
 const UPDATE_INFO_CACHE_KEY = "pilot.updateInfoCache";
 const ACTIVE_DEVICE_KEY = "pilot.activeDeviceId";
+
+interface SavedTabRoute {
+  subTab: string | null;
+  query?: string;
+}
 
 const EMPTY_ACTIVE_RUNS: ActiveRunItem[] = [];
 const EMPTY_QUEUED_RUNS: QueuedRunItem[] = [];
@@ -397,11 +411,16 @@ function parseLocationHash(): { tab: NavTab; subTab: string | null } {
   return parseHashString(window.location.hash);
 }
 
-function buildLocationHash(tab: NavTab, subTab: string | null): string {
-  if (subTab) {
-    return `#/${tab}/${encodeURIComponent(subTab)}`;
-  }
-  return `#/${tab}`;
+function extractHashQueryString(hashOrUrl?: string): string {
+  const raw = hashOrUrl ?? (typeof window !== "undefined" ? window.location.hash : "");
+  const qIdx = raw.indexOf("?");
+  return qIdx >= 0 ? raw.slice(qIdx + 1).trim() : "";
+}
+
+function buildLocationHash(tab: NavTab, subTab: string | null, query?: string): string {
+  const base = subTab ? `#/${tab}/${encodeURIComponent(subTab)}` : `#/${tab}`;
+  const cleanQuery = query ? query.replace(/^\?+/, "").trim() : "";
+  return cleanQuery ? `${base}?${cleanQuery}` : base;
 }
 
 function resolveEffectiveTheme(pref: ThemePreference): "dark" | "light" {
@@ -461,11 +480,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     resolveBoolPreference(SHOW_SCRIPT_OVERLAY_KEY, true),
   );
   const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(true);
+  const autoCheckUpdatesRef = useRef(true);
+  autoCheckUpdatesRef.current = autoCheckUpdates;
   const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState<string>("");
+  const [ignoredScriptVersions, setIgnoredScriptVersionsState] = useState<Record<string, string>>(
+    {},
+  );
+  const ignoredScriptVersionsRef = useRef<Record<string, string>>({});
+  ignoredScriptVersionsRef.current = ignoredScriptVersions;
+  const committedIgnoredScriptVersionsRef = useRef<Record<string, string>>({});
+  const ignoredScriptVersionsSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const ignoredScriptVersionsRevisionRef = useRef(0);
   const [consoleConfigLoaded, setConsoleConfigLoaded] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(resolveInitialUpdateInfo);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [scriptUpdates, setScriptUpdates] = useState<Record<string, ScriptUpdateItem>>({});
+  const scriptUpdatesRef = useRef<Record<string, ScriptUpdateItem>>({});
+  scriptUpdatesRef.current = scriptUpdates;
   const [scriptUpdateChecking, setScriptUpdateChecking] = useState(false);
   const autoUpdateCheckedRef = useRef(false);
   const beforeNavigateRef = useRef<BeforeNavigateGuard | null>(null);
@@ -474,9 +505,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     beforeNavigateRef.current = guard;
   }, []);
 
+  const routeRef = useRef<{ tab: NavTab; subTab: string | null }>({ tab, subTab });
+  routeRef.current = { tab, subTab };
+
+  const [initialSavedRoutes] = useState<Partial<Record<NavTab, SavedTabRoute>>>(() => {
+    const initQuery = extractHashQueryString();
+    return {
+      [initialRoute.tab]: initQuery
+        ? { subTab: initialRoute.subTab, query: initQuery }
+        : { subTab: initialRoute.subTab },
+    };
+  });
+  const lastRoutesRef = useRef<Partial<Record<NavTab, SavedTabRoute>>>(initialSavedRoutes);
+
   const navigate = useCallback(
-    (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean }) => {
+    (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean; query?: string }) => {
       const cleanSub = nextSubTab ?? null;
+      const cleanQuery = opts?.query ? opts.query.replace(/^\?+/, "").trim() : "";
       if (
         !opts?.force &&
         beforeNavigateRef.current &&
@@ -484,10 +529,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
+      const routes = lastRoutesRef.current ?? {};
+      const current = routeRef.current;
+      if (current.tab !== nextTab) {
+        const currentQuery = extractHashQueryString();
+        routes[current.tab] = currentQuery
+          ? { subTab: current.subTab, query: currentQuery }
+          : { subTab: current.subTab };
+      }
+      routes[nextTab] = cleanQuery ? { subTab: cleanSub, query: cleanQuery } : { subTab: cleanSub };
+      lastRoutesRef.current = routes;
+
+      routeRef.current = { tab: nextTab, subTab: cleanSub };
       setTabState(nextTab);
       setSubTab(cleanSub);
       if (typeof window !== "undefined") {
-        const targetHash = buildLocationHash(nextTab, cleanSub);
+        const targetHash = buildLocationHash(nextTab, cleanSub, cleanQuery);
         if (window.location.hash !== targetHash) {
           window.history.pushState(null, "", targetHash);
         }
@@ -496,36 +553,55 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const routeRef = useRef<{ tab: NavTab; subTab: string | null }>({ tab, subTab });
-  routeRef.current = { tab, subTab };
-
   const setTab = useCallback(
     (next: NavTab) => {
-      navigate(next, null);
+      const current = routeRef.current;
+      if (next === current.tab) {
+        navigate(next, null, { query: "" });
+        return;
+      }
+      const saved = lastRoutesRef.current?.[next];
+      navigate(next, saved?.subTab ?? null, { query: saved?.query ?? "" });
     },
     [navigate],
   );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onHashChange = () => {
+    const onRouteChange = () => {
       const parsed = parseLocationHash();
+      const nextQuery = extractHashQueryString();
       const current = routeRef.current;
+      const routes = lastRoutesRef.current ?? {};
       if (parsed.tab === current.tab && parsed.subTab === current.subTab) {
+        routes[parsed.tab] = nextQuery
+          ? { subTab: parsed.subTab, query: nextQuery }
+          : { subTab: parsed.subTab };
+        lastRoutesRef.current = routes;
         return;
       }
       if (beforeNavigateRef.current && !beforeNavigateRef.current(parsed.tab, parsed.subTab)) {
-        const restoreHash = buildLocationHash(current.tab, current.subTab);
+        const prevSaved = routes[current.tab];
+        const restoreHash = buildLocationHash(current.tab, current.subTab, prevSaved?.query);
         if (window.location.hash !== restoreHash) {
           window.history.replaceState(null, "", restoreHash);
         }
         return;
       }
+      routes[parsed.tab] = nextQuery
+        ? { subTab: parsed.subTab, query: nextQuery }
+        : { subTab: parsed.subTab };
+      lastRoutesRef.current = routes;
+      routeRef.current = { tab: parsed.tab, subTab: parsed.subTab };
       setTabState(parsed.tab);
       setSubTab(parsed.subTab);
     };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+    window.addEventListener("hashchange", onRouteChange);
+    window.addEventListener("popstate", onRouteChange);
+    return () => {
+      window.removeEventListener("hashchange", onRouteChange);
+      window.removeEventListener("popstate", onRouteChange);
+    };
   }, []);
 
   // 接收 Service Worker 通知点击发来的深链跳转指令
@@ -537,7 +613,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       const parsed = parseHashString(data.url);
-      navigate(parsed.tab, parsed.subTab);
+      navigate(parsed.tab, parsed.subTab, { query: extractHashQueryString(data.url) });
     };
     navigator.serviceWorker.addEventListener("message", onSwMessage);
     return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
@@ -751,14 +827,79 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const clearScriptUpdate = useCallback((scriptId: string) => {
-    setScriptUpdates((prev) => {
-      if (!(scriptId in prev)) return prev;
-      const next = { ...prev };
-      delete next[scriptId];
-      return next;
-    });
-  }, []);
+  const mutateIgnoredScriptVersions = useCallback(
+    (updater: (prev: Record<string, string>) => Record<string, string> | null) => {
+      const optimistic = updater(ignoredScriptVersionsRef.current);
+      if (!optimistic) return;
+      const rev = ++ignoredScriptVersionsRevisionRef.current;
+      ignoredScriptVersionsRef.current = optimistic;
+      setIgnoredScriptVersionsState(optimistic);
+      ignoredScriptVersionsSaveChainRef.current = ignoredScriptVersionsSaveChainRef.current.then(
+        async () => {
+          const prevCommitted = committedIgnoredScriptVersionsRef.current;
+          const nextToSave = updater(prevCommitted);
+          if (!nextToSave) return;
+          try {
+            await api.saveConfig({ console: { ignoredScriptVersions: nextToSave } });
+            committedIgnoredScriptVersionsRef.current = nextToSave;
+            if (ignoredScriptVersionsRevisionRef.current === rev) {
+              ignoredScriptVersionsRef.current = nextToSave;
+              setIgnoredScriptVersionsState(nextToSave);
+            }
+          } catch (err) {
+            if (ignoredScriptVersionsRevisionRef.current === rev) {
+              ignoredScriptVersionsRef.current = prevCommitted;
+              setIgnoredScriptVersionsState(prevCommitted);
+            }
+            pushToast(translate("settings.saveFailed"), { tone: "danger", detail: String(err) });
+          }
+        },
+      );
+    },
+    [pushToast],
+  );
+
+  const ignoreScriptUpdateVersion = useCallback(
+    (scriptId: string, version: string) => {
+      const cleanId = scriptId.trim();
+      const cleanVersion = version.trim();
+      if (!cleanId || !cleanVersion) return;
+      mutateIgnoredScriptVersions((prev) => {
+        if (prev[cleanId] === cleanVersion) return null;
+        return { ...prev, [cleanId]: cleanVersion };
+      });
+    },
+    [mutateIgnoredScriptVersions],
+  );
+
+  const unignoreScriptUpdateVersion = useCallback(
+    (scriptId: string) => {
+      const cleanId = scriptId.trim();
+      if (!cleanId) return;
+      mutateIgnoredScriptVersions((prev) => {
+        if (!(cleanId in prev)) return null;
+        const next = { ...prev };
+        delete next[cleanId];
+        return next;
+      });
+    },
+    [mutateIgnoredScriptVersions],
+  );
+
+  const clearScriptUpdate = useCallback(
+    (scriptId: string) => {
+      setScriptUpdates((prev) => {
+        if (!(scriptId in prev)) return prev;
+        const next = { ...prev };
+        delete next[scriptId];
+        return next;
+      });
+      if (scriptId in ignoredScriptVersionsRef.current) {
+        unignoreScriptUpdateVersion(scriptId);
+      }
+    },
+    [unignoreScriptUpdateVersion],
+  );
 
   const checkScriptUpdates = useCallback(async (force = false) => {
     setScriptUpdateChecking(true);
@@ -894,6 +1035,20 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (typeof cfg?.console?.ignoredUpdateVersion === "string") {
           setIgnoredUpdateVersionState(cfg.console.ignoredUpdateVersion);
         }
+        if (
+          cfg?.console?.ignoredScriptVersions &&
+          typeof cfg.console.ignoredScriptVersions === "object"
+        ) {
+          const sanitized: Record<string, string> = {};
+          for (const [k, v] of Object.entries(cfg.console.ignoredScriptVersions)) {
+            if (typeof k === "string" && typeof v === "string" && k.trim() && v.trim()) {
+              sanitized[k] = v;
+            }
+          }
+          committedIgnoredScriptVersionsRef.current = sanitized;
+          ignoredScriptVersionsRef.current = sanitized;
+          setIgnoredScriptVersionsState(sanitized);
+        }
         const activeLocale = getActiveLocale();
         if (cfg?.console?.locale !== activeLocale) {
           void api.saveConfig({ console: { locale: activeLocale } }).catch(() => {
@@ -938,6 +1093,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const lastRunSignatureRef = useRef<string>("");
   const sseRefreshTimerRef = useRef<number | null>(null);
   const sseApprovalRefreshTimerRef = useRef<number | null>(null);
+  const sseScriptRefreshTimerRef = useRef<number | null>(null);
 
   const refreshStatus = useCallback(async () => {
     const reqId = ++statusReqIdRef.current;
@@ -1095,6 +1251,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (sseApprovalRefreshTimerRef.current !== null) {
         window.clearTimeout(sseApprovalRefreshTimerRef.current);
       }
+      if (sseScriptRefreshTimerRef.current !== null) {
+        window.clearTimeout(sseScriptRefreshTimerRef.current);
+      }
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
       }
@@ -1125,6 +1284,49 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [navigate, pushToast, refreshStatus],
   );
 
+  const onSseScriptUpdated = useCallback(
+    (evt: ScriptUpdatedEvent) => {
+      if (evt.action === "deleted") {
+        clearScriptUpdate(evt.scriptId);
+        return;
+      }
+      const nextVersion = evt.version;
+      if (nextVersion) {
+        const existingItem = scriptUpdatesRef.current[evt.scriptId];
+        const shouldClear = Boolean(
+          existingItem && compareSemver(existingItem.latestVersion, nextVersion) <= 0,
+        );
+        setScriptUpdates((prev) => {
+          const item = prev[evt.scriptId];
+          if (!item) return prev;
+          if (compareSemver(item.latestVersion, nextVersion) <= 0) {
+            const next = { ...prev };
+            delete next[evt.scriptId];
+            return next;
+          }
+          if (item.currentVersion === nextVersion) return prev;
+          return { ...prev, [evt.scriptId]: { ...item, currentVersion: nextVersion } };
+        });
+        if (shouldClear && evt.scriptId in ignoredScriptVersionsRef.current) {
+          unignoreScriptUpdateVersion(evt.scriptId);
+        }
+      }
+      if (autoCheckUpdatesRef.current && sseScriptRefreshTimerRef.current === null) {
+        sseScriptRefreshTimerRef.current = window.setTimeout(() => {
+          sseScriptRefreshTimerRef.current = null;
+          void checkScriptUpdates(false);
+        }, 150);
+      }
+    },
+    [checkScriptUpdates, clearScriptUpdate, unignoreScriptUpdateVersion],
+  );
+
+  const onSseReconnected = useCallback(() => {
+    if (autoCheckUpdatesRef.current) {
+      void checkScriptUpdates(false);
+    }
+  }, [checkScriptUpdates]);
+
   const sseConnected = useSseLogStream({
     enabled: typeof EventSource !== "undefined" && canFetchProtected,
     getLastSeq,
@@ -1133,6 +1335,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     onDeviceAction: onSseDeviceAction,
     onHumanIntervention: onSseHumanIntervention,
     onApprovalUpdated: onSseApprovalUpdated,
+    onScriptUpdated: onSseScriptUpdated,
+    onReconnected: onSseReconnected,
   });
 
   const hasActiveRuns =
@@ -1185,6 +1389,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateInfo.latestVersion &&
       updateInfo.latestVersion !== ignoredUpdateVersion,
   );
+  const visibleScriptUpdates = useMemo(() => {
+    const next: Record<string, ScriptUpdateItem> = {};
+    for (const [id, item] of Object.entries(scriptUpdates)) {
+      const ignoredVer = ignoredScriptVersions[id];
+      if (ignoredVer && compareSemver(item.latestVersion, ignoredVer) <= 0) {
+        continue;
+      }
+      next[id] = item;
+    }
+    return next;
+  }, [scriptUpdates, ignoredScriptVersions]);
+  const hasVisibleScriptUpdates = Object.keys(visibleScriptUpdates).length > 0;
 
   const contextValue = useMemo<AppStoreValue>(
     () => ({
@@ -1243,7 +1459,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateChecking,
       hasVisibleUpdate,
       checkForUpdates,
+      ignoredScriptVersions,
+      ignoreScriptUpdateVersion,
+      unignoreScriptUpdateVersion,
       scriptUpdates,
+      visibleScriptUpdates,
+      hasVisibleScriptUpdates,
       scriptUpdateChecking,
       checkScriptUpdates,
       clearScriptUpdate,
@@ -1304,7 +1525,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       updateChecking,
       hasVisibleUpdate,
       checkForUpdates,
+      ignoredScriptVersions,
+      ignoreScriptUpdateVersion,
+      unignoreScriptUpdateVersion,
       scriptUpdates,
+      visibleScriptUpdates,
+      hasVisibleScriptUpdates,
       scriptUpdateChecking,
       checkScriptUpdates,
       clearScriptUpdate,
