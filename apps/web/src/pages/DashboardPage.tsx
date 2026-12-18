@@ -244,91 +244,9 @@ export function DashboardPage() {
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
 
-  type RecentRow =
-    | { kind: "single"; key: string; run: RunSummaryItem }
-    | {
-        kind: "batch";
-        key: string;
-        batchId: string;
-        label: string;
-        targetRun: RunSummaryItem;
-        startedAt: number;
-        finishedAt?: number;
-        total: number;
-        successCount: number;
-        expiredCount: number;
-        blockedCount: number;
-        failedCount: number;
-        runningCount: number;
-        hasFailure: boolean;
-      };
-
-  const recentRows = useMemo<RecentRow[]>(() => {
-    const rows: RecentRow[] = [];
-    const batchIdxMap = new Map<string, number>();
-    for (const r of runs) {
-      if (r.batchId) {
-        const existingIdx = batchIdxMap.get(r.batchId);
-        const outcome = r.account?.accountOutcome;
-        const isExpired = outcome === "expired";
-        const isBlocked = outcome === "blocked";
-        const isFailed =
-          outcome === "failed" || (!isExpired && !isBlocked && r.status === "failed");
-        const isRunning = r.status === "running" || r.status === "queued";
-        const isSuccess =
-          outcome === "success" ||
-          (!isExpired && !isBlocked && !isFailed && r.status === "success");
-        if (existingIdx !== undefined) {
-          const row = rows[existingIdx];
-          if (row && row.kind === "batch") {
-            row.total += 1;
-            if (isSuccess) row.successCount += 1;
-            if (isExpired) row.expiredCount += 1;
-            if (isBlocked) row.blockedCount += 1;
-            if (isFailed) row.failedCount += 1;
-            if (isRunning) row.runningCount += 1;
-            if (isExpired || isBlocked || isFailed) {
-              row.hasFailure = true;
-              row.targetRun = r;
-            }
-            if (r.startedAt < row.startedAt) row.startedAt = r.startedAt;
-            if (
-              typeof r.finishedAt === "number" &&
-              (row.finishedAt === undefined || r.finishedAt > row.finishedAt)
-            ) {
-              row.finishedAt = r.finishedAt;
-            }
-          }
-        } else {
-          batchIdxMap.set(r.batchId, rows.length);
-          rows.push({
-            kind: "batch",
-            key: `batch:${r.batchId}`,
-            batchId: r.batchId,
-            label: r.label.replace(/\s*\[[^\]]+\]\s*$/, "").trim() || r.label,
-            targetRun: r,
-            startedAt: r.startedAt,
-            finishedAt: r.finishedAt,
-            total: 1,
-            successCount: isSuccess ? 1 : 0,
-            expiredCount: isExpired ? 1 : 0,
-            blockedCount: isBlocked ? 1 : 0,
-            failedCount: isFailed ? 1 : 0,
-            runningCount: isRunning ? 1 : 0,
-            hasFailure: isExpired || isBlocked || isFailed,
-          });
-        }
-      } else {
-        rows.push({ kind: "single", key: r.runId, run: r });
-      }
-    }
-    const filtered =
-      recentFilter === "failed"
-        ? rows.filter((row) =>
-            row.kind === "batch" ? row.hasFailure : row.run.status === "failed",
-          )
-        : rows;
-    return filtered.slice(0, 8);
+  const recentRows = useMemo(() => {
+    const filtered = recentFilter === "failed" ? runs.filter((r) => r.status === "failed") : runs;
+    return filtered.slice(0, 8).map((run) => ({ key: run.runId, run }));
   }, [runs, recentFilter]);
 
   return (
@@ -608,10 +526,6 @@ export function DashboardPage() {
         refreshKey={healthRefreshKey}
         onInspectRun={(runId) => navigate("history", runId)}
         onOpenEnvPage={() => setTab("env")}
-        onNotify={pushToast}
-        onAfterRetry={async () => {
-          await Promise.all([refreshStatus(), load()]);
-        }}
       />
 
       {status && status.activeRuns.length > 0 && (
@@ -781,69 +695,6 @@ export function DashboardPage() {
                 </thead>
                 <tbody>
                   {recentRows.map((row) => {
-                    if (row.kind === "batch") {
-                      const dur = row.finishedAt ? row.finishedAt - row.startedAt : undefined;
-                      return (
-                        <tr
-                          key={row.key}
-                          tabIndex={0}
-                          aria-label={`${row.label} - ${t("dashboard.clickToInspectRun")}`}
-                          className="pl-pointer"
-                          title={t("dashboard.clickToInspectRun")}
-                          onClick={() => navigate("history", row.targetRun.runId)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              navigate("history", row.targetRun.runId);
-                            }
-                          }}
-                        >
-                          <td>
-                            <span className="pl-row pl-gap-1-5 pl-flex-wrap">
-                              <span>{row.label}</span>
-                              <Badge tone="neutral">
-                                {t("history.batchBadge", { count: row.total })}
-                              </Badge>
-                            </span>
-                          </td>
-                          <td>
-                            <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
-                          </td>
-                          <td>{formatRunKind(row.targetRun.runKind)}</td>
-                          <td>
-                            <span className="pl-row pl-gap-1 pl-flex-wrap">
-                              {row.successCount > 0 && (
-                                <Badge tone="success">
-                                  {t("history.accountOutcomeSuccess", { count: row.successCount })}
-                                </Badge>
-                              )}
-                              {row.expiredCount > 0 && (
-                                <Badge tone="danger">
-                                  {t("history.accountOutcomeExpired", { count: row.expiredCount })}
-                                </Badge>
-                              )}
-                              {row.blockedCount > 0 && (
-                                <Badge tone="warn">
-                                  {t("history.accountOutcomeBlocked", { count: row.blockedCount })}
-                                </Badge>
-                              )}
-                              {row.failedCount > 0 && (
-                                <Badge tone="danger">
-                                  {t("history.accountOutcomeFailed", { count: row.failedCount })}
-                                </Badge>
-                              )}
-                              {row.runningCount > 0 && (
-                                <Badge tone="info" dot pulse>
-                                  {t("history.accountOutcomeRunning", { count: row.runningCount })}
-                                </Badge>
-                              )}
-                            </span>
-                          </td>
-                          <td className="tabular muted">{formatDuration(dur)}</td>
-                          <td className="tabular muted">{formatTimeShort(row.startedAt)}</td>
-                        </tr>
-                      );
-                    }
                     const r = row.run;
                     const isWaitingApproval =
                       r.status === "running" && waitingApprovalRunIds.has(r.runId);
@@ -893,54 +744,6 @@ export function DashboardPage() {
             {/* Mobile card list (< 640px) */}
             <div className="pl-recent-run-mobile">
               {recentRows.map((row) => {
-                if (row.kind === "batch") {
-                  const dur = row.finishedAt ? row.finishedAt - row.startedAt : undefined;
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      className="pl-recent-run-card"
-                      onClick={() => navigate("history", row.targetRun.runId)}
-                    >
-                      <div className="pl-between pl-gap-2">
-                        <span className="truncate pl-font-semibold pl-text-sm pl-min-w-0">
-                          {row.label}
-                        </span>
-                        <Badge tone="neutral">
-                          {t("history.batchBadge", { count: row.total })}
-                        </Badge>
-                      </div>
-                      <div className="pl-row pl-gap-1 pl-flex-wrap">
-                        {row.successCount > 0 && (
-                          <Badge tone="success">
-                            {t("history.accountOutcomeSuccess", { count: row.successCount })}
-                          </Badge>
-                        )}
-                        {row.expiredCount > 0 && (
-                          <Badge tone="danger">
-                            {t("history.accountOutcomeExpired", { count: row.expiredCount })}
-                          </Badge>
-                        )}
-                        {row.blockedCount > 0 && (
-                          <Badge tone="warn">
-                            {t("history.accountOutcomeBlocked", { count: row.blockedCount })}
-                          </Badge>
-                        )}
-                        {row.failedCount > 0 && (
-                          <Badge tone="danger">
-                            {t("history.accountOutcomeFailed", { count: row.failedCount })}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="pl-between muted tabular pl-text-xs">
-                        <span>{t("schedules.headlessBadge")}</span>
-                        <span>
-                          {formatDuration(dur)} · {formatTimeShort(row.startedAt)}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                }
                 const r = row.run;
                 const isWaitingApproval =
                   r.status === "running" && waitingApprovalRunIds.has(r.runId);

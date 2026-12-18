@@ -211,6 +211,45 @@ function formatLogMessage(message: string): string {
   });
 }
 
+function getDebugPollSignature(evt: LogEvent): string | null {
+  if (
+    evt.level !== "debug" ||
+    evt.kind !== "log" ||
+    evt.reason ||
+    evt.frameSeq !== undefined ||
+    evt.screen
+  ) {
+    return null;
+  }
+  const normalized = evt.message.replace(/\b\d+(?:\.\d+)?\s*(?:ms|s)\b/gi, "<dur>").trim();
+  if (!normalized || normalized === evt.message.trim()) {
+    // Only collapse noisy polling logs that vary only by timing (e.g. "in 263ms")
+    return null;
+  }
+  const src = extractScriptSource(evt)?.fullTag ?? "";
+  return `${src}|${evt.step ?? ""}|${normalized}`;
+}
+
+function extractDurationMs(message: string): number | null {
+  const m = message.match(/\b(\d+(?:\.\d+)?)\s*(ms|s)\b/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val)) return null;
+  return m[2]?.toLowerCase() === "s" ? Math.round(val * 1000) : Math.round(val);
+}
+
+type RenderEntry =
+  | { kind: "single"; evt: LogEvent; rawIndex: number; key: string }
+  | {
+      kind: "repeat-debug";
+      evt: LogEvent;
+      items: Array<{ evt: LogEvent; rawIndex: number; key: string }>;
+      rawIndex: number;
+      key: string;
+      minMs: number | null;
+      maxMs: number | null;
+    };
+
 const LONG_REASON_THRESHOLD = 96;
 const VIRTUALIZE_THRESHOLD = 200;
 const ESTIMATED_ROW_HEIGHT = 36;
@@ -262,6 +301,7 @@ export function LiveLogViewer({
   const [unreadCount, setUnreadCount] = useState(0);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [expandedReasonKeys, setExpandedReasonKeys] = useState<Record<string, boolean>>({});
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>({});
   const [frameState, setFrameState] = useState<
     Record<string, { loading?: boolean; error?: boolean; data?: ScreenEvidenceSnapshot }>
   >({});
@@ -432,6 +472,7 @@ export function LiveLogViewer({
       setUnreadCount(0);
       setExpandedKeys({});
       setExpandedReasonKeys({});
+      setExpandedGroupKeys({});
       setFrameState({});
       pinnedRef.current = true;
       setPinnedToBottom(true);
@@ -561,20 +602,88 @@ export function LiveLogViewer({
     };
   }, [logs, steps]);
 
-  const rowMetrics = useMemo(() => {
-    if (logs.length <= VIRTUALIZE_THRESHOLD) {
-      return null;
-    }
-    const offsets = new Float64Array(logs.length + 1);
-    let acc = 0;
-    for (let i = 0; i < logs.length; i += 1) {
-      offsets[i] = acc;
+  const renderEntries = useMemo<RenderEntry[]>(() => {
+    const result: RenderEntry[] = [];
+    let i = 0;
+    while (i < logs.length) {
       const evt = logs[i];
       if (!evt) {
+        i += 1;
+        continue;
+      }
+      const sig = showDetails ? null : getDebugPollSignature(evt);
+      if (sig) {
+        let j = i + 1;
+        while (j < logs.length) {
+          const nextEvt = logs[j];
+          if (!nextEvt || getDebugPollSignature(nextEvt) !== sig) break;
+          j += 1;
+        }
+        if (j - i >= 2) {
+          const groupKey = `grp:${eventKey(evt, i)}`;
+          const groupItems: Array<{ evt: LogEvent; rawIndex: number; key: string }> = [];
+          let minMs: number | null = null;
+          let maxMs: number | null = null;
+          for (let k = i; k < j; k += 1) {
+            const itemEvt = logs[k];
+            if (!itemEvt) continue;
+            groupItems.push({ evt: itemEvt, rawIndex: k, key: eventKey(itemEvt, k) });
+            const dur = extractDurationMs(itemEvt.message);
+            if (dur !== null) {
+              minMs = minMs === null ? dur : Math.min(minMs, dur);
+              maxMs = maxMs === null ? dur : Math.max(maxMs, dur);
+            }
+          }
+          if (expandedGroupKeys[groupKey]) {
+            for (const item of groupItems) {
+              result.push({
+                kind: "single",
+                evt: item.evt,
+                rawIndex: item.rawIndex,
+                key: item.key,
+              });
+            }
+          } else {
+            const latest = groupItems[groupItems.length - 1];
+            result.push({
+              kind: "repeat-debug",
+              evt: latest ? latest.evt : evt,
+              items: groupItems,
+              rawIndex: i,
+              key: groupKey,
+              minMs,
+              maxMs,
+            });
+          }
+          i = j;
+          continue;
+        }
+      }
+      result.push({ kind: "single", evt, rawIndex: i, key: eventKey(evt, i) });
+      i += 1;
+    }
+    return result;
+  }, [logs, showDetails, expandedGroupKeys]);
+
+  const rowMetrics = useMemo(() => {
+    if (renderEntries.length <= VIRTUALIZE_THRESHOLD) {
+      return null;
+    }
+    const offsets = new Float64Array(renderEntries.length + 1);
+    let acc = 0;
+    for (let i = 0; i < renderEntries.length; i += 1) {
+      offsets[i] = acc;
+      const entry = renderEntries[i];
+      if (!entry) {
         acc += ESTIMATED_ROW_HEIGHT;
         continue;
       }
-      const key = eventKey(evt, i);
+      if (entry.kind === "repeat-debug") {
+        acc += ESTIMATED_ROW_HEIGHT;
+        continue;
+      }
+      const evt = entry.evt;
+      const key = entry.key;
       let h = ESTIMATED_ROW_HEIGHT;
       if (evt.message && evt.message.length > 90) {
         h += Math.min(80, Math.floor(evt.message.length / 90) * 20);
@@ -592,20 +701,20 @@ export function LiveLogViewer({
       }
       acc += h;
     }
-    offsets[logs.length] = acc;
+    offsets[renderEntries.length] = acc;
     return offsets;
-  }, [logs, showDetails, expandedKeys, expandedReasonKeys]);
+  }, [renderEntries, showDetails, expandedKeys, expandedReasonKeys]);
 
   const windowRange = useMemo(() => {
     if (!rowMetrics || viewportMetrics.height <= 0) {
-      return { start: 0, end: logs.length, topSpacer: 0, bottomSpacer: 0 };
+      return { start: 0, end: renderEntries.length, topSpacer: 0, bottomSpacer: 0 };
     }
-    const totalHeight = rowMetrics[logs.length] ?? 0;
+    const totalHeight = rowMetrics[renderEntries.length] ?? 0;
     const targetTop = Math.max(0, viewportMetrics.scrollTop);
     const targetBottom = targetTop + viewportMetrics.height;
 
     let lo = 0;
-    let hi = logs.length;
+    let hi = renderEntries.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
       if ((rowMetrics[mid + 1] ?? totalHeight) < targetTop) {
@@ -617,7 +726,7 @@ export function LiveLogViewer({
     const startIdx = Math.max(0, lo - OVERSCAN_ROWS);
 
     let endLo = lo;
-    let endHi = logs.length;
+    let endHi = renderEntries.length;
     while (endLo < endHi) {
       const mid = (endLo + endHi) >>> 1;
       if ((rowMetrics[mid] ?? totalHeight) < targetBottom) {
@@ -626,7 +735,7 @@ export function LiveLogViewer({
         endHi = mid;
       }
     }
-    const endIdx = Math.min(logs.length, endLo + OVERSCAN_ROWS);
+    const endIdx = Math.min(renderEntries.length, endLo + OVERSCAN_ROWS);
 
     return {
       start: startIdx,
@@ -634,7 +743,7 @@ export function LiveLogViewer({
       topSpacer: rowMetrics[startIdx] ?? 0,
       bottomSpacer: Math.max(0, totalHeight - (rowMetrics[endIdx] ?? totalHeight)),
     };
-  }, [logs.length, rowMetrics, viewportMetrics.height, viewportMetrics.scrollTop]);
+  }, [renderEntries.length, rowMetrics, viewportMetrics.height, viewportMetrics.scrollTop]);
 
   return (
     <div
@@ -686,15 +795,20 @@ export function LiveLogViewer({
           ) : (
             (() => {
               let lastRenderedSourceTag: string | null = null;
+              let activeStepContext: string | null = null;
               for (let i = windowRange.start - 1; i >= 0; i -= 1) {
-                const prevEvt = logs[i];
-                const prevSrc = prevEvt ? extractScriptSource(prevEvt) : null;
-                if (prevSrc) {
+                const prevEntry = renderEntries[i];
+                if (!prevEntry) continue;
+                const prevSrc = extractScriptSource(prevEntry.evt);
+                if (prevSrc && lastRenderedSourceTag === null) {
                   lastRenderedSourceTag = prevSrc.fullTag;
-                  break;
                 }
+                if (activeStepContext === null && prevEntry.evt.kind === "step") {
+                  activeStepContext = (prevEntry.evt.step ?? prevEntry.evt.message).trim() || null;
+                }
+                if (lastRenderedSourceTag !== null && activeStepContext !== null) break;
               }
-              const visibleLogs = logs.slice(windowRange.start, windowRange.end);
+              const visibleEntries = renderEntries.slice(windowRange.start, windowRange.end);
               return (
                 <>
                   {windowRange.topSpacer > 0 && (
@@ -704,24 +818,18 @@ export function LiveLogViewer({
                       style={{ height: windowRange.topSpacer }}
                     />
                   )}
-                  {visibleLogs.map((evt, offset) => {
-                    const idx = windowRange.start + offset;
-                    const key = eventKey(evt, idx);
-                    const kindBadge = kindBadgeMeta(evt.kind, t);
-                    const lvlBadge = levelBadgeMeta(evt.level, t);
-                    const showSeparateLevel =
-                      !kindBadge ||
-                      evt.level === "error" ||
-                      evt.level === "warn" ||
-                      evt.level === "debug";
-
-                    const meta = evt.meta;
+                  {visibleEntries.map((entry) => {
+                    const evt = entry.evt;
+                    const key = entry.key;
                     const scriptSource = extractScriptSource(evt);
                     const showDivider =
                       hideRedundantScriptTag &&
                       sourceAnalysis.hasMultipleSources &&
                       scriptSource !== null &&
                       scriptSource.fullTag !== lastRenderedSourceTag;
+                    if (showDivider) {
+                      activeStepContext = null;
+                    }
                     if (scriptSource !== null) {
                       lastRenderedSourceTag = scriptSource.fullTag;
                     }
@@ -730,6 +838,94 @@ export function LiveLogViewer({
                         scriptSource.fullTag)
                       : null;
 
+                    if (entry.kind === "repeat-debug") {
+                      const matchesActiveStep =
+                        Boolean(evt.step) &&
+                        Boolean(activeStepContext) &&
+                        (evt.step?.trim() === activeStepContext ||
+                          activeStepContext?.includes(evt.step?.trim() ?? ""));
+                      const rangeLabel =
+                        entry.minMs !== null && entry.maxMs !== null
+                          ? entry.minMs === entry.maxMs
+                            ? formatReadableDurationMs(entry.minMs)
+                            : `${formatReadableDurationMs(entry.minMs)}–${formatReadableDurationMs(entry.maxMs)}`
+                          : null;
+                      return (
+                        <Fragment key={key}>
+                          {showDivider && scriptSource && dividerLabel && (
+                            <div className="pl-log-group-divider" title={scriptSource.fullTag}>
+                              <span className="pl-log-group-divider-label">{dividerLabel}</span>
+                              {showDetails && dividerLabel !== scriptSource.fullTag && (
+                                <span className="pl-log-group-divider-raw mono">
+                                  {scriptSource.fullTag}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div
+                            className={
+                              matchesActiveStep
+                                ? "pl-log-line pl-log-line--under-step"
+                                : "pl-log-line"
+                            }
+                          >
+                            <span className="text-muted mono tabular pl-shrink-0 pl-text-xs">
+                              {formatTimeShort(evt.ts)}
+                            </span>
+                            <div className="pl-min-w-0 pl-flex-1">
+                              <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                                <Badge tone="neutral">{t("logs.level.debug")}</Badge>
+                                {evt.step && !matchesActiveStep && (
+                                  <span className="pl-log-step-tag text-muted mono">
+                                    {evt.step}
+                                  </span>
+                                )}
+                                <span style={{ color: "var(--text-muted)" }}>
+                                  {formatLogMessage(evt.message)}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="pl-log-collapse-pill"
+                                  aria-label={t("logs.collapsedRepeatAria", {
+                                    count: entry.items.length,
+                                  })}
+                                  onClick={() =>
+                                    setExpandedGroupKeys((prev) => ({
+                                      ...prev,
+                                      [key]: true,
+                                    }))
+                                  }
+                                >
+                                  <ChevronRight size={10} />×{entry.items.length}
+                                  {rangeLabel ? ` · ${rangeLabel}` : ""}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </Fragment>
+                      );
+                    }
+
+                    const kindBadge = kindBadgeMeta(evt.kind, t);
+                    const lvlBadge = levelBadgeMeta(evt.level, t);
+                    const showSeparateLevel =
+                      !kindBadge ||
+                      evt.level === "error" ||
+                      evt.level === "warn" ||
+                      evt.level === "debug";
+
+                    const isStepBanner = evt.kind === "step";
+                    if (isStepBanner) {
+                      activeStepContext = (evt.step ?? evt.message).trim() || null;
+                    }
+                    const matchesActiveStep =
+                      !isStepBanner &&
+                      Boolean(evt.step) &&
+                      Boolean(activeStepContext) &&
+                      (evt.step?.trim() === activeStepContext ||
+                        activeStepContext?.includes(evt.step?.trim() ?? ""));
+
+                    const meta = evt.meta;
                     const extraMeta = meta
                       ? Object.fromEntries(
                           Object.entries(meta).filter(([k]) => k !== "scriptId" && k !== "entryId"),
@@ -770,16 +966,12 @@ export function LiveLogViewer({
                           </div>
                         )}
                         <div
-                          className="pl-log-line"
-                          style={
-                            evt.kind === "step"
-                              ? {
-                                  paddingTop: 4,
-                                  paddingBottom: 4,
-                                  borderLeft: "2px solid var(--status-info)",
-                                  paddingLeft: 8,
-                                }
-                              : undefined
+                          className={
+                            isStepBanner
+                              ? "pl-log-line pl-log-line--step"
+                              : matchesActiveStep
+                                ? "pl-log-line pl-log-line--under-step"
+                                : "pl-log-line"
                           }
                         >
                           <span className="text-muted mono tabular pl-shrink-0 pl-text-xs">
@@ -791,18 +983,8 @@ export function LiveLogViewer({
                               {showSeparateLevel && (
                                 <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
                               )}
-                              {evt.step && evt.kind !== "step" && (
-                                <span
-                                  className="text-muted mono"
-                                  style={{
-                                    fontSize: "var(--text-2xs)",
-                                    padding: "0 5px",
-                                    borderRadius: 4,
-                                    background: "var(--bg-subtle)",
-                                  }}
-                                >
-                                  {evt.step}
-                                </span>
+                              {evt.step && !isStepBanner && !matchesActiveStep && (
+                                <span className="pl-log-step-tag text-muted mono">{evt.step}</span>
                               )}
                               {scriptSource && !hideRedundantScriptTag && (
                                 <Badge tone="info">{scriptSource.fullTag}</Badge>

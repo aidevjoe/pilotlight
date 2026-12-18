@@ -150,15 +150,9 @@ export const sdkZhCN = {
   "sdk.ctx.env.list.info": "返回同名全部已启用条目数组（含 id/name/value/remark/status）。",
   "sdk.ctx.env.markStatus.detail": "env.status · 回写凭据状态",
   "sdk.ctx.env.markStatus.info": '将凭据标记为 "active" | "expired" | "invalid" 并在面板告警。',
-  "sdk.ctx.env.markCurrent.detail": "env.status · 回写当前多账号凭据状态",
-  "sdk.ctx.env.markCurrent.info":
-    "在声明 manifest.accountEnv 的脚本中回写当前账号的状态，无需手动传 envId；未声明时静默跳过。",
   "sdk.ctx.env.set.detail": "env.write · 受控写回凭据值",
   "sdk.ctx.env.set.info":
-    "受控写回白名单（accountEnv/allowedEnv）内环境变量的新值并自动重置为 active；写入值立即加入脱敏表，dry-run 仅作用于内存不落盘。",
-  "sdk.ctx.env.setCurrent.detail": "env.write · 写回当前账号新凭据",
-  "sdk.ctx.env.setCurrent.info":
-    "在 accountEnv / 跨模态恢复场景下直接写回当前账号的新凭据值并重置状态为 active，无需手动传 envId。",
+    "受控写回白名单（manifest.envAllowlist）内环境变量的新值并自动重置为 active；写入值立即加入脱敏表，dry-run 仅作用于内存不落盘。",
   "sdk.ctx.log.info.detail": "(message, meta?) => void",
   "sdk.ctx.log.info.info": "写入普通运行日志，可选附带结构化 meta。",
   "sdk.ctx.log.debug.detail": "(message, meta?) => void",
@@ -239,12 +233,9 @@ export const sdkZhCN = {
   "sdk.ctx.run.pilotVersion.detail": "string · 宿主 Pilotlight 版本号",
   "sdk.ctx.run.pilotVersion.info":
     "当前宿主的 Pilotlight SemVer 版本号，用于运行期能力探测与版本兼容判断。",
-  "sdk.ctx.run.account.detail": "ScriptRunAccountInfo | undefined · 当前账号信息",
-  "sdk.ctx.run.account.info":
-    "声明 manifest.accountEnv 后自动注入当前账号元数据（envId、envName、remark、tags）。",
   "sdk.ctx.run.setOutput.detail": "(data: Record<string, unknown>) => void · 写入结构化产出",
   "sdk.ctx.run.setOutput.info":
-    "增量合并本次运行的结构化产出（上限 64 KB，自动脱敏），展示在历史卡片、多账号汇总表并可供通知模板 {{output.xxx}} 引用。",
+    "增量合并本次运行的结构化产出（上限 64 KB，自动脱敏），展示在历史卡片并可供通知模板 {{output.xxx}} 引用。",
   "sdk.ctx.run.saveArtifact.detail":
     "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · 保存运行附件",
   "sdk.ctx.run.saveArtifact.info":

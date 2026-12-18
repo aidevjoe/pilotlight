@@ -25,6 +25,7 @@ import {
   ActionDivider,
   Badge,
   Button,
+  Checkbox,
   ConfirmDialog,
   EmptyState,
   EntityActionBar,
@@ -898,9 +899,7 @@ export function EnvVarsPage() {
       >
         {showSelection && (
           <td className="pl-env-check-cell">
-            <input
-              type="checkbox"
-              className="pl-env-checkbox"
+            <Checkbox
               checked={isSelected}
               aria-label={t("env.batch.selectRowAria", { name: item.name })}
               onChange={() => toggleSelectId(item.id)}
@@ -1093,9 +1092,7 @@ export function EnvVarsPage() {
         <div className="pl-env-card-head pl-disabled-dim">
           <div className="pl-env-card-head-left">
             {showSelection && (
-              <input
-                type="checkbox"
-                className="pl-env-checkbox"
+              <Checkbox
                 checked={isSelected}
                 aria-label={t("env.batch.selectRowAria", { name: item.name })}
                 onChange={() => toggleSelectId(item.id)}
@@ -1459,13 +1456,9 @@ export function EnvVarsPage() {
                   <tr>
                     {showSelection && (
                       <th className="pl-env-check-cell">
-                        <input
-                          type="checkbox"
-                          className="pl-env-checkbox"
+                        <Checkbox
                           checked={allVisibleSelected}
-                          ref={(el) => {
-                            if (el) el.indeterminate = someVisibleSelected;
-                          }}
+                          indeterminate={someVisibleSelected}
                           aria-label={t("env.batch.selectAllAria")}
                           onChange={(e) => toggleSelectMany(visibleIds, e.target.checked)}
                         />
@@ -1522,13 +1515,9 @@ export function EnvVarsPage() {
                       <tr className="pl-env-group-row">
                         {showSelection && (
                           <td className="pl-env-check-cell">
-                            <input
-                              type="checkbox"
-                              className="pl-env-checkbox"
+                            <Checkbox
                               checked={groupAllSelected}
-                              ref={(el) => {
-                                if (el) el.indeterminate = groupSomeSelected;
-                              }}
+                              indeterminate={groupSomeSelected}
                               aria-label={t("env.batch.selectGroupAria", { name: groupLabel })}
                               onChange={(e) => toggleSelectMany(groupIds, e.target.checked)}
                             />
@@ -1607,14 +1596,11 @@ export function EnvVarsPage() {
             <div className="pl-env-mobile">
               {showSelection && (
                 <div className="pl-env-mobile-select-bar">
-                  <label className="pl-env-mobile-select-all">
-                    <input
-                      type="checkbox"
-                      className="pl-env-checkbox"
+                  <label htmlFor="pl-env-mobile-select-all" className="pl-env-mobile-select-all">
+                    <Checkbox
+                      id="pl-env-mobile-select-all"
                       checked={allVisibleSelected}
-                      ref={(el) => {
-                        if (el) el.indeterminate = someVisibleSelected;
-                      }}
+                      indeterminate={someVisibleSelected}
                       aria-label={t("env.batch.selectAllAria")}
                       onChange={(e) => toggleSelectMany(visibleIds, e.target.checked)}
                     />
@@ -1651,13 +1637,9 @@ export function EnvVarsPage() {
                     <div className="pl-env-mobile-group-head">
                       <div className="pl-env-mobile-group-main">
                         {showSelection && (
-                          <input
-                            type="checkbox"
-                            className="pl-env-checkbox"
+                          <Checkbox
                             checked={groupAllSelected}
-                            ref={(el) => {
-                              if (el) el.indeterminate = groupSomeSelected;
-                            }}
+                            indeterminate={groupSomeSelected}
                             aria-label={t("env.batch.selectGroupAria", { name: groupLabel })}
                             onChange={(e) => toggleSelectMany(groupIds, e.target.checked)}
                           />

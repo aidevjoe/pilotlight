@@ -242,16 +242,6 @@ export interface RunSummaryItem {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
-  /** 多账号扇出批次 ID。 */
-  batchId?: string;
-  /** 多账号扇出账号元数据与结果归类。 */
-  account?: {
-    envId: string;
-    envName: string;
-    remark?: string;
-    tags?: string[];
-    accountOutcome?: "success" | "expired" | "blocked" | "failed";
-  };
   summary: Record<string, unknown> & {
     completedCount?: number;
     failedCount?: number;
@@ -289,18 +279,6 @@ export interface RunHealthFailingScript {
   lastRunId: string;
 }
 
-export interface RunHealthFailedBatch {
-  batchId: string;
-  label: string;
-  startedAt: number;
-  totalAccounts: number;
-  successCount: number;
-  expiredCount: number;
-  blockedCount: number;
-  failedCount: number;
-  retryableCount: number;
-}
-
 export interface RunHealthAbnormalEnv {
   id: string;
   name: string;
@@ -323,11 +301,9 @@ export interface RunHealthReport {
     avgDurationMs: number;
     p95DurationMs: number;
     abnormalEnvCount: number;
-    failedBatchCount: number;
   };
   dailyTrend: RunHealthDailyPoint[];
   failingScripts: RunHealthFailingScript[];
-  failedBatches: RunHealthFailedBatch[];
   abnormalEnvs: RunHealthAbnormalEnv[];
 }
 
@@ -404,10 +380,6 @@ export interface ActiveRunItem {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
-  /** 多账号扇出批次 ID。 */
-  batchId?: string;
-  /** 多账号扇出批次内的总账号数。 */
-  batchSize?: number;
 }
 
 export interface QueuedRunItem {
@@ -700,35 +672,14 @@ export interface ScriptKvEntryItem {
   expired: boolean;
 }
 
-export interface ScriptKvScopeItem {
-  scopeId: string;
-  scopeType: "shared" | "account";
-  namespace: string;
-  label?: string;
-  envName?: string;
-  envRemark?: string;
-  orphaned?: boolean;
-  entryCount: number;
-  totalBytes: number;
-  entries: ScriptKvEntryItem[];
-}
-
-export interface ScriptKvAvailableAccount {
-  envId: string;
-  envName: string;
-  remark: string;
-  enabled: boolean;
-}
-
 export interface ScriptKvInspectorPayload {
   scriptId: string;
   scriptName: string;
-  accountEnv?: string;
+  namespace: string;
   totalEntries: number;
   totalBytes: number;
   expiredCount: number;
-  scopes: ScriptKvScopeItem[];
-  availableAccounts: ScriptKvAvailableAccount[];
+  entries: ScriptKvEntryItem[];
 }
 
 export interface DirectoryDiskUsageItem {

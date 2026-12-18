@@ -166,6 +166,7 @@ export const monitorEnUS = {
   "logs.unpositionedOnly": "Text only (no coordinates)",
   "logs.plainTextBadge": "Plain text",
   "logs.scrollToLatest": "Jump to latest",
+  "logs.collapsedRepeatAria": "Toggle {count} repeated debug logs",
 
   // RunMonitorDock
   "monitor.stepStatus.running": "Running",
@@ -261,8 +262,6 @@ export const monitorEnUS = {
   "history.artifactsTitle": "Run Artifacts ({count})",
   "history.artifactPreviewBtn": "Preview",
   "history.artifactDownloadBtn": "Download",
-  "history.batchColAccount": "Account",
-  "history.batchOutputTotal": "Total",
   "history.approvalsTitle": "Approvals ({count})",
   "history.approvalsPendingBadge": "{count} pending",
   "history.approvalsTriggeredByBadge": "Triggered by this approval",

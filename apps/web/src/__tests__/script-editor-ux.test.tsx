@@ -85,10 +85,8 @@ function makeBaseProps(overrides?: Partial<ScriptEditorModalProps>): ScriptEdito
     onPlatformsChange: vi.fn(),
     permissions: ["device.read"],
     onPermissionsChange: vi.fn(),
-    accountEnv: "",
-    onAccountEnvChange: vi.fn(),
-    allowedEnvText: "",
-    onAllowedEnvTextChange: vi.fn(),
+    envText: "",
+    onEnvTextChange: vi.fn(),
     permissionOptions: [],
     paramsJson: "",
     onParamsJsonChange: vi.fn(),
@@ -424,7 +422,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
       items: [{ name: "MY_COOKIE" }, { name: "API_TOKEN" }],
     } as never);
     const onPermissionsChange = vi.fn();
-    const onAllowedEnvTextChange = vi.fn();
+    const onEnvTextChange = vi.fn();
 
     await act(async () => {
       root.render(
@@ -434,10 +432,8 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
             permissions={["env.read"]}
             detectedPermissions={["http.outbound", "env.read"]}
             onPermissionsChange={onPermissionsChange}
-            accountEnv="MY_COOKIE"
-            onAccountEnvChange={vi.fn()}
-            allowedEnvText=""
-            onAllowedEnvTextChange={onAllowedEnvTextChange}
+            envText=""
+            onEnvTextChange={onEnvTextChange}
             permissionOptions={[
               {
                 id: "http.outbound",
@@ -470,7 +466,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
     expect(onPermissionsChange).toHaveBeenCalledWith(["env.read", "http.outbound"]);
 
-    // Env quick-pick chip toggles API_TOKEN into allowedEnvText
+    // Env quick-pick chip toggles API_TOKEN into envText
     const apiTokenChip = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-editor-env-chip"),
     ).find((b) => b.textContent?.includes("API_TOKEN"));
@@ -478,7 +474,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     await act(async () => {
       apiTokenChip?.click();
     });
-    expect(onAllowedEnvTextChange).toHaveBeenCalledWith("API_TOKEN");
+    expect(onEnvTextChange).toHaveBeenCalledWith("API_TOKEN");
 
     listEnvSpy.mockRestore();
   });

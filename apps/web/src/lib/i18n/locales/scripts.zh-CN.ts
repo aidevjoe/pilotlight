@@ -239,7 +239,6 @@ export const scriptsZhCN = {
   "scripts.editor.permSyncAddMissing": "一键补齐 (+{count})",
   "scripts.editor.permSyncExact": "按源码同步",
   "scripts.editor.envQuickPickLabel": "从已有环境变量快捷点选：",
-  "scripts.editor.envQuickPickAccountHint": "已通过 accountEnv 自动纳入白名单",
   "scripts.editor.envQuickPickAdd": "加入允许列表",
   "scripts.editor.envQuickPickRemove": "移出允许列表",
   "scripts.editor.permDeviceOnlyGroupTitle": "仅设备可用权限 ({count})",
@@ -250,13 +249,8 @@ export const scriptsZhCN = {
     "勾选 env.read / env.status / env.write 后必须至少声明一个允许访问的变量名，防止脚本越权读写其他凭据。",
   "scripts.editor.envAllowlistRequiredWarn":
     "当前未填写任何允许访问的环境变量名，保存前请至少填写一项（或取消勾选 env.* 权限）。",
-  "scripts.editor.fieldAccountEnv": "自动多账号变量名（accountEnv，可选）",
-  "scripts.editor.fieldAccountEnvPlaceholder":
-    "例如 MY_APP_COOKIE（填写后自动按多账号并发隔离运行）",
-  "scripts.editor.fieldAllowedEnv": "额外允许读取的变量名（allowedEnv，逗号分隔）",
-  "scripts.editor.fieldAllowedEnvPlaceholder":
-    "例如 MONITOR_URL, API_TOKEN（accountEnv 会自动计入白名单）",
-  "scripts.detail.accountEnvTag": "多账号",
+  "scripts.editor.fieldEnv": "环境变量白名单（envAllowlist，逗号分隔）",
+  "scripts.editor.fieldEnvPlaceholder": "例如 MONITOR_URL, API_TOKEN",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "运行参数定义编辑器",
@@ -308,8 +302,7 @@ export const scriptsZhCN = {
   "scripts.perm.envStatus.label": "回写凭据健康状态",
   "scripts.perm.envStatus.desc": "通过 ctx.env.markStatus 标记账号 Cookie 过期或失效",
   "scripts.perm.envWrite.label": "受控写回环境变量",
-  "scripts.perm.envWrite.desc":
-    "通过 ctx.env.set / setCurrent 向白名单内的环境变量回写刷新后的 Cookie 或 Token",
+  "scripts.perm.envWrite.desc": "通过 ctx.env.set 向白名单内的环境变量回写刷新后的 Cookie 或 Token",
   "scripts.perm.aiInvoke.label": "调用平台托管 AI",
   "scripts.perm.aiInvoke.desc":
     "通过 ctx.ai.ask / vision / locate 调用已配置的 OpenAI 兼容模型（受单次调用配额限制，敏感环境变量自动脱敏）",
@@ -540,7 +533,6 @@ export const scriptsZhCN = {
   "scripts.toast.noAvailableDevice": "无可用设备",
   "scripts.toast.queuedOne": "已加入队列「{name}」",
   "scripts.toast.startedOne": "已启动「{name}」",
-  "scripts.toast.startedAccountBatch": "已启动多账号批次「{name}」（共 {count} 个账号）",
   "scripts.toast.startedMulti": "已在 {count} 台设备启动「{name}」",
   "scripts.toast.queuedMulti": "已在 {count} 台设备加入队列「{name}」",
   "scripts.toast.mixedMulti": "「{name}」：{started} 台已启动，{queued} 台已加入队列",
@@ -652,7 +644,6 @@ export const scriptsZhCN = {
   "scripts.httpImport.placeholderSuccessKeywords": '例如："code":0, 签到成功, 已签到',
   "scripts.httpImport.hintSuccessKeywords":
     "最终步骤响应体需命中至少一个关键字才视为成功（多个用逗号分隔）",
-  "scripts.httpImport.useAccountEnv": "使用多账号模式（accountEnv + 401/403 自动标记过期）",
   "scripts.httpImport.saveExtractedEnv": "同时将提取的凭据保存为环境变量（脱敏预览：{masked}）",
   "scripts.httpImport.saveExtractedEnvGeneric": "同时将当前所选请求提取的凭据保存为环境变量",
   "scripts.httpImport.saveExtractedEnvHint":
@@ -669,21 +660,16 @@ export const scriptsZhCN = {
 
   // ScriptDetailDrawer — KV Inspector
   "scripts.detail.kvTitle": "脚本私有存储 (KV)",
-  "scripts.detail.kvHint": "按账号分组查看、编辑或清空 ctx.store 持久化游标、状态与冷却记录。",
+  "scripts.detail.kvHint": "查看、编辑或清空当前脚本的 ctx.store 持久化游标、状态与冷却记录。",
   "scripts.detail.kvOpenBtn": "打开 KV 面板",
   "scripts.kv.title": "KV 存储 · {name}",
-  "scripts.kv.subtitle": "按共享 / 多账号命名空间查看与编辑持久化键值",
+  "scripts.kv.subtitle": "查看与编辑当前脚本的持久化键值",
   "scripts.kv.statKeys": "总键数",
-  "scripts.kv.statScopes": "作用域",
   "scripts.kv.statSize": "占用体积",
   "scripts.kv.statExpired": "已过期",
-  "scripts.kv.searchPlaceholder": "搜索 Key、账号名称或值内容…",
-  "scripts.kv.filterAll": "全部作用域",
-  "scripts.kv.scopeShared": "共享空间 (全局)",
-  "scripts.kv.scopeAccountBadge": "账号隔离",
-  "scripts.kv.scopeOrphanedBadge": "账号已删除",
+  "scripts.kv.searchPlaceholder": "搜索 Key 或值内容…",
   "scripts.kv.addKeyBtn": "添加",
-  "scripts.kv.clearScopeBtn": "清空此组",
+  "scripts.kv.clearAllBtn": "清空全部",
   "scripts.kv.emptyTitle": "暂无 KV 数据",
   "scripts.kv.emptyDetail":
     "脚本通过 ctx.store.set() 写入状态或冷却记录后会显示在这里，也可点击右上角「添加」手动写入。",
@@ -695,7 +681,6 @@ export const scriptsZhCN = {
   "scripts.kv.deleteBtn": "删除",
   "scripts.kv.modalAddTitle": "新增 KV 键值",
   "scripts.kv.modalEditTitle": "编辑 KV 键值",
-  "scripts.kv.fieldScope": "所属作用域",
   "scripts.kv.fieldKey": "键名 (Key)",
   "scripts.kv.fieldKeyPlaceholder": "例如：lastCursor 或 cooldown_until",
   "scripts.kv.fieldValueMode": "值格式",
@@ -714,11 +699,11 @@ export const scriptsZhCN = {
   "scripts.kv.toastSaved": "已保存键值「{key}」",
   "scripts.kv.toastSaveFailed": "保存 KV 键值失败",
   "scripts.kv.toastDeleted": "已删除键值「{key}」",
-  "scripts.kv.toastClearedScope": "已清空该作用域（删除 {count} 条）",
+  "scripts.kv.toastClearedAll": "已清空 KV 存储（删除 {count} 条）",
   "scripts.kv.toastDeleteFailed": "删除 KV 失败",
   "scripts.kv.toastLoadFailed": "加载 KV 存储失败",
   "scripts.kv.confirmDeleteKeyTitle": "删除键值「{key}」？",
   "scripts.kv.confirmDeleteKeyMsg": "删除后脚本下次运行将读取不到该键，操作不可撤销。",
-  "scripts.kv.confirmClearScopeTitle": "清空作用域「{scope}」？",
-  "scripts.kv.confirmClearScopeMsg": "将删除该分组下的全部 {count} 条键值，操作不可撤销。",
+  "scripts.kv.confirmClearAllTitle": "清空全部 KV 键值？",
+  "scripts.kv.confirmClearAllMsg": "将删除该脚本下的全部 {count} 条键值，操作不可撤销。",
 } as const satisfies Record<keyof typeof scriptsEnUS, string>;

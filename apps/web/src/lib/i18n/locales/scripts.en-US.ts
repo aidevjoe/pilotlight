@@ -245,9 +245,8 @@ export const scriptsEnUS = {
   "scripts.editor.permSyncAddMissing": "Add Missing (+{count})",
   "scripts.editor.permSyncExact": "Match Source",
   "scripts.editor.envQuickPickLabel": "Quick-pick from existing env vars:",
-  "scripts.editor.envQuickPickAccountHint": "Included automatically via accountEnv",
-  "scripts.editor.envQuickPickAdd": "Add to allowedEnv",
-  "scripts.editor.envQuickPickRemove": "Remove from allowedEnv",
+  "scripts.editor.envQuickPickAdd": "Add to envAllowlist",
+  "scripts.editor.envQuickPickRemove": "Remove from envAllowlist",
   "scripts.editor.permDeviceOnlyGroupTitle": "Device-only permissions ({count})",
   "scripts.editor.permDeviceOnlyGroupSubtitle":
     "This script targets Headless execution and does not need device permissions",
@@ -256,12 +255,8 @@ export const scriptsEnUS = {
     "Scripts requesting env.read, env.status, or env.write must declare at least one allowed env var name to prevent unauthorized secret access.",
   "scripts.editor.envAllowlistRequiredWarn":
     "No allowed env var is configured yet. Add at least one variable name before saving (or uncheck env.* permissions).",
-  "scripts.editor.fieldAccountEnv": "Multi-Account Env Var (accountEnv, optional)",
-  "scripts.editor.fieldAccountEnvPlaceholder": "e.g. MY_APP_COOKIE (auto-isolated per account)",
-  "scripts.editor.fieldAllowedEnv": "Additional Allowed Env Vars (allowedEnv, comma-separated)",
-  "scripts.editor.fieldAllowedEnvPlaceholder":
-    "e.g. MONITOR_URL, API_TOKEN (accountEnv is auto-included)",
-  "scripts.detail.accountEnvTag": "Multi-account",
+  "scripts.editor.fieldEnv": "Env Var Allowlist (envAllowlist, comma-separated)",
+  "scripts.editor.fieldEnvPlaceholder": "e.g. MONITOR_URL, API_TOKEN",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "Run parameters definition editor",
@@ -316,7 +311,7 @@ export const scriptsEnUS = {
   "scripts.perm.envStatus.desc": "Mark credentials as expired or invalid via ctx.env.markStatus",
   "scripts.perm.envWrite.label": "Write Env Vars",
   "scripts.perm.envWrite.desc":
-    "Write refreshed cookies or tokens back to allowlisted env vars via ctx.env.set / setCurrent",
+    "Write refreshed cookies or tokens back to allowlisted env vars via ctx.env.set",
   "scripts.perm.aiInvoke.label": "Invoke Platform AI",
   "scripts.perm.aiInvoke.desc":
     "Call configured OpenAI-compatible models via ctx.ai.ask / vision / locate (per-run quota enforced, env secrets auto-redacted)",
@@ -560,7 +555,6 @@ export const scriptsEnUS = {
   "scripts.toast.noAvailableDevice": "No available device",
   "scripts.toast.queuedOne": 'Queued "{name}"',
   "scripts.toast.startedOne": 'Started "{name}"',
-  "scripts.toast.startedAccountBatch": 'Started multi-account batch "{name}" ({count} accounts)',
   "scripts.toast.startedMulti": 'Started "{name}" on {count} devices',
   "scripts.toast.queuedMulti": 'Queued "{name}" on {count} devices',
   "scripts.toast.mixedMulti": '"{name}": started on {started}, queued on {queued}',
@@ -675,8 +669,6 @@ export const scriptsEnUS = {
   "scripts.httpImport.placeholderSuccessKeywords": 'e.g. "code":0, success, checked in',
   "scripts.httpImport.hintSuccessKeywords":
     "Final step response must match at least one keyword to pass (comma-separated)",
-  "scripts.httpImport.useAccountEnv":
-    "Use multi-account mode (accountEnv + auto markCurrent on 401/403)",
   "scripts.httpImport.saveExtractedEnv":
     "Also save extracted credential as an env var (preview: {masked})",
   "scripts.httpImport.saveExtractedEnvGeneric":
@@ -700,24 +692,19 @@ export const scriptsEnUS = {
   // ScriptDetailDrawer — KV Inspector
   "scripts.detail.kvTitle": "Private KV Storage",
   "scripts.detail.kvHint":
-    "Inspect, edit, or clear persisted ctx.store cursors, state, and cooldown entries grouped by account.",
+    "Inspect, edit, or clear persisted ctx.store cursors, state, and cooldown entries for this script.",
   "scripts.detail.kvOpenBtn": "Open KV Inspector",
   "scripts.kv.title": "KV Storage · {name}",
-  "scripts.kv.subtitle": "Inspect and edit persisted keys across shared and per-account scopes",
+  "scripts.kv.subtitle": "Inspect and edit persisted keys for this script",
   "scripts.kv.statKeys": "Total Keys",
-  "scripts.kv.statScopes": "Scopes",
   "scripts.kv.statSize": "Size",
   "scripts.kv.statExpired": "Expired",
-  "scripts.kv.searchPlaceholder": "Filter by key, account label, or value…",
-  "scripts.kv.filterAll": "All Scopes",
-  "scripts.kv.scopeShared": "Shared (Global)",
-  "scripts.kv.scopeAccountBadge": "Account",
-  "scripts.kv.scopeOrphanedBadge": "Account Removed",
+  "scripts.kv.searchPlaceholder": "Filter by key or value…",
   "scripts.kv.addKeyBtn": "Add",
-  "scripts.kv.clearScopeBtn": "Clear Scope",
+  "scripts.kv.clearAllBtn": "Clear All",
   "scripts.kv.emptyTitle": "No KV entries yet",
   "scripts.kv.emptyDetail":
-    'Keys written via ctx.store.set() appear here grouped by account, or click "Add" above to create one manually.',
+    'Keys written via ctx.store.set() appear here, or click "Add" above to create one manually.',
   "scripts.kv.emptyFiltered": "No matching KV entries",
   "scripts.kv.expiredBadge": "Expired",
   "scripts.kv.ttlRemaining": "{time} left",
@@ -726,7 +713,6 @@ export const scriptsEnUS = {
   "scripts.kv.deleteBtn": "Delete",
   "scripts.kv.modalAddTitle": "Add KV Entry",
   "scripts.kv.modalEditTitle": "Edit KV Entry",
-  "scripts.kv.fieldScope": "Scope",
   "scripts.kv.fieldKey": "Key",
   "scripts.kv.fieldKeyPlaceholder": "e.g. lastCursor or cooldown_until",
   "scripts.kv.fieldValueMode": "Value Format",
@@ -746,13 +732,13 @@ export const scriptsEnUS = {
   "scripts.kv.toastSaved": 'Saved KV entry "{key}"',
   "scripts.kv.toastSaveFailed": "Failed to save KV entry",
   "scripts.kv.toastDeleted": 'Deleted KV entry "{key}"',
-  "scripts.kv.toastClearedScope": "Cleared scope ({count} entry/entries removed)",
+  "scripts.kv.toastClearedAll": "Cleared KV storage ({count} entry/entries removed)",
   "scripts.kv.toastDeleteFailed": "Failed to delete KV entry",
   "scripts.kv.toastLoadFailed": "Failed to load KV storage",
   "scripts.kv.confirmDeleteKeyTitle": 'Delete key "{key}"?',
   "scripts.kv.confirmDeleteKeyMsg":
     "This key will be permanently removed from script storage. This cannot be undone.",
-  "scripts.kv.confirmClearScopeTitle": 'Clear scope "{scope}"?',
-  "scripts.kv.confirmClearScopeMsg":
-    "This will permanently delete all {count} key(s) in this scope.",
+  "scripts.kv.confirmClearAllTitle": "Clear all KV entries?",
+  "scripts.kv.confirmClearAllMsg":
+    "This will permanently delete all {count} key(s) for this script.",
 } as const;

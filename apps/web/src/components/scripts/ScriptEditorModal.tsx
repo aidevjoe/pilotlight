@@ -150,10 +150,8 @@ export interface ScriptEditorModalProps {
   onPlatformsChange: (next: ScriptPlatformItem[]) => void;
   permissions: string[];
   onPermissionsChange: (next: string[]) => void;
-  accountEnv: string;
-  onAccountEnvChange: (v: string) => void;
-  allowedEnvText: string;
-  onAllowedEnvTextChange: (v: string) => void;
+  envText: string;
+  onEnvTextChange: (v: string) => void;
   permissionOptions: ReadonlyArray<PermissionOptionItem>;
   paramsJson: string;
   onParamsJsonChange: (v: string) => void;
@@ -221,10 +219,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onPlatformsChange,
     permissions,
     onPermissionsChange,
-    accountEnv,
-    onAccountEnvChange,
-    allowedEnvText,
-    onAllowedEnvTextChange,
+    envText,
+    onEnvTextChange,
     permissionOptions,
     paramsJson,
     onParamsJsonChange,
@@ -509,8 +505,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         defaultInQueue,
         platforms,
         permissions,
-        accountEnv,
-        allowedEnvText,
+        envText,
         paramsJson,
       }),
     [
@@ -533,8 +528,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       defaultInQueue,
       platforms,
       permissions,
-      accountEnv,
-      allowedEnvText,
+      envText,
       paramsJson,
     ],
   );
@@ -815,9 +809,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       onClearEditorError?.();
       setEvalRunning(true);
       setConsoleOpen(true);
-      const parsedAllowedEnv = Array.from(
+      const parsedEnv = Array.from(
         new Set(
-          allowedEnvText
+          envText
             .split(/[\s,，;；]+/)
             .map((v) => v.trim())
             .filter(Boolean),
@@ -826,8 +820,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       const basePayload = {
         scriptId: editingExisting && scriptId ? scriptId : undefined,
         permissions,
-        ...(accountEnv.trim() ? { accountEnv: accountEnv.trim() } : {}),
-        ...(parsedAllowedEnv.length > 0 ? { allowedEnv: parsedAllowedEnv } : {}),
+        ...(parsedEnv.length > 0 ? { envAllowlist: parsedEnv } : {}),
         dryRun: evalDryRun,
         params: parsedParams,
       };
@@ -920,9 +913,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       }
     },
     [
-      accountEnv,
       activeFileLang,
-      allowedEnvText,
+      envText,
       debugDevice,
       draftParams,
       editingExisting,
@@ -1595,10 +1587,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 permissions={permissions}
                 detectedPermissions={detectedPermissions}
                 onPermissionsChange={onPermissionsChange}
-                accountEnv={accountEnv}
-                onAccountEnvChange={onAccountEnvChange}
-                allowedEnvText={allowedEnvText}
-                onAllowedEnvTextChange={onAllowedEnvTextChange}
+                envText={envText}
+                onEnvTextChange={onEnvTextChange}
                 permissionOptions={permissionOptions}
               />
             </div>

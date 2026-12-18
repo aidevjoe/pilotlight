@@ -192,7 +192,6 @@ export interface ScriptEntryItem {
   taskKinds?: ScriptTaskKindItem[];
   params?: ScriptParamsSchema;
   savedParams?: Record<string, unknown>;
-  accountEnv?: string;
   enabled: boolean;
 }
 
@@ -205,7 +204,6 @@ export type ScriptEnvSlotStatus = "matched" | "bound" | "missing" | "broken";
 
 export interface ScriptEnvSlotItem {
   slotName: string;
-  isAccountEnv: boolean;
   status: ScriptEnvSlotStatus;
   targetName: string;
   targetEnvId?: string;
@@ -219,8 +217,7 @@ export interface ScriptListItem extends ScriptRecord {
   authorUrl?: string;
   repository?: string;
   description?: string;
-  accountEnv?: string;
-  allowedEnv?: string[];
+  envAllowlist?: string[];
   envBindings?: Record<string, ScriptEnvBindingItem>;
   envSlots?: ScriptEnvSlotItem[];
   targetApp?: ScriptTargetAppItem;
@@ -323,8 +320,7 @@ export interface HttpImportGeneratedDraft {
     entry: string;
     platforms?: ScriptPlatformItem[];
     permissions: string[];
-    accountEnv?: string;
-    allowedEnv?: string[];
+    envAllowlist?: string[];
     triggerMode?: ScriptTriggerModeItem;
     description?: string;
     timeoutMs?: number;
@@ -385,8 +381,7 @@ export interface MarketSearchHitItem {
     entriesCount?: number;
     triggerMode?: ScriptTriggerModeItem;
     platforms?: ScriptPlatformItem[];
-    accountEnv?: string;
-    allowedEnv?: string[];
+    envAllowlist?: string[];
   };
   audit: {
     riskLevel: "low" | "medium" | "high";
@@ -966,15 +961,6 @@ export const api = {
     request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
       method: "DELETE",
     }),
-  retryFailedFanOutBatch: (batchId: string) =>
-    request<{
-      batchId: string;
-      envName: string;
-      totalAccounts: number;
-      items: Array<{ runId: string }>;
-    }>(`/api/runs/batches/${encodeURIComponent(batchId)}/retry-failed`, {
-      method: "POST",
-    }),
   getRunHealth: (days: 7 | 14 | 30 = 7) =>
     request<RunHealthReport>(`/api/runs/health?days=${days}`),
   batchSchedules: (ids: string[], action: "enable" | "disable" | "delete") =>
@@ -1059,8 +1045,7 @@ export const api = {
     defaultInQueue?: boolean;
     platforms?: ScriptPlatformItem[];
     taskKinds?: ScriptTaskKindItem[];
-    accountEnv?: string;
-    allowedEnv?: string[];
+    envAllowlist?: string[];
     params?: ScriptParamsSchema;
     enabled?: boolean;
   }) =>
@@ -1112,7 +1097,6 @@ export const api = {
     name?: string;
     description?: string;
     envName?: string;
-    useAccountEnv?: boolean;
     impersonate?: HttpImportImpersonateProfile | false;
     saveExtractedEnv?: boolean;
     envRemark?: string;
@@ -1208,21 +1192,17 @@ export const api = {
     ),
   getScriptKv: (scriptId: string) =>
     request<ScriptKvInspectorPayload>(`/api/scripts/${encodeURIComponent(scriptId)}/kv`),
-  setScriptKv: (
-    scriptId: string,
-    input: { scope?: string; key: string; value: unknown; ttlSec?: number | null },
-  ) =>
-    request<{ ok: boolean; scriptId: string; scope: string; namespace: string; key: string }>(
+  setScriptKv: (scriptId: string, input: { key: string; value: unknown; ttlSec?: number | null }) =>
+    request<{ ok: boolean; scriptId: string; namespace: string; key: string }>(
       `/api/scripts/${encodeURIComponent(scriptId)}/kv`,
       {
         method: "PUT",
         body: JSON.stringify(input),
       },
     ),
-  deleteScriptKv: (scriptId: string, opts: { all?: boolean; scope?: string; key?: string }) => {
+  deleteScriptKv: (scriptId: string, opts: { all?: boolean; key?: string }) => {
     const q = new URLSearchParams();
     if (opts.all) q.set("all", "1");
-    if (opts.scope) q.set("scope", opts.scope);
     if (opts.key) q.set("key", opts.key);
     const qs = q.toString();
     return request<{ ok: boolean; scriptId: string; deleted: number }>(
@@ -1699,8 +1679,7 @@ export const api = {
       language?: "ts" | "js";
       scriptId?: string;
       permissions?: string[];
-      accountEnv?: string;
-      allowedEnv?: string[];
+      envAllowlist?: string[];
       timeoutMs?: number;
       dryRun?: boolean;
       params?: Record<string, unknown>;
@@ -1721,8 +1700,7 @@ export const api = {
       language?: "ts" | "js";
       scriptId?: string;
       permissions?: string[];
-      accountEnv?: string;
-      allowedEnv?: string[];
+      envAllowlist?: string[];
       timeoutMs?: number;
       dryRun?: boolean;
       params?: Record<string, unknown>;

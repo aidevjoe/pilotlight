@@ -165,6 +165,7 @@ export const monitorZhCN = {
   "logs.unpositionedOnly": "仅文本（无坐标）",
   "logs.plainTextBadge": "纯文本",
   "logs.scrollToLatest": "回到底部最新",
+  "logs.collapsedRepeatAria": "展开或收起 {count} 条重复调试日志",
 
   // 实时监视舱 (RunMonitorDock)
   "monitor.stepStatus.running": "运行中",
@@ -257,8 +258,6 @@ export const monitorZhCN = {
   "history.artifactsTitle": "运行附件 ({count})",
   "history.artifactPreviewBtn": "预览",
   "history.artifactDownloadBtn": "下载",
-  "history.batchColAccount": "账号",
-  "history.batchOutputTotal": "数值合计",
   "history.approvalsTitle": "关联审批 ({count})",
   "history.approvalsPendingBadge": "{count} 待处理",
   "history.approvalsTriggeredByBadge": "由此审批触发",

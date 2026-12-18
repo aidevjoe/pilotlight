@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
   EmptyState,
   ErrorState,
@@ -137,7 +138,6 @@ export function SchedulesPage() {
               appLabel,
               platforms: entry.platforms ?? sc.platforms,
               taskKinds: entry.taskKinds ?? sc.taskKinds,
-              accountEnv: entry.accountEnv ?? sc.accountEnv,
             });
           }
         }
@@ -152,7 +152,6 @@ export function SchedulesPage() {
           appLabel,
           platforms: sc.platforms,
           taskKinds: sc.taskKinds,
-          accountEnv: sc.accountEnv,
         });
       }
     }
@@ -562,14 +561,14 @@ export function SchedulesPage() {
 
               {showSelection && selectedIds.size === 0 && (
                 <div className="pl-schedule-select-row">
-                  <label className="pl-row pl-gap-2 pl-text-xs muted pl-pointer">
-                    <input
-                      type="checkbox"
-                      className="pl-env-checkbox"
+                  <label
+                    htmlFor="pl-schedule-select-all"
+                    className="pl-row pl-gap-2 pl-text-xs muted pl-pointer"
+                  >
+                    <Checkbox
+                      id="pl-schedule-select-all"
                       checked={allFilteredSelected}
-                      ref={(el) => {
-                        if (el) el.indeterminate = someFilteredSelected;
-                      }}
+                      indeterminate={someFilteredSelected}
                       onChange={toggleSelectAllFiltered}
                     />
                     <span>{t("schedules.selectAll")}</span>
@@ -579,14 +578,14 @@ export function SchedulesPage() {
 
               {selectedIds.size > 0 && (
                 <section className="pl-env-batch-bar">
-                  <label className="pl-row pl-gap-2 pl-pointer">
-                    <input
-                      type="checkbox"
-                      className="pl-env-checkbox"
+                  <label
+                    htmlFor="pl-schedule-batch-select-all"
+                    className="pl-row pl-gap-2 pl-pointer"
+                  >
+                    <Checkbox
+                      id="pl-schedule-batch-select-all"
                       checked={allFilteredSelected}
-                      ref={(el) => {
-                        if (el) el.indeterminate = someFilteredSelected;
-                      }}
+                      indeterminate={someFilteredSelected}
                       onChange={toggleSelectAllFiltered}
                     />
                     <Layers size={14} />
@@ -646,9 +645,6 @@ export function SchedulesPage() {
                 />
               ) : (
                 filteredWindows.map((w) => {
-                  const accountEnv = w.steps
-                    .map((stepId) => targetOptionMap.get(stepId)?.accountEnv)
-                    .find(Boolean);
                   return (
                     <ScheduleWindowCard
                       key={w.id}
@@ -657,7 +653,6 @@ export function SchedulesPage() {
                       deviceNameMap={deviceNameMap}
                       targetOptionMap={targetOptionMap}
                       targetLabelMap={targetLabelMap}
-                      accountEnv={accountEnv}
                       isTriggering={busyActionKey === `trigger:${w.id}`}
                       isHeadlessMode={isHeadlessMode}
                       selected={showSelection && selectedIds.has(w.id)}

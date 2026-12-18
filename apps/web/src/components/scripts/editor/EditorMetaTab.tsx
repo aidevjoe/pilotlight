@@ -98,7 +98,7 @@ export function EditorMetaTab({
   const { t } = useI18n();
   const defaultInQueueId = useId();
   const headlessContext = isHeadlessOnly || Boolean(isHeadlessMode);
-  const hasLegacyDevicePlatform = platforms.some((p) => p !== "headless");
+  const hasDevicePlatform = platforms.some((p) => p !== "headless");
   const scriptIdRef = useRef<HTMLInputElement | null>(null);
   const versionRef = useRef<HTMLInputElement | null>(null);
   const minPilotVersionRef = useRef<HTMLInputElement | null>(null);
@@ -286,11 +286,11 @@ export function EditorMetaTab({
 
           <div className="pl-field">
             <span className="pl-label">
-              {isHeadlessMode && !hasLegacyDevicePlatform
+              {isHeadlessMode && !hasDevicePlatform
                 ? t("scripts.editor.fieldPlatformsHeadless")
                 : t("scripts.editor.fieldPlatforms")}
             </span>
-            {isHeadlessMode && !hasLegacyDevicePlatform ? (
+            {isHeadlessMode && !hasDevicePlatform ? (
               <div className="pl-row pl-gap-2 pl-flex-wrap">
                 <Badge tone="info">{formatPlatform("headless")}</Badge>
                 <span className="muted pl-text-xs">

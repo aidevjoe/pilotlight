@@ -856,7 +856,6 @@ export const settingsEnUS = {
   "settings.audit.act.approval.cancel": "Cancelled approval",
   "settings.audit.act.approval.clear": "Cleared approval history",
   "settings.audit.act.run.cancel": "Cancelled run",
-  "settings.audit.act.batch.retry_failed": "Retried failed batch runs",
   "settings.audit.act.runs.clear": "Cleared run history",
   "settings.audit.act.logs.clear": "Cleared run logs",
   "settings.audit.act.schedule.save": "Saved schedule",

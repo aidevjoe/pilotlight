@@ -26,11 +26,6 @@
   overflow-wrap: anywhere;
 }
 
-.pl-mobile-card--nested {
-  background: var(--bg-surface);
-  border-style: dashed;
-}
-
 .pl-mobile-card-head {
   display: flex;
   align-items: flex-start;

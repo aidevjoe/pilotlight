@@ -690,18 +690,11 @@ export function NotificationsPage() {
     }
   };
 
-  const updateDigestConfig = async (
-    patch: Partial<NotificationDigestConfig>,
-    options?: { clearLegacyChannels?: boolean },
-  ) => {
+  const updateDigestConfig = async (patch: Partial<NotificationDigestConfig>) => {
     const prevSaved = savedDigestConfigRef.current;
-    const effectivePatch: Partial<NotificationDigestConfig> =
-      options?.clearLegacyChannels && prevSaved.channelIds.length > 0
-        ? { ...patch, channelIds: [] }
-        : patch;
-    setDigestConfig((prev) => ({ ...prev, ...effectivePatch }));
+    setDigestConfig((prev) => ({ ...prev, ...patch }));
     try {
-      const res = await api.saveNotifyDigest(effectivePatch);
+      const res = await api.saveNotifyDigest(patch);
       setDigestConfig(res.config);
       savedDigestConfigRef.current = res.config;
       setDigestQueuedCount(res.queuedQuietCount);
@@ -723,7 +716,7 @@ export function NotificationsPage() {
     }
     dailyTimeTimerRef.current = window.setTimeout(() => {
       dailyTimeTimerRef.current = null;
-      void updateDigestConfig({ dailyTime: nextTime }, { clearLegacyChannels: true });
+      void updateDigestConfig({ dailyTime: nextTime });
     }, 400);
   };
 
@@ -1117,9 +1110,7 @@ export function NotificationsPage() {
                   <ToggleSwitch
                     checked={digestConfig.enabled}
                     ariaLabel={t("notify.digestEnableLabel")}
-                    onChange={(enabled) =>
-                      void updateDigestConfig({ enabled }, { clearLegacyChannels: true })
-                    }
+                    onChange={(enabled) => void updateDigestConfig({ enabled })}
                   />
                 </div>
               </div>
@@ -1147,10 +1138,7 @@ export function NotificationsPage() {
                       checked={digestConfig.includeRunOutputs}
                       ariaLabel={t("notify.digestIncludeOutputsLabel")}
                       onChange={(includeRunOutputs) =>
-                        void updateDigestConfig(
-                          { includeRunOutputs },
-                          { clearLegacyChannels: true },
-                        )
+                        void updateDigestConfig({ includeRunOutputs })
                       }
                     />
                   </div>
@@ -1175,9 +1163,7 @@ export function NotificationsPage() {
                     <ToggleSwitch
                       checked={digestConfig.skipIfEmpty}
                       ariaLabel={t("notify.digestSkipEmptyLabel")}
-                      onChange={(skipIfEmpty) =>
-                        void updateDigestConfig({ skipIfEmpty }, { clearLegacyChannels: true })
-                      }
+                      onChange={(skipIfEmpty) => void updateDigestConfig({ skipIfEmpty })}
                     />
                   </div>
                 </>
@@ -2118,15 +2104,15 @@ export function NotificationsPage() {
                   ))
                 : ruleTargetIds
                     .filter((id) => id !== DEFAULT_HEADLESS_POOL_ID)
-                    .map((legacyId) => (
+                    .map((orphanedId) => (
                       <FilterChip
-                        key={legacyId}
+                        key={orphanedId}
                         active
                         onClick={() =>
-                          setRuleTargetIds((prev) => prev.filter((id) => id !== legacyId))
+                          setRuleTargetIds((prev) => prev.filter((id) => id !== orphanedId))
                         }
                       >
-                        {legacyId}
+                        {orphanedId}
                       </FilterChip>
                     ))}
             </div>

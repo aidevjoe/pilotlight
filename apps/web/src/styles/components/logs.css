@@ -159,17 +159,6 @@
   border: 1px solid var(--border-subtle);
 }
 
-.pl-batch-output-table-wrap {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-}
-
-.pl-batch-output-total-row td {
-  border-top: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-}
-
 .pl-script-ext-link {
   color: var(--accent-primary);
   text-decoration: none;

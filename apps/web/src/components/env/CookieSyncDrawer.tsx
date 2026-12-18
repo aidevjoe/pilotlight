@@ -1515,7 +1515,7 @@ export function CookieSyncDrawer({
               <label className="pl-field">
                 <span className="pl-label">{t("env.cookieSync.fieldPollInterval")}</span>
                 <select
-                  className="pl-input"
+                  className="pl-select"
                   value={formPollIntervalMin}
                   onChange={(e) => setFormPollIntervalMin(Number(e.target.value))}
                 >
@@ -1683,7 +1683,7 @@ export function CookieSyncDrawer({
                       <label className="pl-field">
                         <span className="pl-label">{t("env.cookieSync.ruleSourceType")}</span>
                         <select
-                          className="pl-input"
+                          className="pl-select"
                           value={rule.sourceType}
                           onChange={(e) => {
                             const nextType = e.target.value as CookieSyncSourceType;
@@ -1702,7 +1702,7 @@ export function CookieSyncDrawer({
                       <label className="pl-field">
                         <span className="pl-label">{t("env.cookieSync.ruleValueMode")}</span>
                         <select
-                          className="pl-input"
+                          className="pl-select"
                           value={rule.valueMode}
                           onChange={(e) =>
                             updateRule(index, {
@@ -1788,7 +1788,7 @@ export function CookieSyncDrawer({
                       <label className="pl-field">
                         <span className="pl-label">{t("env.cookieSync.ruleTriggerMode")}</span>
                         <select
-                          className="pl-input"
+                          className="pl-select"
                           value={rule.triggerMode}
                           onChange={(e) => {
                             updateRule(index, {
@@ -1808,7 +1808,7 @@ export function CookieSyncDrawer({
                         <label className="pl-field">
                           <span className="pl-label">{t("env.cookieSync.ruleTriggerScript")}</span>
                           <select
-                            className="pl-input"
+                            className="pl-select"
                             value={rule.triggerScriptId}
                             onChange={(e) => {
                               updateRule(index, { triggerScriptId: e.target.value });

@@ -302,11 +302,11 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
     permission: "env.read",
   },
   {
-    pattern: /\bctx\.env\.(?:markStatus|markCurrent)\s*\(/g,
+    pattern: /\bctx\.env\.markStatus\s*\(/g,
     permission: "env.status",
   },
   {
-    pattern: /\bctx\.env\.(?:set|setCurrent)\s*\(/g,
+    pattern: /\bctx\.env\.set\s*\(/g,
     permission: "env.write",
   },
   {

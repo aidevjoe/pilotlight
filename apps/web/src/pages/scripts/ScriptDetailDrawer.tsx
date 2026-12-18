@@ -110,11 +110,9 @@ export function ScriptDetailDrawer({
     if (detailScript.envSlots && detailScript.envSlots.length > 0) {
       return detailScript.envSlots;
     }
-    const names = new Set<string>(detailScript.allowedEnv ?? []);
-    if (detailScript.accountEnv) names.add(detailScript.accountEnv);
+    const names = new Set<string>(detailScript.envAllowlist ?? []);
     return Array.from(names).map((slotName) => ({
       slotName,
-      isAccountEnv: detailScript.accountEnv === slotName,
       status: "missing" as const,
       targetName: slotName,
       matchCount: 0,
@@ -344,19 +342,14 @@ export function ScriptDetailDrawer({
                           </div>
                         )}
                         {(p === "env.read" || p === "env.status" || p === "env.write") &&
-                          detailScript.allowedEnv &&
-                          detailScript.allowedEnv.length > 0 && (
+                          detailScript.envAllowlist &&
+                          detailScript.envAllowlist.length > 0 && (
                             <div className="pl-row pl-gap-1 pl-flex-wrap pl-mt-1">
-                              {detailScript.allowedEnv.map((envName) => {
-                                const isAccountEnv = detailScript.accountEnv === envName;
-                                return (
-                                  <Badge key={envName} tone={isAccountEnv ? "amber" : "info"}>
-                                    {isAccountEnv
-                                      ? `${envName} · ${t("scripts.detail.accountEnvTag")}`
-                                      : envName}
-                                  </Badge>
-                                );
-                              })}
+                              {detailScript.envAllowlist.map((envName) => (
+                                <Badge key={envName} tone="info">
+                                  {envName}
+                                </Badge>
+                              ))}
                             </div>
                           )}
                       </div>
@@ -442,14 +435,11 @@ export function ScriptDetailDrawer({
                         <div className="pl-between pl-gap-1-5 pl-flex-wrap">
                           <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-wrap">
                             <code className="mono pl-script-perm-id">{slot.slotName}</code>
-                            {slot.isAccountEnv && (
-                              <Badge tone="amber">{t("scripts.detail.accountEnvTag")}</Badge>
-                            )}
                           </div>
                           {statusBadge}
                         </div>
                         <select
-                          className="pl-input mono"
+                          className="pl-select mono"
                           style={{ width: "100%", fontSize: "var(--text-xs)" }}
                           aria-label={t("scripts.detail.envBindingsSlotAria", {
                             slot: slot.slotName,

@@ -26,7 +26,6 @@ import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
   LiveLogViewer,
   LOG_LEVEL_FILTER_OPTIONS,
-  type LogLevelFilter,
   matchesLogLevelFilter,
   useLogLevelFilter,
 } from "../logs/LiveLogViewer.js";
@@ -596,41 +595,6 @@ export function RunMonitorDock() {
                 )}
               </div>
               <div className="pl-row pl-gap-1-5">
-                {displayRun &&
-                  (displayRun.kind === "active" ? (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      disabled={stoppingRunId === displayRun.runId}
-                      onClick={() =>
-                        setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
-                      }
-                    >
-                      <Square size={12} /> {t("monitor.stopRunBtn")}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        closeMonitor();
-                        navigate("history");
-                      }}
-                    >
-                      <History size={12} /> {t("monitor.viewFullHistory")}
-                    </Button>
-                  ))}
-                {!isHeadlessMode && activeDeviceId && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      closeMonitor();
-                      navigate("devices", activeDeviceId);
-                    }}
-                  >
-                    <Smartphone size={12} /> {t("monitor.openWorkbench")}
-                  </Button>
-                )}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -681,6 +645,16 @@ export function RunMonitorDock() {
                             : resolvedStreamStatus}
                         </Badge>
                       </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          closeMonitor();
+                          navigate("devices", idleSelectedDevice.deviceId);
+                        }}
+                      >
+                        <Smartphone size={12} /> {t("monitor.openWorkbench")}
+                      </Button>
                     </header>
                     <DeviceScreenConsole
                       deviceId={idleSelectedDevice.deviceId}
@@ -712,21 +686,42 @@ export function RunMonitorDock() {
             ) : (
               <>
                 {activeRuns.length > 1 && (
-                  <div className="pl-row pl-flex-wrap pl-gap-1-5">
-                    {activeRuns.map((run) => (
-                      <Button
-                        key={run.runId}
-                        size="sm"
-                        variant={run.runId === displayRun.runId ? "primary" : "default"}
-                        onClick={() => openMonitor(run.runId)}
-                      >
-                        {run.targetKind === "headless" || !run.targetId
-                          ? t("schedules.headlessBadge")
-                          : (devices.find((d) => d.deviceId === run.targetId)?.name ??
-                            run.targetId)}{" "}
-                        · {run.label}
-                      </Button>
-                    ))}
+                  <div
+                    className="pl-monitor-run-tabs"
+                    role="tablist"
+                    aria-label={t("monitor.liveMonitor")}
+                  >
+                    {activeRuns.map((run) => {
+                      const isHeadlessTab = run.targetKind === "headless" || !run.targetId;
+                      const targetLabel = isHeadlessTab
+                        ? t("schedules.headlessBadge")
+                        : (devices.find((d) => d.deviceId === run.targetId)?.name ?? run.targetId);
+                      const fullTabLabel = `${targetLabel} · ${run.label}`;
+                      const isSelected = run.runId === displayRun.runId;
+                      return (
+                        <button
+                          key={run.runId}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          className="pl-monitor-run-tab"
+                          data-active={isSelected || undefined}
+                          title={fullTabLabel}
+                          onClick={() => openMonitor(run.runId)}
+                        >
+                          <span className="pl-monitor-run-tab-dot" aria-hidden="true" />
+                          <span className="pl-monitor-run-tab-target">{targetLabel}</span>
+                          {isHeadlessTab && (
+                            <>
+                              <span className="pl-monitor-run-tab-sep" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="pl-monitor-run-tab-label">{run.label}</span>
+                            </>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -743,12 +738,16 @@ export function RunMonitorDock() {
                     </strong>
                   </div>
                   <div className="pl-monitor-runbar-meta">
-                    <span className="mono">
-                      {isHeadlessDisplay
-                        ? t("schedules.headlessBadge")
-                        : (selectedDevice?.name ?? displayRun.targetId)}
-                    </span>
-                    <span>·</span>
+                    {hideDeviceStage && (
+                      <>
+                        <span className="mono">
+                          {isHeadlessDisplay
+                            ? t("schedules.headlessBadge")
+                            : (selectedDevice?.name ?? displayRun.targetId)}
+                        </span>
+                        <span>·</span>
+                      </>
+                    )}
                     <span className="tabular">
                       {displayRun.kind === "active"
                         ? t("monitor.elapsedRunning", {
@@ -761,6 +760,28 @@ export function RunMonitorDock() {
                             ),
                           })}
                     </span>
+                    {displayRun.kind === "active" ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={stoppingRunId === displayRun.runId}
+                        onClick={() =>
+                          setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
+                        }
+                      >
+                        <Square size={12} /> {t("monitor.stopRunBtn")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          closeMonitor();
+                          navigate("history");
+                        }}
+                      >
+                        <History size={12} /> {t("monitor.viewFullHistory")}
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -874,6 +895,7 @@ export function RunMonitorDock() {
                         targetId={displayRun.targetId || DEFAULT_HEADLESS_POOL_ID}
                         targetName={t("schedules.headlessBadge")}
                         compact
+                        collapsible
                       />
                     ) : (
                       !isHeadlessMode &&
@@ -883,6 +905,7 @@ export function RunMonitorDock() {
                           targetId={activeDeviceId}
                           targetName={selectedDevice?.name}
                           compact
+                          collapsible
                         />
                       )
                     )}
@@ -901,30 +924,30 @@ export function RunMonitorDock() {
                           >
                             {t("monitor.onlyCurrentRun")}
                           </FilterChip>
-                          <select
-                            className="pl-select"
+                          <fieldset
+                            className="pl-log-level-seg"
                             aria-label={t("monitor.logFilterAria")}
-                            value={logLevelFilter}
-                            onChange={(e) => {
-                              setLogLevelFilter(e.target.value as LogLevelFilter);
-                            }}
-                            style={{
-                              width: "auto",
-                              minWidth: 112,
-                              height: 28,
-                              minHeight: 28,
-                              padding: "0 8px",
-                              fontSize: "var(--text-xs)",
-                            }}
                           >
-                            {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {hideDeviceStage && opt.value === "debug"
+                            {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
+                              const active = logLevelFilter === opt.value;
+                              const label =
+                                hideDeviceStage && opt.value === "debug"
                                   ? t("logs.filter.debugHeadless")
-                                  : t(opt.labelKey)}
-                              </option>
-                            ))}
-                          </select>
+                                  : t(opt.labelKey);
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  className="pl-log-level-seg-btn"
+                                  aria-pressed={active}
+                                  data-active={active || undefined}
+                                  onClick={() => setLogLevelFilter(opt.value)}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </fieldset>
                         </div>
                         <Button size="sm" onClick={() => void handleCopyDiagnosticLogs()}>
                           <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
@@ -982,6 +1005,18 @@ export function RunMonitorDock() {
                             </Badge>
                           )}
                         </div>
+                        {activeDeviceId && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              closeMonitor();
+                              navigate("devices", activeDeviceId);
+                            }}
+                          >
+                            <Smartphone size={12} /> {t("monitor.openWorkbench")}
+                          </Button>
+                        )}
                       </header>
                       <DeviceScreenConsole
                         deviceId={activeDeviceId ?? ""}

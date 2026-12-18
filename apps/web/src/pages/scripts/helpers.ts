@@ -237,18 +237,7 @@ export function formatInstalledAt(raw: string | number | undefined, locale: Loca
   return date.toLocaleString(locale, { hour12: false });
 }
 
-export function safeExternalUrl(raw?: string): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-  } catch {
-    // ignore invalid URL
-  }
-  return null;
-}
+export { safeExternalUrl } from "../../lib/url.js";
 
 export function bumpPatchVersion(raw: string): string {
   const clean = raw.trim();

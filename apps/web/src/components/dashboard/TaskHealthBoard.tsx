@@ -3,29 +3,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { RunHealthReport } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatDuration, formatTimeShort } from "../../lib/labels.js";
+import { formatDuration } from "../../lib/labels.js";
 import { Badge, Button, Card, EmptyState, SegmentedControl, Skeleton } from "../ui/index.js";
 
 interface TaskHealthBoardProps {
   refreshKey: number;
   onInspectRun: (runId: string) => void;
   onOpenEnvPage: () => void;
-  onNotify: (
-    msg: string,
-    opts?: { tone?: "info" | "success" | "warn" | "danger"; detail?: string },
-  ) => void;
-  onAfterRetry?: () => Promise<void>;
 }
 
 const DAY_OPTIONS: readonly (7 | 14 | 30)[] = [7, 14, 30];
 
-export function TaskHealthBoard({
-  refreshKey,
-  onInspectRun,
-  onOpenEnvPage,
-  onNotify,
-  onAfterRetry,
-}: TaskHealthBoardProps) {
+export function TaskHealthBoard({ refreshKey, onInspectRun, onOpenEnvPage }: TaskHealthBoardProps) {
   const { t } = useI18n();
   const [days, setDays] = useState<7 | 14 | 30>(7);
   const [report, setReport] = useState<RunHealthReport | null>(null);
@@ -33,7 +22,6 @@ export function TaskHealthBoard({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
-  const [retryingBatchId, setRetryingBatchId] = useState<string | null>(null);
 
   useEffect(() => {
     void days;
@@ -59,26 +47,6 @@ export function TaskHealthBoard({
     void refreshKey;
     void loadHealth();
   }, [loadHealth, refreshKey]);
-
-  const handleRetryBatch = async (batchId: string) => {
-    if (retryingBatchId === batchId) return;
-    setRetryingBatchId(batchId);
-    try {
-      const res = await api.retryFailedFanOutBatch(batchId);
-      onNotify(t("dashboard.health.retryBatchSuccess", { count: res.totalAccounts }), {
-        tone: "success",
-      });
-      await loadHealth();
-      if (onAfterRetry) await onAfterRetry();
-    } catch (err) {
-      onNotify(t("dashboard.health.retryBatchFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setRetryingBatchId(null);
-    }
-  };
 
   const maxDailyTotal = useMemo(() => {
     if (!report) return 1;
@@ -109,14 +77,10 @@ export function TaskHealthBoard({
     [t],
   );
 
-  const anomalyTotal =
-    (report?.totals.abnormalEnvCount ?? 0) + (report?.totals.failedBatchCount ?? 0);
+  const anomalyTotal = report?.totals.abnormalEnvCount ?? 0;
 
   const hasAnyAnomalySection = Boolean(
-    report &&
-      (report.failingScripts.length > 0 ||
-        report.failedBatches.length > 0 ||
-        report.abnormalEnvs.length > 0),
+    report && (report.failingScripts.length > 0 || report.abnormalEnvs.length > 0),
   );
 
   return (
@@ -265,7 +229,6 @@ export function TaskHealthBoard({
               <div className="muted tabular pl-health-stat-sub">
                 {t("dashboard.health.metricAnomaliesDetail", {
                   envs: report.totals.abnormalEnvCount,
-                  batches: report.totals.failedBatchCount,
                 })}
               </div>
             </div>
@@ -562,73 +525,6 @@ export function TaskHealthBoard({
                           </div>
                         )}
                       </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {report.failedBatches.length > 0 && (
-                <div className="pl-health-anomaly-card">
-                  <div className="pl-between">
-                    <strong className="pl-text-sm">
-                      {t("dashboard.health.failedBatchesTitle")}
-                    </strong>
-                  </div>
-                  <div className="pl-stack pl-stack-sm">
-                    {report.failedBatches.map((batch) => (
-                      <div
-                        key={batch.batchId}
-                        style={{
-                          padding: "7px 9px",
-                          borderRadius: "var(--radius-xs)",
-                          border: "1px solid var(--border-subtle)",
-                          background: "var(--bg-surface)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 5,
-                        }}
-                      >
-                        <div className="pl-health-anomaly-row">
-                          <span
-                            className="truncate pl-text-sm pl-font-semibold pl-min-w-0"
-                            title={batch.label}
-                          >
-                            {batch.label}
-                          </span>
-                          <span className="muted tabular pl-text-2xs pl-shrink-0">
-                            {formatTimeShort(batch.startedAt)}
-                          </span>
-                        </div>
-                        <div className="pl-between pl-gap-1-5 pl-flex-wrap">
-                          <div className="pl-row pl-gap-1 pl-flex-wrap">
-                            {batch.expiredCount > 0 && (
-                              <Badge tone="danger">
-                                {t("history.accountOutcomeExpired", { count: batch.expiredCount })}
-                              </Badge>
-                            )}
-                            {batch.blockedCount > 0 && (
-                              <Badge tone="warn">
-                                {t("history.accountOutcomeBlocked", { count: batch.blockedCount })}
-                              </Badge>
-                            )}
-                            {batch.failedCount > 0 && (
-                              <Badge tone="danger">
-                                {t("history.accountOutcomeFailed", { count: batch.failedCount })}
-                              </Badge>
-                            )}
-                          </div>
-                          {batch.retryableCount > 0 && (
-                            <Button
-                              size="sm"
-                              disabled={retryingBatchId === batch.batchId}
-                              onClick={() => void handleRetryBatch(batch.batchId)}
-                            >
-                              <RotateCcw size={11} />{" "}
-                              {t("dashboard.health.retryBatchBtn", { count: batch.retryableCount })}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
                     ))}
                   </div>
                 </div>

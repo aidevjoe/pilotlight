@@ -1,4 +1,4 @@
-import { Clock, Database, Layers, Pencil, Plus, Trash2, User } from "lucide-react";
+import { Clock, Database, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
@@ -8,7 +8,6 @@ import {
   Drawer,
   EmptyState,
   ErrorState,
-  FilterChip,
   FormErrorBanner,
   Modal,
   SearchInput,
@@ -16,11 +15,7 @@ import {
   Skeleton,
 } from "../../components/ui/index.js";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
-import type {
-  ScriptKvEntryItem,
-  ScriptKvInspectorPayload,
-  ScriptKvScopeItem,
-} from "../../lib/api/types.js";
+import type { ScriptKvEntryItem, ScriptKvInspectorPayload } from "../../lib/api/types.js";
 import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -65,16 +60,13 @@ export interface ScriptKvDrawerProps {
 
 interface EditorState {
   mode: "add" | "edit";
-  scopeId: string;
   key: string;
   valueMode: "json" | "text";
   rawValue: string;
   ttlSec: string;
 }
 
-type ConfirmAction =
-  | { kind: "delete_key"; scopeId: string; key: string }
-  | { kind: "clear_scope"; scopeId: string; scopeLabel: string; count: number };
+type ConfirmAction = { kind: "delete_key"; key: string } | { kind: "clear_all"; count: number };
 
 export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
   const { t, locale } = useI18n();
@@ -84,7 +76,6 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [selectedScope, setSelectedScope] = useState<string>("all");
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,60 +102,23 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
   useEffect(() => {
     if (!open || !script) return;
     setQuery("");
-    setSelectedScope("all");
     void loadKv(script.scriptId);
   }, [open, script, loadKv]);
 
-  const getScopeLabel = useCallback(
-    (scope: ScriptKvScopeItem) => {
-      if (scope.scopeType === "shared") return t("scripts.kv.scopeShared");
-      return scope.envRemark || scope.label || scope.scopeId;
-    },
-    [t],
-  );
-
-  const scopeOptions = useMemo(() => {
-    const opts: Array<{ id: string; label: string }> = [
-      { id: "shared", label: t("scripts.kv.scopeShared") },
-    ];
-    const seen = new Set<string>(["shared"]);
-    for (const acc of data?.availableAccounts ?? []) {
-      if (seen.has(acc.envId)) continue;
-      seen.add(acc.envId);
-      const label = acc.remark ? `${acc.remark} (${acc.envName})` : `${acc.envName} · ${acc.envId}`;
-      opts.push({ id: acc.envId, label });
-    }
-    for (const sc of data?.scopes ?? []) {
-      if (seen.has(sc.scopeId)) continue;
-      seen.add(sc.scopeId);
-      opts.push({ id: sc.scopeId, label: getScopeLabel(sc) });
-    }
-    return opts;
-  }, [data, getScopeLabel, t]);
-
-  const filteredScopes = useMemo(() => {
+  const filteredEntries = useMemo(() => {
     if (!data) return [];
     const q = query.trim().toLowerCase();
-    return data.scopes
-      .filter((sc) => selectedScope === "all" || sc.scopeId === selectedScope)
-      .map((sc) => {
-        if (!q) return sc;
-        const scopeText = `${getScopeLabel(sc)} ${sc.envName ?? ""} ${sc.scopeId}`.toLowerCase();
-        if (scopeText.includes(q)) return sc;
-        const matchedEntries = sc.entries.filter((entry) => {
-          const valPreview = formatEntryValuePreview(entry.value).toLowerCase();
-          return entry.key.toLowerCase().includes(q) || valPreview.includes(q);
-        });
-        return { ...sc, entries: matchedEntries };
-      })
-      .filter((sc) => (q ? sc.entries.length > 0 : true));
-  }, [data, query, selectedScope, getScopeLabel]);
+    if (!q) return data.entries;
+    return data.entries.filter((entry) => {
+      const valPreview = formatEntryValuePreview(entry.value).toLowerCase();
+      return entry.key.toLowerCase().includes(q) || valPreview.includes(q);
+    });
+  }, [data, query]);
 
-  const openAddModal = (defaultScopeId = "shared") => {
+  const openAddModal = () => {
     setEditorError(null);
     setEditor({
       mode: "add",
-      scopeId: defaultScopeId,
       key: "",
       valueMode: "json",
       rawValue: "",
@@ -172,7 +126,7 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
     });
   };
 
-  const openEditModal = (scopeId: string, entry: ScriptKvEntryItem) => {
+  const openEditModal = (entry: ScriptKvEntryItem) => {
     const isString = typeof entry.value === "string";
     const nowMs = Date.now();
     const remainingSec =
@@ -182,7 +136,6 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
     setEditorError(null);
     setEditor({
       mode: "edit",
-      scopeId,
       key: entry.key,
       valueMode: isString ? "text" : "json",
       rawValue: isString ? (entry.value as string) : formatEntryValueCopy(entry.value),
@@ -229,7 +182,6 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
     setEditorError(null);
     try {
       await api.setScriptKv(script.scriptId, {
-        scope: editor.scopeId,
         key,
         value: parsedValue,
         ttlSec,
@@ -251,16 +203,11 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
     const action = confirmAction;
     try {
       if (action.kind === "delete_key") {
-        await api.deleteScriptKv(script.scriptId, {
-          scope: action.scopeId,
-          key: action.key,
-        });
+        await api.deleteScriptKv(script.scriptId, { key: action.key });
         pushToast(t("scripts.kv.toastDeleted", { key: action.key }), { tone: "success" });
       } else {
-        const res = await api.deleteScriptKv(script.scriptId, {
-          scope: action.scopeId,
-        });
-        pushToast(t("scripts.kv.toastClearedScope", { count: res.deleted }), {
+        const res = await api.deleteScriptKv(script.scriptId, { all: true });
+        pushToast(t("scripts.kv.toastClearedAll", { count: res.deleted }), {
           tone: "success",
         });
       }
@@ -292,13 +239,25 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
         subtitle={t("scripts.kv.subtitle")}
         headerActions={
           script ? (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => openAddModal(selectedScope === "all" ? "shared" : selectedScope)}
-            >
-              <Plus size={12} /> {t("scripts.kv.addKeyBtn")}
-            </Button>
+            <div className="pl-row pl-gap-1-5">
+              {data && data.totalEntries > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setConfirmAction({
+                      kind: "clear_all",
+                      count: data.totalEntries,
+                    })
+                  }
+                >
+                  <Trash2 size={12} /> {t("scripts.kv.clearAllBtn")}
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={openAddModal}>
+                <Plus size={12} /> {t("scripts.kv.addKeyBtn")}
+              </Button>
+            </div>
           ) : undefined
         }
         onClose={onClose}
@@ -320,10 +279,6 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
                 <div className="pl-drawer-kv-val mono tabular">{data.totalEntries}</div>
               </div>
               <div className="pl-drawer-kv-cell">
-                <div className="pl-drawer-kv-label">{t("scripts.kv.statScopes")}</div>
-                <div className="pl-drawer-kv-val mono tabular">{data.scopes.length}</div>
-              </div>
-              <div className="pl-drawer-kv-cell">
                 <div className="pl-drawer-kv-label">{t("scripts.kv.statSize")}</div>
                 <div className="pl-drawer-kv-val mono tabular">{formatBytes(data.totalBytes)}</div>
               </div>
@@ -338,193 +293,113 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
               </div>
             </div>
 
-            {/* 搜索与作用域筛选 */}
+            {/* 搜索 */}
             {data.totalEntries > 0 && (
-              <div className="pl-stack pl-stack-sm">
-                <SearchInput
-                  value={query}
-                  onChange={setQuery}
-                  placeholder={t("scripts.kv.searchPlaceholder")}
-                />
-                {data.scopes.length > 1 && (
-                  <div className="pl-row pl-flex-wrap pl-gap-1-5">
-                    <FilterChip
-                      active={selectedScope === "all"}
-                      onClick={() => setSelectedScope("all")}
-                    >
-                      {t("scripts.kv.filterAll")} ({data.totalEntries})
-                    </FilterChip>
-                    {data.scopes.map((sc) => (
-                      <FilterChip
-                        key={sc.scopeId}
-                        active={selectedScope === sc.scopeId}
-                        onClick={() => setSelectedScope(sc.scopeId)}
-                      >
-                        {getScopeLabel(sc)} ({sc.entryCount})
-                      </FilterChip>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <SearchInput
+                value={query}
+                onChange={setQuery}
+                placeholder={t("scripts.kv.searchPlaceholder")}
+              />
             )}
 
-            {/* 分组列表 */}
+            {/* 键值列表 */}
             {data.totalEntries === 0 ? (
               <EmptyState
                 icon={<Database size={24} />}
                 title={t("scripts.kv.emptyTitle")}
                 detail={t("scripts.kv.emptyDetail")}
               />
-            ) : filteredScopes.length === 0 ? (
+            ) : filteredEntries.length === 0 ? (
               <EmptyState icon={<Database size={22} />} title={t("scripts.kv.emptyFiltered")} />
             ) : (
-              <div className="pl-stack pl-stack-md">
-                {filteredScopes.map((scope) => {
-                  const scopeLabel = getScopeLabel(scope);
+              <div className="pl-stack pl-stack-sm">
+                {filteredEntries.map((entry) => {
+                  const preview = formatEntryValuePreview(entry.value);
                   return (
-                    <section key={scope.scopeId} className="pl-drawer-section">
-                      <div className="pl-drawer-section-head">
+                    <div
+                      key={entry.key}
+                      className="pl-script-perm-row"
+                      style={{
+                        gap: 6,
+                        opacity: entry.expired ? 0.72 : 1,
+                      }}
+                    >
+                      <div className="pl-between pl-gap-2 pl-flex-wrap">
                         <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-min-w-0">
-                          {scope.scopeType === "shared" ? (
-                            <Layers
-                              size={13}
-                              style={{ color: "var(--accent-primary)" }}
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <User
-                              size={13}
-                              style={{ color: "var(--accent-primary)" }}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <strong className="pl-truncate">{scopeLabel}</strong>
-                          {scope.scopeType === "account" && (
-                            <Badge tone="amber">{t("scripts.kv.scopeAccountBadge")}</Badge>
-                          )}
-                          {scope.orphaned && (
-                            <Badge tone="warn">{t("scripts.kv.scopeOrphanedBadge")}</Badge>
-                          )}
-                          {scope.envName && (
-                            <span className="muted mono pl-text-2xs">{scope.envName}</span>
-                          )}
+                          <code className="mono pl-script-perm-id">{entry.key}</code>
+                          {entry.expired ? (
+                            <Badge tone="warn">{t("scripts.kv.expiredBadge")}</Badge>
+                          ) : entry.expiresAt ? (
+                            <Badge tone="info">
+                              <Clock size={10} aria-hidden="true" />{" "}
+                              {t("scripts.kv.ttlRemaining", {
+                                time: formatRemainingTtl(entry.expiresAt, nowMs),
+                              })}
+                            </Badge>
+                          ) : null}
                         </div>
-                        <div className="pl-row pl-gap-1-5 pl-shrink-0">
-                          <span className="muted mono tabular pl-text-2xs">
-                            {scope.entryCount} · {formatBytes(scope.totalBytes)}
-                          </span>
-                          {scope.entryCount > 0 && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setConfirmAction({
-                                  kind: "clear_scope",
-                                  scopeId: scope.scopeId,
-                                  scopeLabel,
-                                  count: scope.entryCount,
-                                })
-                              }
-                            >
-                              <Trash2 size={12} /> {t("scripts.kv.clearScopeBtn")}
-                            </Button>
-                          )}
+                        <div className="pl-row pl-gap-1 pl-shrink-0">
+                          <CopyButton
+                            value={formatEntryValueCopy(entry.value)}
+                            size="sm"
+                            variant="ghost"
+                            iconSize={12}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            iconOnly
+                            aria-label={t("scripts.kv.editBtn")}
+                            title={t("scripts.kv.editBtn")}
+                            onClick={() => openEditModal(entry)}
+                          >
+                            <Pencil size={12} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            iconOnly
+                            aria-label={t("scripts.kv.deleteBtn")}
+                            title={t("scripts.kv.deleteBtn")}
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: "delete_key",
+                                key: entry.key,
+                              })
+                            }
+                          >
+                            <Trash2 size={12} />
+                          </Button>
                         </div>
                       </div>
 
-                      <div className="pl-stack pl-stack-sm">
-                        {scope.entries.map((entry) => {
-                          const preview = formatEntryValuePreview(entry.value);
-                          return (
-                            <div
-                              key={entry.key}
-                              className="pl-script-perm-row"
-                              style={{
-                                gap: 6,
-                                opacity: entry.expired ? 0.72 : 1,
-                              }}
-                            >
-                              <div className="pl-between pl-gap-2 pl-flex-wrap">
-                                <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-min-w-0">
-                                  <code className="mono pl-script-perm-id">{entry.key}</code>
-                                  {entry.expired ? (
-                                    <Badge tone="warn">{t("scripts.kv.expiredBadge")}</Badge>
-                                  ) : entry.expiresAt ? (
-                                    <Badge tone="info">
-                                      <Clock size={10} aria-hidden="true" />{" "}
-                                      {t("scripts.kv.ttlRemaining", {
-                                        time: formatRemainingTtl(entry.expiresAt, nowMs),
-                                      })}
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                                <div className="pl-row pl-gap-1 pl-shrink-0">
-                                  <CopyButton
-                                    value={formatEntryValueCopy(entry.value)}
-                                    size="sm"
-                                    variant="ghost"
-                                    iconSize={12}
-                                  />
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    iconOnly
-                                    aria-label={t("scripts.kv.editBtn")}
-                                    title={t("scripts.kv.editBtn")}
-                                    onClick={() => openEditModal(scope.scopeId, entry)}
-                                  >
-                                    <Pencil size={12} />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="danger"
-                                    iconOnly
-                                    aria-label={t("scripts.kv.deleteBtn")}
-                                    title={t("scripts.kv.deleteBtn")}
-                                    onClick={() =>
-                                      setConfirmAction({
-                                        kind: "delete_key",
-                                        scopeId: scope.scopeId,
-                                        key: entry.key,
-                                      })
-                                    }
-                                  >
-                                    <Trash2 size={12} />
-                                  </Button>
-                                </div>
-                              </div>
+                      <pre
+                        className="mono pl-m-0"
+                        style={{
+                          fontSize: "var(--text-xs)",
+                          lineHeight: 1.45,
+                          padding: "6px 8px",
+                          borderRadius: 6,
+                          background: "var(--bg-elevated)",
+                          border: "1px solid var(--border-subtle)",
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-all",
+                          maxHeight: 110,
+                          overflow: "auto",
+                        }}
+                      >
+                        {preview.length > 600 ? `${preview.slice(0, 600)}…` : preview}
+                      </pre>
 
-                              <pre
-                                className="mono pl-m-0"
-                                style={{
-                                  fontSize: "var(--text-xs)",
-                                  lineHeight: 1.45,
-                                  padding: "6px 8px",
-                                  borderRadius: 6,
-                                  background: "var(--bg-elevated)",
-                                  border: "1px solid var(--border-subtle)",
-                                  whiteSpace: "pre-wrap",
-                                  wordBreak: "break-all",
-                                  maxHeight: 110,
-                                  overflow: "auto",
-                                }}
-                              >
-                                {preview.length > 600 ? `${preview.slice(0, 600)}…` : preview}
-                              </pre>
-
-                              <div className="pl-between muted pl-text-2xs mono tabular">
-                                <span>
-                                  {t("scripts.kv.updatedAt", {
-                                    time: formatTimestamp(entry.updatedAt),
-                                  })}
-                                </span>
-                                <span>{formatBytes(entry.sizeBytes)}</span>
-                              </div>
-                            </div>
-                          );
-                        })}
+                      <div className="pl-between muted pl-text-2xs mono tabular">
+                        <span>
+                          {t("scripts.kv.updatedAt", {
+                            time: formatTimestamp(entry.updatedAt),
+                          })}
+                        </span>
+                        <span>{formatBytes(entry.sizeBytes)}</span>
                       </div>
-                    </section>
+                    </div>
                   );
                 })}
               </div>
@@ -570,24 +445,6 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
         {editor && (
           <div className="pl-stack pl-stack-md">
             <FormErrorBanner message={editorError} />
-
-            {scopeOptions.length > 1 && (
-              <label className="pl-field">
-                <span className="pl-label">{t("scripts.kv.fieldScope")}</span>
-                <select
-                  className="pl-select"
-                  disabled={editor.mode === "edit"}
-                  value={editor.scopeId}
-                  onChange={(e) => setEditor({ ...editor, scopeId: e.target.value })}
-                >
-                  {scopeOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
 
             <label className="pl-field">
               <span className="pl-label">{t("scripts.kv.fieldKey")}</span>
@@ -678,17 +535,13 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
         title={
           confirmAction?.kind === "delete_key"
             ? t("scripts.kv.confirmDeleteKeyTitle", { key: confirmAction.key })
-            : confirmAction
-              ? t("scripts.kv.confirmClearScopeTitle", {
-                  scope: confirmAction.scopeLabel,
-                })
-              : ""
+            : t("scripts.kv.confirmClearAllTitle")
         }
         message={
           confirmAction?.kind === "delete_key"
             ? t("scripts.kv.confirmDeleteKeyMsg")
             : confirmAction
-              ? t("scripts.kv.confirmClearScopeMsg", { count: confirmAction.count })
+              ? t("scripts.kv.confirmClearAllMsg", { count: confirmAction.count })
               : ""
         }
         onConfirm={() => void handleConfirmDelete()}

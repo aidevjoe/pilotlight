@@ -65,7 +65,6 @@ export function ScheduleFormModal({
 
   const [draft, setDraft] = useState<ScheduleDefinition | null>(initialDraft);
   const [tagsInput, setTagsInput] = useState("");
-  const [accountTagsInput, setAccountTagsInput] = useState("");
   const [savingWindow, setSavingWindow] = useState(false);
   const [cronError, setCronError] = useState<string | null>(null);
   const [formError, setFormError] = useState<{ field: FormErrorField; message: string } | null>(
@@ -96,19 +95,9 @@ export function ScheduleFormModal({
     if (!open || !initialDraft) return;
     setDraft(initialDraft);
     setTagsInput((initialDraft.tags ?? []).join(", "));
-    setAccountTagsInput((initialDraft.accountRun?.accountTags ?? []).join(", "));
     setCronError(null);
     setFormError(null);
   }, [open, initialDraft]);
-
-  const detectedAccountEnv = useMemo(() => {
-    if (!draft || (draft.targetKind ?? "device") !== "headless") return undefined;
-    for (const stepId of draft.steps) {
-      const env = targetOptionMap.get(stepId)?.accountEnv;
-      if (env) return env;
-    }
-    return undefined;
-  }, [draft, targetOptionMap]);
 
   const deviceRecoveryOptions = useMemo(
     () =>
@@ -299,32 +288,6 @@ export function ScheduleFormModal({
       };
     }
 
-    const parsedAccountTags = Array.from(
-      new Set(
-        accountTagsInput
-          .split(/[,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .map((s) => s.slice(0, 32)),
-      ),
-    ).slice(0, 20);
-
-    const cleanAccountRun: ScheduleDefinition["accountRun"] =
-      detectedAccountEnv && (draft.accountRun || parsedAccountTags.length > 0)
-        ? {
-            concurrency: Math.max(
-              1,
-              Math.min(8, Math.floor(draft.accountRun?.concurrency ?? 1) || 1),
-            ),
-            staggerSeconds: Math.max(
-              0,
-              Math.min(300, Math.floor(draft.accountRun?.staggerSeconds ?? 0) || 0),
-            ),
-            skipAbnormal: draft.accountRun?.skipAbnormal !== false,
-            ...(parsedAccountTags.length > 0 ? { accountTags: parsedAccountTags } : {}),
-          }
-        : undefined;
-
     setSavingWindow(true);
     try {
       const parsedTags = Array.from(
@@ -358,7 +321,6 @@ export function ScheduleFormModal({
         cronExpr: cleanCronExpr,
         targetIds: targetKind === "headless" ? [] : draft.targetIds,
         recovery: cleanRecovery,
-        accountRun: cleanAccountRun,
         jitter:
           scheduleType === "window" && mode === "window" && cleanWindows
             ? {
@@ -607,101 +569,6 @@ export function ScheduleFormModal({
               )}
             </div>
           </div>
-
-          {/* 多账号脚本自动识别提示（仅当所选脚本声明了 manifest.accountEnv 时展示，普通脚本零噪音） */}
-          {detectedAccountEnv && (
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 10,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <div>
-                <div className="pl-text-base pl-font-semibold">
-                  {t("schedules.accountRunTitle", { envName: detectedAccountEnv })}
-                </div>
-                <div className="muted pl-text-xs pl-mt-0-5">
-                  {t("schedules.accountRunSubtitle")}
-                </div>
-              </div>
-              <div className="pl-grid pl-grid-2">
-                <label className="pl-field">
-                  <span className="pl-label">{t("schedules.accountRunConcurrency")}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={8}
-                    className="pl-input mono"
-                    value={draft.accountRun?.concurrency ?? 1}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        accountRun: {
-                          ...draft.accountRun,
-                          concurrency: Math.max(
-                            1,
-                            Math.min(8, Math.floor(Number(e.target.value) || 1)),
-                          ),
-                        },
-                      })
-                    }
-                  />
-                </label>
-                <label className="pl-field">
-                  <span className="pl-label">{t("schedules.accountRunStagger")}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={300}
-                    className="pl-input mono"
-                    value={draft.accountRun?.staggerSeconds ?? 0}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        accountRun: {
-                          ...draft.accountRun,
-                          staggerSeconds: Math.max(
-                            0,
-                            Math.min(300, Math.floor(Number(e.target.value) || 0)),
-                          ),
-                        },
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              <div className="pl-between">
-                <span className="pl-text-sm">{t("schedules.accountRunSkipAbnormal")}</span>
-                <ToggleSwitch
-                  checked={draft.accountRun?.skipAbnormal !== false}
-                  ariaLabel={t("schedules.accountRunSkipAbnormal")}
-                  onChange={(next) =>
-                    setDraft({
-                      ...draft,
-                      accountRun: {
-                        ...draft.accountRun,
-                        skipAbnormal: next,
-                      },
-                    })
-                  }
-                />
-              </div>
-              <label className="pl-field pl-mt-1">
-                <span className="pl-label">{t("schedules.accountRunTags")}</span>
-                <input
-                  className="pl-input"
-                  value={accountTagsInput}
-                  onChange={(e) => setAccountTagsInput(e.target.value)}
-                  placeholder={t("schedules.accountRunTagsPlaceholder")}
-                />
-              </label>
-            </div>
-          )}
 
           {/* 异常时真机接管恢复（仅完整模式展示） */}
           {!isHeadlessMode && (draft.targetKind ?? "device") === "headless" && (

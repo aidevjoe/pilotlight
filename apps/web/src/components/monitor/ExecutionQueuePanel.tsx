@@ -163,15 +163,7 @@ export function ExecutionQueuePanel({
   return (
     <section
       aria-label={sectionAriaLabel}
-      style={{
-        padding: compact ? 8 : 10,
-        borderRadius: 10,
-        background: "var(--bg-elevated)",
-        border: "1px solid var(--border-subtle)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-      }}
+      className={compact ? "pl-queue-panel pl-queue-panel--compact" : "pl-queue-panel"}
     >
       <div className="pl-between pl-gap-2">
         <div className="pl-row pl-gap-1-5">
@@ -202,7 +194,7 @@ export function ExecutionQueuePanel({
         </div>
       </div>
 
-      <div className="pl-flex-col pl-gap-1">
+      <div className={compact ? "pl-queue-list pl-queue-list--compact" : "pl-flex-col pl-gap-1"}>
         {items.map((item, idx) => {
           const isBusy = busyId === item.runId || clearing;
           const isDragging = draggingId === item.runId;
@@ -265,7 +257,9 @@ export function ExecutionQueuePanel({
                 >
                   {item.label}
                 </span>
-                <Badge tone="neutral">{formatRunKind(item.runKind)}</Badge>
+                {item.runKind !== "script" && (
+                  <Badge tone="neutral">{formatRunKind(item.runKind)}</Badge>
+                )}
                 {item.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
               </div>
 

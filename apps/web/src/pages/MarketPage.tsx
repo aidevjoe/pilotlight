@@ -37,25 +37,13 @@ import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";
 import { resolveEffectiveMarketHit } from "../lib/market-compat.js";
 import { compareSemver } from "../lib/semver.js";
 import { useAppStore } from "../lib/store.js";
+import { safeExternalUrl } from "../lib/url.js";
 
 const RISK_LABEL_KEYS: Record<string, StaticMessageKey> = {
   low: "market.risk.low",
   medium: "market.risk.medium",
   high: "market.risk.high",
 };
-
-function safeExternalUrl(raw?: string): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-  } catch {
-    // ignore invalid URL
-  }
-  return null;
-}
 
 function normalizeClientLocation(kind: "local" | "http", raw: string): string {
   const trimmed = raw.trim();
@@ -750,27 +738,16 @@ export function MarketPage() {
                             ))}
                           </div>
                         )}
-                        {((hit.entry.allowedEnv && hit.entry.allowedEnv.length > 0) ||
-                          hit.entry.accountEnv) && (
+                        {hit.entry.envAllowlist && hit.entry.envAllowlist.length > 0 && (
                           <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-items-center">
                             <span className="muted pl-text-xs">
                               {t("market.envAllowlistLabel")}:
                             </span>
-                            {Array.from(
-                              new Set([
-                                ...(hit.entry.accountEnv ? [hit.entry.accountEnv] : []),
-                                ...(hit.entry.allowedEnv ?? []),
-                              ]),
-                            ).map((envName) => {
-                              const isAccountEnv = hit.entry.accountEnv === envName;
-                              return (
-                                <Badge key={envName} tone={isAccountEnv ? "amber" : "info"}>
-                                  {isAccountEnv
-                                    ? `${envName} · ${t("market.accountEnvTag")}`
-                                    : envName}
-                                </Badge>
-                              );
-                            })}
+                            {Array.from(new Set(hit.entry.envAllowlist)).map((envName) => (
+                              <Badge key={envName} tone="info">
+                                {envName}
+                              </Badge>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -1090,12 +1067,7 @@ export function MarketPage() {
             ? (() => {
                 const resolved = resolveEffectiveMarketHit(confirmOverwriteHit);
                 const declaredEnvs = Array.from(
-                  new Set([
-                    ...(confirmOverwriteHit.entry.accountEnv
-                      ? [confirmOverwriteHit.entry.accountEnv]
-                      : []),
-                    ...(confirmOverwriteHit.entry.allowedEnv ?? []),
-                  ]),
+                  new Set(confirmOverwriteHit.entry.envAllowlist ?? []),
                 );
                 return t("market.confirmOverwriteMsg", {
                   installedName:
@@ -1142,12 +1114,7 @@ export function MarketPage() {
             ? (() => {
                 const resolved = resolveEffectiveMarketHit(confirmSensitiveHit);
                 const declaredEnvs = Array.from(
-                  new Set([
-                    ...(confirmSensitiveHit.entry.accountEnv
-                      ? [confirmSensitiveHit.entry.accountEnv]
-                      : []),
-                    ...(confirmSensitiveHit.entry.allowedEnv ?? []),
-                  ]),
+                  new Set(confirmSensitiveHit.entry.envAllowlist ?? []),
                 );
                 return t("market.confirmSensitiveMsg", {
                   version: resolved.effectiveVersion,

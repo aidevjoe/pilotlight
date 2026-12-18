@@ -18,7 +18,7 @@ import {
   type HttpImportTestResult,
 } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, FilterChip, FormErrorBanner, Modal } from "../ui/index.js";
+import { Badge, Button, Checkbox, FilterChip, FormErrorBanner, Modal } from "../ui/index.js";
 
 export interface HttpImportModalProps {
   open: boolean;
@@ -85,7 +85,6 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
   const [scriptName, setScriptName] = useState("");
   const [language, setLanguage] = useState<HttpImportScriptLanguage>("ts");
   const [envName, setEnvName] = useState("");
-  const [useAccountEnv, setUseAccountEnv] = useState(true);
   const [impersonate, setImpersonate] = useState<ImpersonateSelectValue>("off");
   const [saveExtractedEnv, setSaveExtractedEnv] = useState(false);
   const [authExpiredKeywordsInput, setAuthExpiredKeywordsInput] = useState("");
@@ -134,7 +133,6 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
     setScriptName("");
     setLanguage("ts");
     setEnvName("");
-    setUseAccountEnv(true);
     setImpersonate("off");
     setSaveExtractedEnv(false);
     setAuthExpiredKeywordsInput("");
@@ -200,7 +198,6 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
       setScriptName(res.suggestedName);
       setLanguage("ts");
       setEnvName(res.suggestedEnvName ?? "");
-      setUseAccountEnv(true);
       setImpersonate(res.suggestedImpersonate ?? "off");
       setSaveExtractedEnv(false);
       setAuthExpiredKeywordsInput("");
@@ -395,7 +392,6 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
         name: scriptName.trim() || undefined,
         language,
         envName: envName.trim() || undefined,
-        useAccountEnv,
         impersonate: impersonate === "off" ? false : impersonate,
         saveExtractedEnv: Boolean(hasSelectedCredential && saveExtractedEnv),
         ...(authExpiredKeywords.length > 0 ? { authExpiredKeywords } : {}),
@@ -551,9 +547,12 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               />
               <div className="pl-row pl-gap-2 pl-flex-wrap">
                 {parsed.noiseCount > 0 && (
-                  <label className="pl-row pl-gap-1-5 pl-text-sm pl-pointer">
-                    <input
-                      type="checkbox"
+                  <label
+                    htmlFor="http-import-show-noise"
+                    className="pl-row pl-gap-1-5 pl-text-sm pl-pointer"
+                  >
+                    <Checkbox
+                      id="http-import-show-noise"
                       checked={showNoise}
                       onChange={(e) => setShowNoise(e.target.checked)}
                     />
@@ -711,9 +710,12 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         >
                           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </Button>
-                        <label className="pl-row pl-gap-2 pl-flex-1 pl-min-w-0 pl-pointer">
-                          <input
-                            type="checkbox"
+                        <label
+                          htmlFor={`http-import-req-${r.index}`}
+                          className="pl-row pl-gap-2 pl-flex-1 pl-min-w-0 pl-pointer"
+                        >
+                          <Checkbox
+                            id={`http-import-req-${r.index}`}
                             checked={checked}
                             onChange={() => toggleIndex(r.index)}
                           />
@@ -1087,7 +1089,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldLanguage")}</span>
                 <select
-                  className="pl-input"
+                  className="pl-select"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as HttpImportScriptLanguage)}
                 >
@@ -1098,7 +1100,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldImpersonate")}</span>
                 <select
-                  className="pl-input"
+                  className="pl-select"
                   value={impersonate}
                   onChange={(e) => setImpersonate(e.target.value as ImpersonateSelectValue)}
                 >
@@ -1192,17 +1194,12 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   background: "var(--surface-2, rgba(128,128,128,0.06))",
                 }}
               >
-                <label className="pl-row pl-gap-2 pl-text-sm pl-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useAccountEnv}
-                    onChange={(e) => setUseAccountEnv(e.target.checked)}
-                  />
-                  <span>{t("scripts.httpImport.useAccountEnv")}</span>
-                </label>
-                <label className="pl-row pl-gap-2 pl-text-sm pl-pointer">
-                  <input
-                    type="checkbox"
+                <label
+                  htmlFor="http-import-save-env"
+                  className="pl-row pl-gap-2 pl-text-sm pl-pointer"
+                >
+                  <Checkbox
+                    id="http-import-save-env"
                     checked={saveExtractedEnv}
                     onChange={(e) => setSaveExtractedEnv(e.target.checked)}
                   />

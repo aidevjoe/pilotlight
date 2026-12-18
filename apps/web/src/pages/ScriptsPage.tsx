@@ -675,13 +675,10 @@ export function ScriptsPage() {
         ...(opts?.params ? { params: opts.params } : {}),
       });
       const isQueued = res.item?.status === "queued";
-      const batchSize = res.item?.batchSize ?? 0;
       notifyRunStarted(
-        batchSize > 1
-          ? t("scripts.toast.startedAccountBatch", { name: displayName, count: batchSize })
-          : isQueued
-            ? t("scripts.toast.queuedOne", { name: displayName })
-            : t("scripts.toast.startedOne", { name: displayName }),
+        isQueued
+          ? t("scripts.toast.queuedOne", { name: displayName })
+          : t("scripts.toast.startedOne", { name: displayName }),
         res.item?.runId,
         t("schedules.headlessBadge"),
         {

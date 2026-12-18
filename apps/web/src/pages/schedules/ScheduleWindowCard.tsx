@@ -1,7 +1,13 @@
 import type { ScheduleDefinition, ScheduleType } from "@pilot/contracts";
 import { Clock, ListChecks, Pencil, Play, Server, Smartphone, Trash2 } from "lucide-react";
 import { Fragment } from "react";
-import { Badge, Button, EntityActionBar, ToggleSwitch } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  EntityActionBar,
+  ToggleSwitch,
+} from "../../components/ui/index.js";
 import type { SchedulePreviewItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
@@ -19,7 +25,6 @@ export interface ScheduleWindowCardProps {
   deviceNameMap: ReadonlyMap<string, string>;
   targetOptionMap: ReadonlyMap<string, ScriptTargetOption>;
   targetLabelMap: ReadonlyMap<string, string>;
-  accountEnv?: string;
   isTriggering: boolean;
   isHeadlessMode?: boolean;
   selected?: boolean;
@@ -37,7 +42,6 @@ export function ScheduleWindowCard({
   deviceNameMap,
   targetOptionMap,
   targetLabelMap,
-  accountEnv,
   isTriggering,
   isHeadlessMode = false,
   selected = false,
@@ -85,7 +89,7 @@ export function ScheduleWindowCard({
         : `${
             mode === "window"
               ? winRanges.length > 1
-                ? t("schedules.windowsSummaryTag", { count: winRanges.length })
+                ? t("schedules.windowsSummaryTag")
                 : t("schedules.windowSummaryTag", {
                     start: winRanges[0]?.start ?? "09:00",
                     end: winRanges[0]?.end ?? "09:30",
@@ -128,9 +132,7 @@ export function ScheduleWindowCard({
       <div className="pl-between pl-schedule-card-top pl-flex-wrap pl-gap-2">
         <div className="pl-row pl-flex-wrap pl-schedule-card-head-main pl-disabled-dim">
           {onToggleSelect && (
-            <input
-              type="checkbox"
-              className="pl-env-checkbox"
+            <Checkbox
               checked={selected}
               aria-label={w.label}
               onChange={() => onToggleSelect(w.id)}
@@ -159,14 +161,6 @@ export function ScheduleWindowCard({
           )}
           {isHeadless && !isHeadlessMode && w.recovery?.enabled && w.recovery.recoveryStep && (
             <Badge tone="success">{t("schedules.recoveryBadge")}</Badge>
-          )}
-          {accountEnv && (
-            <Badge tone="info">{t("schedules.accountRunBadge", { envName: accountEnv })}</Badge>
-          )}
-          {accountEnv && w.accountRun?.accountTags && w.accountRun.accountTags.length > 0 && (
-            <Badge tone="neutral">
-              {t("schedules.accountRunTagsBadge", { tags: w.accountRun.accountTags.join(", ") })}
-            </Badge>
           )}
           {schedType === "cron" ? (
             <Badge tone="amber">{w.cronExpr}</Badge>

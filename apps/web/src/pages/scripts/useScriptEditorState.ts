@@ -87,8 +87,7 @@ export function useScriptEditorState({
   const [editingIsSuite, setEditingIsSuite] = useState(false);
   const [platforms, setPlatforms] = useState<ScriptPlatformItem[]>(["android"]);
   const [permissions, setPermissions] = useState<string[]>(["device.read", "ocr.read"]);
-  const [accountEnv, setAccountEnv] = useState("");
-  const [allowedEnvText, setAllowedEnvText] = useState("");
+  const [envText, setEnvText] = useState("");
   const [entryPath, setEntryPath] = useState("index.ts");
   const [editorFiles, setEditorFiles] = useState<ScriptEditorFile[]>(() => [
     { path: "index.ts", content: buildDefaultScriptTemplate(t) },
@@ -139,11 +138,7 @@ export function useScriptEditorState({
       setEditingIsSuite(Boolean(existing.entries && existing.entries.length > 0));
       setPlatforms(existing.platforms ?? []);
       setPermissions([...(existing.permissions ?? existing.manifest.permissions)]);
-      const existingAccountEnv = existing.accountEnv ?? "";
-      setAccountEnv(existingAccountEnv);
-      setAllowedEnvText(
-        (existing.allowedEnv ?? []).filter((n) => n !== existingAccountEnv).join(", "),
-      );
+      setEnvText((existing.envAllowlist ?? []).join(", "));
       setEditorOpen(true);
 
       setLoadingEditorFiles(true);
@@ -204,8 +199,7 @@ export function useScriptEditorState({
       setEditingIsSuite(false);
       setPlatforms(defaultHeadless ? ["headless"] : resolveDefaultDevicePlatforms(runnableDevices));
       setPermissions(defaultHeadless ? [...DEFAULT_HEADLESS_PERMS] : [...DEFAULT_DEVICE_PERMS]);
-      setAccountEnv("");
-      setAllowedEnvText(defaultHeadless ? "MONITOR_URL" : "");
+      setEnvText(defaultHeadless ? "MONITOR_URL" : "");
       setEditorOpen(true);
     }
   };
@@ -241,11 +235,7 @@ export function useScriptEditorState({
     setEditingIsSuite(false);
     setPlatforms(draft.manifest.platforms ?? ["headless"]);
     setPermissions([...draft.manifest.permissions]);
-    const importedAccountEnv = draft.manifest.accountEnv ?? "";
-    setAccountEnv(importedAccountEnv);
-    setAllowedEnvText(
-      (draft.manifest.allowedEnv ?? []).filter((n) => n !== importedAccountEnv).join(", "),
-    );
+    setEnvText((draft.manifest.envAllowlist ?? []).join(", "));
     setEditorOpen(true);
   };
 
@@ -277,14 +267,10 @@ export function useScriptEditorState({
       }
       return prev;
     });
-    if (effectiveMode === "headless" && !accountEnv.trim() && !allowedEnvText.trim()) {
-      setAllowedEnvText("MONITOR_URL");
-    } else if (
-      effectiveMode === "device" &&
-      !accountEnv.trim() &&
-      allowedEnvText.trim() === "MONITOR_URL"
-    ) {
-      setAllowedEnvText("");
+    if (effectiveMode === "headless" && !envText.trim()) {
+      setEnvText("MONITOR_URL");
+    } else if (effectiveMode === "device" && envText.trim() === "MONITOR_URL") {
+      setEnvText("");
     }
     setEditorFiles((prev) =>
       prev.map((f) => {
@@ -470,10 +456,9 @@ export function useScriptEditorState({
 
     setSavingEditor(true);
     try {
-      const cleanAccountEnv = accountEnv.trim();
-      const parsedAllowedEnv = Array.from(
+      const parsedEnv = Array.from(
         new Set(
-          allowedEnvText
+          envText
             .split(/[\s,，;；]+/)
             .map((v) => v.trim())
             .filter(Boolean),
@@ -499,8 +484,7 @@ export function useScriptEditorState({
         ...(editingIsSuite ? {} : { defaultInQueue }),
         platforms: platforms.length > 0 ? platforms : undefined,
         permissions,
-        accountEnv: cleanAccountEnv,
-        allowedEnv: parsedAllowedEnv,
+        envAllowlist: parsedEnv,
         params: parsedParams,
       });
 
@@ -645,10 +629,8 @@ export function useScriptEditorState({
       onPlatformsChange: setPlatforms,
       permissions,
       onPermissionsChange: setPermissions,
-      accountEnv,
-      onAccountEnvChange: setAccountEnv,
-      allowedEnvText,
-      onAllowedEnvTextChange: setAllowedEnvText,
+      envText,
+      onEnvTextChange: setEnvText,
       permissionOptions,
       paramsJson,
       onParamsJsonChange: setParamsJson,

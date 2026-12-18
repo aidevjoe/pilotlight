@@ -161,15 +161,9 @@ export const sdkEnUS = {
   "sdk.ctx.env.list.info": "Return all enabled credential entries for multi-account iteration.",
   "sdk.ctx.env.markStatus.detail": "env.status · report credential status",
   "sdk.ctx.env.markStatus.info": 'Update credential status to "active" | "expired" | "invalid".',
-  "sdk.ctx.env.markCurrent.detail": "env.status · report current account credential status",
-  "sdk.ctx.env.markCurrent.info":
-    "Update the current account's credential status in manifest.accountEnv scripts without passing envId.",
   "sdk.ctx.env.set.detail": "env.write · write back credential value",
   "sdk.ctx.env.set.info":
     "Write a refreshed value for an allowlisted env var and reset status to active; immediately redacted in logs and kept in memory during dry-run.",
-  "sdk.ctx.env.setCurrent.detail": "env.write · write back current account credential",
-  "sdk.ctx.env.setCurrent.info":
-    "Overwrite the active account's credential value and reset status to active (ideal for cross-modal recovery scripts).",
   "sdk.ctx.log.info.detail": "(message, meta?) => void",
   "sdk.ctx.log.info.info": "Write an info log line with optional structured metadata.",
   "sdk.ctx.log.debug.detail": "(message, meta?) => void",
@@ -254,13 +248,10 @@ export const sdkEnUS = {
   "sdk.ctx.run.pilotVersion.detail": "string · host Pilotlight version",
   "sdk.ctx.run.pilotVersion.info":
     "Current host Pilotlight SemVer version for runtime capability detection.",
-  "sdk.ctx.run.account.detail": "ScriptRunAccountInfo | undefined · active account metadata",
-  "sdk.ctx.run.account.info":
-    "Injected active account metadata (envId, envName, remark, tags) for manifest.accountEnv scripts.",
   "sdk.ctx.run.setOutput.detail":
     "(data: Record<string, unknown>) => void · set structured run output",
   "sdk.ctx.run.setOutput.info":
-    "Incrementally merges structured output (64 KB max, auto-redacted) shown in history cards, batch summaries, and {{output.xxx}} notification templates.",
+    "Incrementally merges structured output (64 KB max, auto-redacted) shown in history cards and {{output.xxx}} notification templates.",
   "sdk.ctx.run.saveArtifact.detail":
     "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · save run artifact",
   "sdk.ctx.run.saveArtifact.info":

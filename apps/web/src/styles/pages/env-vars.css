@@ -76,15 +76,6 @@
   vertical-align: middle;
 }
 
-.pl-env-checkbox {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--accent-primary);
-  vertical-align: middle;
-}
-
 .pl-env-table th.pl-env-status-cell,
 .pl-env-table td.pl-env-status-cell {
   width: 1%;

@@ -11,10 +11,8 @@ export interface EditorPermissionsTabProps {
   permissions: string[];
   detectedPermissions?: readonly string[];
   onPermissionsChange: (next: string[]) => void;
-  accountEnv: string;
-  onAccountEnvChange: (v: string) => void;
-  allowedEnvText: string;
-  onAllowedEnvTextChange: (v: string) => void;
+  envText: string;
+  onEnvTextChange: (v: string) => void;
   permissionOptions: ReadonlyArray<PermissionOptionItem>;
 }
 
@@ -24,15 +22,12 @@ export function EditorPermissionsTab({
   permissions,
   detectedPermissions = [],
   onPermissionsChange,
-  accountEnv,
-  onAccountEnvChange,
-  allowedEnvText,
-  onAllowedEnvTextChange,
+  envText,
+  onEnvTextChange,
   permissionOptions,
 }: EditorPermissionsTabProps) {
   const { t } = useI18n();
   const permIdPrefix = useId();
-  const accountEnvDatalistId = useId();
   const headlessContext = isHeadlessOnly || Boolean(isHeadlessMode);
   const hasEnvPermission =
     permissions.includes("env.read") ||
@@ -71,16 +66,14 @@ export function EditorPermissionsTab({
     [detectedPermissions.length, detectedSet, permissions],
   );
 
-  const allowedEnvList = useMemo(() => parseEnvVarList(allowedEnvText), [allowedEnvText]);
-  const allowedEnvSet = useMemo(() => new Set(allowedEnvList), [allowedEnvList]);
-  const cleanAccountEnv = accountEnv.trim();
+  const envList = useMemo(() => parseEnvVarList(envText), [envText]);
+  const envSet = useMemo(() => new Set(envList), [envList]);
 
-  const handleToggleAllowedEnvName = (envName: string) => {
-    if (envName === cleanAccountEnv) return;
-    const next = allowedEnvSet.has(envName)
-      ? allowedEnvList.filter((name) => name !== envName)
-      : [...allowedEnvList, envName];
-    onAllowedEnvTextChange(next.join(", "));
+  const handleToggleEnvName = (envName: string) => {
+    const next = envSet.has(envName)
+      ? envList.filter((name) => name !== envName)
+      : [...envList, envName];
+    onEnvTextChange(next.join(", "));
   };
 
   const primaryPermissions = headlessContext
@@ -256,7 +249,7 @@ export function EditorPermissionsTab({
                 <p className="muted" style={{ fontSize: "var(--text-xs)", margin: "2px 0 0" }}>
                   {t("scripts.editor.envAllowlistHint")}
                 </p>
-                {!cleanAccountEnv && !allowedEnvText.trim() && (
+                {!envText.trim() && (
                   <p
                     className="pl-text-warn"
                     style={{ fontSize: "var(--text-xs)", margin: "4px 0 0" }}
@@ -265,56 +258,33 @@ export function EditorPermissionsTab({
                   </p>
                 )}
               </div>
-              <div className="pl-grid pl-grid-2 pl-gap-2-5">
-                <label className="pl-field">
-                  <span className="pl-label">{t("scripts.editor.fieldAccountEnv")}</span>
-                  <input
-                    className="pl-input mono"
-                    list={knownEnvNames.length > 0 ? accountEnvDatalistId : undefined}
-                    value={accountEnv}
-                    onChange={(e) => onAccountEnvChange(e.target.value)}
-                    placeholder={t("scripts.editor.fieldAccountEnvPlaceholder")}
-                  />
-                  {knownEnvNames.length > 0 && (
-                    <datalist id={accountEnvDatalistId}>
-                      {knownEnvNames.map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
-                  )}
-                </label>
-                <label className="pl-field">
-                  <span className="pl-label">{t("scripts.editor.fieldAllowedEnv")}</span>
-                  <input
-                    className="pl-input mono"
-                    value={allowedEnvText}
-                    onChange={(e) => onAllowedEnvTextChange(e.target.value)}
-                    placeholder={t("scripts.editor.fieldAllowedEnvPlaceholder")}
-                  />
-                </label>
-              </div>
+              <label className="pl-field">
+                <span className="pl-label">{t("scripts.editor.fieldEnv")}</span>
+                <input
+                  className="pl-input mono"
+                  value={envText}
+                  onChange={(e) => onEnvTextChange(e.target.value)}
+                  placeholder={t("scripts.editor.fieldEnvPlaceholder")}
+                />
+              </label>
               {knownEnvNames.length > 0 && (
                 <div className="pl-flex-col pl-gap-1">
                   <span className="muted pl-text-2xs">{t("scripts.editor.envQuickPickLabel")}</span>
                   <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                     {knownEnvNames.map((name) => {
-                      const isAccount = name === cleanAccountEnv;
-                      const isAllowed = isAccount || allowedEnvSet.has(name);
+                      const isAllowed = envSet.has(name);
                       return (
                         <button
                           key={name}
                           type="button"
                           className="pl-editor-env-chip mono"
                           data-active={isAllowed || undefined}
-                          disabled={isAccount}
                           title={
-                            isAccount
-                              ? t("scripts.editor.envQuickPickAccountHint")
-                              : isAllowed
-                                ? t("scripts.editor.envQuickPickRemove")
-                                : t("scripts.editor.envQuickPickAdd")
+                            isAllowed
+                              ? t("scripts.editor.envQuickPickRemove")
+                              : t("scripts.editor.envQuickPickAdd")
                           }
-                          onClick={() => handleToggleAllowedEnvName(name)}
+                          onClick={() => handleToggleEnvName(name)}
                         >
                           {isAllowed && <Check size={10} aria-hidden="true" />}
                           <span>{name}</span>

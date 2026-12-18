@@ -185,10 +185,20 @@ export function EntityActionBar({
   );
 }
 
-export type CheckboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type">;
+export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
+  indeterminate?: boolean;
+}
 
-export function Checkbox({ className = "", ...props }: CheckboxProps) {
-  return <input type="checkbox" className={`pl-checkbox ${className}`.trim()} {...props} />;
+export function Checkbox({ className = "", indeterminate, ...props }: CheckboxProps) {
+  const ref = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = Boolean(indeterminate);
+    }
+  }, [indeterminate]);
+  return (
+    <input ref={ref} type="checkbox" className={`pl-checkbox ${className}`.trim()} {...props} />
+  );
 }
 
 export function SegmentedControl<T extends string | number>({
