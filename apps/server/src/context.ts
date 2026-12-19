@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -402,7 +403,9 @@ export function createControlPlaneContext(options: {
   });
   // 清理上次进程异常退出/重启遗留的阻塞式（mode='wait'）审批，保留异步审批，并清理孤儿附件目录
   approvalManager.cancelOrphanedWaitApprovals();
-  void approvalManager.cleanupOrphanAttachments({ maxMtimeMs: Date.now() });
+  if (fs.existsSync(approvalAttachmentStore.rootDir)) {
+    void approvalManager.cleanupOrphanAttachments({ maxMtimeMs: Date.now() });
+  }
 
   const runtimeRegistry = new TargetRuntimeRegistry();
   runtimeRegistry.register(
