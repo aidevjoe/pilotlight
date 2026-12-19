@@ -1369,7 +1369,7 @@ describe("@pilot/server error mapping & input hardening", () => {
         scriptGateway: { maxCallsPerSecond: "abc", maxCallsTotal: "abc", maxLogEntries: "abc" },
         ocr: { jpegQuality: "not-a-number" },
         scrcpy: { maxSize: -1 },
-        console: { port: 99_999, allowedHosts: "not-an-array" },
+        console: { port: 99_999 },
       }),
     });
     expect(bad.status).toBe(400);

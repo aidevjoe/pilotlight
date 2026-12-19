@@ -58,23 +58,6 @@ function assertEnum(value: unknown, path: string, allowed: readonly string[]): v
   }
 }
 
-function assertStringArray(
-  value: unknown,
-  path: string,
-  maxItems: number,
-  maxItemLen: number,
-): void {
-  if (!Array.isArray(value)) {
-    fail(path, "must be an array of strings");
-  }
-  if (value.length > maxItems) {
-    fail(path, `must have at most ${maxItems} items`);
-  }
-  value.forEach((item, idx) => {
-    assertString(item, `${path}[${idx}]`, maxItemLen);
-  });
-}
-
 function assertSection(value: unknown, path: string): Record<string, unknown> {
   if (!isPlainObject(value)) {
     fail(path, "must be an object");
@@ -209,9 +192,6 @@ function assertOptionalHttpBaseUrl(value: unknown, path: string): void {
 const CONSOLE_RULES = {
   host: (v: unknown, p: string) => assertString(v, p, 255),
   port: (v: unknown, p: string) => assertInt(v, p, 1, 65_535),
-  allowedHosts: (v: unknown, p: string) => assertStringArray(v, p, 64, 255),
-  maxHistoryRecords: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
-  statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
   ignoredScriptVersions: (v: unknown, p: string) => assertStringRecord(v, p, 256, 128, 64),

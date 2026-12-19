@@ -463,7 +463,7 @@ describe("@pilot/storage", () => {
       ruleId: "r-fail",
       name: "Task failures",
       enabled: true,
-      events: ["run.failed", "patrol.blocked"],
+      events: ["run.failed", "script.notify"],
       minSeverity: "error",
       targetIds: [],
       channelIds: ["bark-main"],
@@ -543,12 +543,6 @@ describe("@pilot/storage config validation", () => {
     );
 
     expect(() => repo.saveConfig({ console: { port: 99_999 } })).toThrow(/console\.port/);
-    expect(() => repo.saveConfig({ console: { allowedHosts: "not-an-array" } as never })).toThrow(
-      /console\.allowedHosts/,
-    );
-    expect(() => repo.saveConfig({ console: { statusPushIntervalMs: 1 } })).toThrow(
-      /console\.statusPushIntervalMs/,
-    );
     expect(() => repo.saveConfig({ console: { autoCheckUpdates: "yes" } as never })).toThrow(
       /console\.autoCheckUpdates/,
     );
@@ -617,7 +611,6 @@ describe("@pilot/storage config validation", () => {
       scrcpy: { maxSize: 0, maxFps: 0, iFrameInterval: 0, policyIntervalSeconds: 0.1 },
       console: {
         port: 1,
-        allowedHosts: ["127.0.0.1", "localhost"],
         autoCheckUpdates: false,
         ignoredUpdateVersion: "0.3.1",
         ignoredScriptVersions: { "demo.script": "1.2.0" },
@@ -633,7 +626,6 @@ describe("@pilot/storage config validation", () => {
 
     expect(saved.ocr.jpegQuality).toBe(100);
     expect(saved.scrcpy.maxSize).toBe(0);
-    expect(saved.console.allowedHosts).toEqual(["127.0.0.1", "localhost"]);
     expect(saved.console.autoCheckUpdates).toBe(false);
     expect(saved.console.ignoredUpdateVersion).toBe("0.3.1");
     expect(saved.console.ignoredScriptVersions).toEqual({ "demo.script": "1.2.0" });

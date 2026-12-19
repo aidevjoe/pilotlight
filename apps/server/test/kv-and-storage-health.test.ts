@@ -140,7 +140,7 @@ export default defineHeadlessScript({
     expect(ctx.auditRepo.query({ action: "script.store_clear" }).items.length).toBe(1);
   });
 
-  it("reports storage health, detects zombie schedules, and reclaims orphan files and expired KV", async () => {
+  it("reports storage health and reclaims orphan files and expired KV", async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pilot-storage-health-"));
     inst = await startControlPlane({
       dbPath: path.join(tmpDir, "pilot.sqlite"),
@@ -171,64 +171,10 @@ export default defineHeadlessScript({
     fs.utimesSync(orphanAppDir, pastTime, pastTime);
 
     // Seed an expired KV entry
-    ctx.kvRepo.set("script:zombie-demo", "expired_key", {
+    ctx.kvRepo.set("script:storage-demo", "expired_key", {
       __pilotTtl: 1,
       exp: Date.now() - 10_000,
       v: "old",
-    });
-
-    // Seed 2 zombie schedules (missing script + empty steps)
-    ctx.scheduleRepo.upsertSchedule({
-      id: "sched-missing-script",
-      label: "Broken Script Job",
-      enabled: true,
-      scheduleType: "cron",
-      targetKind: "headless",
-      cronExpr: "0 9 * * *",
-      jitter: {
-        enabled: false,
-        mode: "off",
-        offsetMin: 0,
-        offsetMax: 0,
-        granularity: "second",
-        deviceStagger: false,
-        staggerSeconds: 0,
-      },
-      catchup: false,
-      catchupWindowSeconds: 0,
-      overlap: "queue",
-      taskTimeoutSeconds: 0,
-      retryLimit: 0,
-      retryDelaySeconds: 0,
-      steps: ["script:nonexistent.script"],
-      targetIds: [],
-      taskKinds: [],
-    });
-    ctx.scheduleRepo.upsertSchedule({
-      id: "sched-empty",
-      label: "Empty Job",
-      enabled: true,
-      scheduleType: "cron",
-      targetKind: "headless",
-      cronExpr: "0 10 * * *",
-      jitter: {
-        enabled: false,
-        mode: "off",
-        offsetMin: 0,
-        offsetMax: 0,
-        granularity: "second",
-        deviceStagger: false,
-        staggerSeconds: 0,
-      },
-      catchup: false,
-      catchupWindowSeconds: 0,
-      overlap: "queue",
-      taskTimeoutSeconds: 0,
-      retryLimit: 0,
-      retryDelaySeconds: 0,
-      steps: [],
-      targetIds: [],
-      taskKinds: [],
     });
 
     // GET /api/system/storage-health
@@ -241,11 +187,6 @@ export default defineHeadlessScript({
         artifacts: { bytes: number; fileCount: number };
         approvalAttachments: { bytes: number; fileCount: number };
       };
-      schedules: {
-        enabledCount: number;
-        zombieCount: number;
-        zombies: Array<{ scheduleId: string; reason: string }>;
-      };
     };
 
     expect(report.sqlite.totalBytes).toBeGreaterThan(0);
@@ -253,12 +194,6 @@ export default defineHeadlessScript({
     expect(report.tables.expiredKvEntries).toBe(1);
     expect(report.directories.artifacts.bytes).toBeGreaterThanOrEqual(4096);
     expect(report.directories.approvalAttachments.bytes).toBeGreaterThanOrEqual(2048);
-    expect(report.schedules.enabledCount).toBe(2);
-    expect(report.schedules.zombieCount).toBe(2);
-    expect(report.schedules.zombies.map((z) => `${z.scheduleId}:${z.reason}`).sort()).toEqual([
-      "sched-empty:empty_steps",
-      "sched-missing-script:missing_script",
-    ]);
 
     // POST /api/system/storage-reclaim
     const reclaimRes = await fetch(`${baseUrl}/api/system/storage-reclaim`, {

@@ -1,34 +1,12 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { TargetKind } from "@pilot/contracts";
 import type { ControlPlaneContext } from "./context.js";
-import { parseScriptTargetId } from "./scripts/script-entries.js";
-
-const STALE_SCHEDULE_DAYS = 30;
-const NEW_SCHEDULE_GRACE_DAYS = 7;
 
 export interface DirectoryDiskUsage {
   path: string;
   bytes: number;
   fileCount: number;
-}
-
-export type ZombieScheduleReason =
-  | "empty_steps"
-  | "missing_script"
-  | "disabled_script"
-  | "missing_device"
-  | "disabled_device"
-  | "stale_no_runs";
-
-export interface ZombieScheduleItem {
-  scheduleId: string;
-  label: string;
-  targetKind: TargetKind;
-  reason: ZombieScheduleReason;
-  detail: string;
-  lastFiredAt: number | null;
 }
 
 export interface StorageHealthReport {
@@ -59,12 +37,6 @@ export interface StorageHealthReport {
     scripts: DirectoryDiskUsage;
   };
   totalTrackedBytes: number;
-  schedules: {
-    totalCount: number;
-    enabledCount: number;
-    zombieCount: number;
-    zombies: ZombieScheduleItem[];
-  };
 }
 
 export interface StorageReclaimResult {
@@ -132,184 +104,6 @@ function queryScalarNumber(ctx: ControlPlaneContext, sql: string): number {
   }
 }
 
-function detectZombieSchedules(
-  ctx: ControlPlaneContext,
-  nowMs: number,
-): StorageHealthReport["schedules"] {
-  const schedules = ctx.scheduleRepo.listSchedules();
-  const scriptsById = new Map(ctx.scriptRepo.list().map((s) => [s.scriptId, s]));
-  const devicesById = new Map(ctx.deviceRepo.list().map((d) => [d.deviceId, d]));
-
-  // 查询 schedules.updated_at 与 schedule_states.lastFiredAt 聚合，避免 N+1 查询
-  const scheduleMetaRows = ctx.db.queryAll<{ schedule_id: string; updated_at: number }>(
-    "SELECT schedule_id, updated_at FROM schedules",
-  );
-  const updatedAtById = new Map(
-    scheduleMetaRows.map((r) => [r.schedule_id, Number(r.updated_at ?? 0)]),
-  );
-
-  const stateRows = ctx.db.queryAll<{ schedule_id: string; state_json: string }>(
-    "SELECT schedule_id, state_json FROM schedule_states",
-  );
-  const lastFiredById = new Map<string, number>();
-  for (const row of stateRows) {
-    try {
-      const parsed = JSON.parse(row.state_json) as { lastFiredAt?: unknown };
-      if (typeof parsed.lastFiredAt === "number" && Number.isFinite(parsed.lastFiredAt)) {
-        const prev = lastFiredById.get(row.schedule_id) ?? 0;
-        if (parsed.lastFiredAt > prev) {
-          lastFiredById.set(row.schedule_id, parsed.lastFiredAt);
-        }
-      }
-    } catch {
-      // ignore malformed state_json
-    }
-  }
-
-  const zombies: ZombieScheduleItem[] = [];
-  let enabledCount = 0;
-  const staleCutoffMs = nowMs - STALE_SCHEDULE_DAYS * 86_400_000;
-  const newGraceCutoffMs = nowMs - NEW_SCHEDULE_GRACE_DAYS * 86_400_000;
-
-  for (const schedule of schedules) {
-    if (!schedule.enabled) continue;
-    enabledCount += 1;
-
-    const targetKind: TargetKind = schedule.targetKind === "headless" ? "headless" : "device";
-    const lastFiredAt = lastFiredById.get(schedule.id) ?? null;
-    const updatedAt = updatedAtById.get(schedule.id) ?? nowMs;
-
-    const steps = Array.isArray(schedule.steps) ? schedule.steps : [];
-    if (steps.length === 0) {
-      zombies.push({
-        scheduleId: schedule.id,
-        label: schedule.label,
-        targetKind,
-        reason: "empty_steps",
-        detail: "",
-        lastFiredAt,
-      });
-      continue;
-    }
-
-    const missingScripts: string[] = [];
-    const disabledScripts: string[] = [];
-    for (const step of steps) {
-      const parsed = parseScriptTargetId(step);
-      if (!parsed) continue;
-      const rec = scriptsById.get(parsed.scriptId);
-      if (!rec) {
-        missingScripts.push(parsed.scriptId);
-      } else if (!rec.enabled) {
-        disabledScripts.push(rec.name || parsed.scriptId);
-      }
-    }
-
-    if (missingScripts.length > 0) {
-      zombies.push({
-        scheduleId: schedule.id,
-        label: schedule.label,
-        targetKind,
-        reason: "missing_script",
-        detail: missingScripts.join(", "),
-        lastFiredAt,
-      });
-      continue;
-    }
-
-    if (disabledScripts.length > 0) {
-      zombies.push({
-        scheduleId: schedule.id,
-        label: schedule.label,
-        targetKind,
-        reason: "disabled_script",
-        detail: disabledScripts.join(", "),
-        lastFiredAt,
-      });
-      continue;
-    }
-
-    if (targetKind === "device") {
-      const boundIds = Array.isArray(schedule.targetIds)
-        ? schedule.targetIds.filter((id) => typeof id === "string" && id.trim().length > 0)
-        : [];
-      if (boundIds.length > 0) {
-        const matched = boundIds
-          .map((id) => devicesById.get(id))
-          .filter((d): d is NonNullable<typeof d> => Boolean(d));
-        if (matched.length === 0) {
-          zombies.push({
-            scheduleId: schedule.id,
-            label: schedule.label,
-            targetKind,
-            reason: "missing_device",
-            detail: boundIds.join(", "),
-            lastFiredAt,
-          });
-          continue;
-        }
-        if (matched.every((d) => !d.enabled)) {
-          zombies.push({
-            scheduleId: schedule.id,
-            label: schedule.label,
-            targetKind,
-            reason: "disabled_device",
-            detail: matched.map((d) => d.name || d.deviceId).join(", "),
-            lastFiredAt,
-          });
-          continue;
-        }
-      } else {
-        const allDevices = [...devicesById.values()];
-        if (allDevices.length === 0) {
-          zombies.push({
-            scheduleId: schedule.id,
-            label: schedule.label,
-            targetKind,
-            reason: "missing_device",
-            detail: "",
-            lastFiredAt,
-          });
-          continue;
-        }
-        if (allDevices.every((d) => !d.enabled)) {
-          zombies.push({
-            scheduleId: schedule.id,
-            label: schedule.label,
-            targetKind,
-            reason: "disabled_device",
-            detail: "",
-            lastFiredAt,
-          });
-          continue;
-        }
-      }
-    }
-
-    // 长期未触发（超过 30 天未运行，且配置已存在超过 7 天，避免刚创建即误报）
-    if (
-      (lastFiredAt !== null && lastFiredAt < staleCutoffMs) ||
-      (lastFiredAt === null && updatedAt > 0 && updatedAt < newGraceCutoffMs)
-    ) {
-      zombies.push({
-        scheduleId: schedule.id,
-        label: schedule.label,
-        targetKind,
-        reason: "stale_no_runs",
-        detail: "",
-        lastFiredAt,
-      });
-    }
-  }
-
-  return {
-    totalCount: schedules.length,
-    enabledCount,
-    zombieCount: zombies.length,
-    zombies,
-  };
-}
-
 async function measureTrackedStorage(ctx: ControlPlaneContext): Promise<{
   dbPath: string;
   dbBytes: number;
@@ -369,8 +163,6 @@ export async function inspectStorageAndRuntimeHealth(
     auditLogs: queryScalarNumber(ctx, "SELECT COUNT(*) AS cnt FROM audit_logs"),
   };
 
-  const schedules = detectZombieSchedules(ctx, nowMs);
-
   return {
     checkedAt: nowMs,
     sqlite: {
@@ -387,7 +179,6 @@ export async function inspectStorageAndRuntimeHealth(
     tables,
     directories: storage.directories,
     totalTrackedBytes: storage.totalTrackedBytes,
-    schedules,
   };
 }
 

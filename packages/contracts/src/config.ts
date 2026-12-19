@@ -84,9 +84,6 @@ export function normalizeAppLocale(locale?: string | null): AppLocale {
 export interface ConsoleConfig {
   host: string;
   port: number;
-  allowedHosts: string[];
-  maxHistoryRecords: number;
-  statusPushIntervalMs: number;
   autoCheckUpdates: boolean;
   ignoredUpdateVersion: string;
   /** 已忽略更新提醒的脚本版本映射（scriptId -> 被忽略的 SemVer 版本号）。 */
@@ -208,9 +205,6 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   console: {
     host: "0.0.0.0",
     port: DEFAULT_SERVER_PORT,
-    allowedHosts: ["127.0.0.1", "localhost", "[::1]", "::1"],
-    maxHistoryRecords: 200,
-    statusPushIntervalMs: 150,
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
     ignoredScriptVersions: {},
