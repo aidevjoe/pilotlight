@@ -13,9 +13,11 @@ import {
   Badge,
   Button,
   CollapsibleSection,
+  Input,
   InternalIdMeta,
   Modal,
   SegmentedControl,
+  Select,
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
@@ -427,9 +429,10 @@ export function DeviceFormModal({
       <div className="pl-field">
         <span className="pl-label">{t("devices.form.addrLabel")}</span>
         <div className="pl-row pl-gap-2">
-          <input
+          <Input
             ref={addrInputRef}
-            className="pl-input mono pl-flex-1"
+            mono
+            className="pl-flex-1"
             aria-invalid={Boolean(addrError) || undefined}
             value={transportAddr}
             onChange={(e) => {
@@ -469,8 +472,7 @@ export function DeviceFormModal({
       </div>
       <label className="pl-field">
         <span className="pl-label">{t("devices.form.nameLabel")}</span>
-        <input
-          className="pl-input"
+        <Input
           value={name}
           onChange={(e) => {
             const nextName = e.target.value;
@@ -567,8 +569,8 @@ export function DeviceFormModal({
             <>
               <label className="pl-field pl-mb-0">
                 <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   value={deviceId}
                   onChange={(e) => {
                     setDeviceId(e.target.value);
@@ -595,8 +597,7 @@ export function DeviceFormModal({
               <div className={editing ? "pl-grid pl-grid-2" : undefined}>
                 <label className="pl-field pl-mb-0">
                   <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={castingPreset}
                     onChange={(e) =>
                       setCastingPreset(
@@ -614,13 +615,12 @@ export function DeviceFormModal({
                     {castingPreset === "custom" && (
                       <option value="custom">{t("settings.casting.qualityCustom")}</option>
                     )}
-                  </select>
+                  </Select>
                 </label>
                 {editing && (
                   <label className="pl-field pl-mb-0">
                     <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
-                    <select
-                      className="pl-select"
+                    <Select
                       value={castingCodec}
                       onChange={(e) =>
                         setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
@@ -630,7 +630,7 @@ export function DeviceFormModal({
                       <option value="auto">{t("settings.casting.codecAuto")}</option>
                       <option value="h264">H.264</option>
                       <option value="h265">H.265</option>
-                    </select>
+                    </Select>
                   </label>
                 )}
               </div>
@@ -653,15 +653,15 @@ export function DeviceFormModal({
         >
           <div className="muted pl-text-xs">{t("devices.form.pairGuide")}</div>
           <div className="pl-row pl-gap-2 pl-flex-wrap">
-            <input
-              className="pl-input mono"
+            <Input
+              mono
               style={{ flex: 2, minWidth: 160 }}
               value={pairAddr}
               onChange={(e) => setPairAddr(e.target.value)}
               placeholder={t("devices.form.pairAddrPlaceholder")}
             />
-            <input
-              className="pl-input mono"
+            <Input
+              mono
               style={{ flex: 1, minWidth: 100 }}
               value={pairingCode}
               onChange={(e) => setPairingCode(e.target.value)}

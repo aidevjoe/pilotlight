@@ -21,7 +21,7 @@ import type { RecordedUserGesture } from "../../lib/api/types.js";
 import { type TranslateFn, translate, useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { formatSelectorMatcherObject, type SelectorCandidate } from "../../lib/smart-selector.js";
-import { Badge, Button, SegmentedControl, ToggleSwitch } from "../ui/index.js";
+import { Badge, Button, Input, SegmentedControl, ToggleSwitch } from "../ui/index.js";
 
 export interface RecordedStep {
   id: number;
@@ -516,8 +516,7 @@ export function ScriptRecorderPanel({
               </span>
             </div>
             <div className="pl-recorder-actions">
-              <input
-                className="pl-input"
+              <Input
                 style={{ flex: 1, minWidth: 150, height: 32, fontSize: "var(--text-sm)" }}
                 value={scriptName}
                 onChange={(e) => setScriptName(e.target.value)}

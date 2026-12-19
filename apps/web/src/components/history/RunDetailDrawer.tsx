@@ -35,8 +35,10 @@ import {
   EmptyState,
   ErrorState,
   FilterChip,
+  Input,
   InternalIdMeta,
   SegmentedControl,
+  Select,
   Skeleton,
 } from "../ui/index.js";
 import { FailureReplayCard } from "./FailureReplayCard.js";
@@ -587,6 +589,29 @@ export function RunDetailDrawer({
 
               <InternalIdMeta id={activeRun.runId} label={t("history.runIdLabel")} />
 
+              {activeRun.summary.headline && (
+                <section className="pl-drawer-section">
+                  <div className="pl-drawer-section-head">
+                    <strong>{t("history.headlineLabel")}</strong>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "var(--text-sm)",
+                      lineHeight: 1.6,
+                      whiteSpace: "pre-wrap",
+                    }}
+                  >
+                    {activeRun.summary.headline}
+                  </div>
+                  {activeRun.summary.reason &&
+                    activeRun.summary.reason !== activeRun.summary.headline && (
+                      <div className="muted pl-text-xs" style={{ marginTop: 6 }}>
+                        {activeRun.summary.reason}
+                      </div>
+                    )}
+                </section>
+              )}
+
               {runApprovals.length > 0 && (
                 <section className="pl-drawer-section">
                   <div className="pl-drawer-section-head">
@@ -640,13 +665,6 @@ export function RunDetailDrawer({
                 </section>
               )}
 
-              <RunOutputPanel
-                output={activeRun.output}
-                artifacts={activeArtifacts}
-                loading={detailLoading}
-                onCopied={() => pushToast(t("history.outputCopiedToast"), { tone: "success" })}
-              />
-
               <div className="pl-drawer-kv-grid">
                 <div className="pl-drawer-kv-cell">
                   <div className="pl-drawer-kv-label">{t("history.metaDevice")}</div>
@@ -676,7 +694,7 @@ export function RunDetailDrawer({
                 </div>
               </div>
 
-              {activeRun.summary.reason && (
+              {!activeRun.summary.headline && activeRun.summary.reason && (
                 <section className="pl-drawer-section">
                   <div className="pl-drawer-section-head">
                     <strong>{t("history.reasonLabel")}</strong>
@@ -686,6 +704,13 @@ export function RunDetailDrawer({
                   </div>
                 </section>
               )}
+
+              <RunOutputPanel
+                output={activeRun.output}
+                artifacts={activeArtifacts}
+                loading={detailLoading}
+                onCopied={() => pushToast(t("history.outputCopiedToast"), { tone: "success" })}
+              />
 
               {activeRun.summary.errors && activeRun.summary.errors.length > 0 && (
                 <section className="pl-diag-card" data-tone="danger">
@@ -785,7 +810,9 @@ export function RunDetailDrawer({
                               <Badge tone={stepTone.tone}>{stepTone.label}</Badge>
                             </td>
                             <td className="tabular muted">{formatDuration(st.durationMs)}</td>
-                            <td className="pl-text-xs">{st.error || st.reason || "—"}</td>
+                            <td className="pl-text-xs">
+                              {st.error || st.summary || st.reason || "—"}
+                            </td>
                           </tr>
                         );
                       })}
@@ -800,16 +827,16 @@ export function RunDetailDrawer({
             <div className="pl-drawer-stack">
               <div className="pl-history-log-toolbar">
                 <div className="pl-history-log-filters">
-                  <input
+                  <Input
                     type="search"
-                    className="pl-input pl-history-log-search"
+                    className="pl-history-log-search"
                     aria-label={t("history.logSearchAria")}
                     placeholder={t("history.grepPlaceholder")}
                     value={grep}
                     onChange={(e) => setGrep(e.target.value)}
                   />
-                  <select
-                    className="pl-select pl-history-log-select"
+                  <Select
+                    className="pl-history-log-select"
                     aria-label={t("history.logLevelAria")}
                     value={levels}
                     onChange={(e) => setLevels(e.target.value)}
@@ -818,9 +845,9 @@ export function RunDetailDrawer({
                     <option value="info,warn,error">{t("history.levelInfoUp")}</option>
                     <option value="warn,error">{t("history.levelWarnError")}</option>
                     <option value="debug">{t("history.levelDebug")}</option>
-                  </select>
-                  <select
-                    className="pl-select pl-history-log-select"
+                  </Select>
+                  <Select
+                    className="pl-history-log-select"
                     aria-label={t("history.logKindAria")}
                     value={kinds}
                     onChange={(e) => setKinds(e.target.value)}
@@ -830,7 +857,7 @@ export function RunDetailDrawer({
                     <option value="step">{t("history.kindSteps")}</option>
                     <option value="console">{t("history.kindConsole")}</option>
                     <option value="lifecycle">{t("history.kindLifecycle")}</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="pl-history-log-actions">
                   <div className="pl-history-log-chips">

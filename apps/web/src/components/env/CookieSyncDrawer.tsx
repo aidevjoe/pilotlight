@@ -39,8 +39,10 @@ import {
   FieldError,
   FilterChip,
   FormErrorBanner,
+  Input,
   Modal,
   SegmentedControl,
+  Select,
   Skeleton,
   ToggleSwitch,
 } from "../ui/index.js";
@@ -167,6 +169,7 @@ export function CookieSyncDrawer({
   const [showAdvancedCreds, setShowAdvancedCreds] = useState(false);
   const [formEnabled, setFormEnabled] = useState(true);
   const [formRules, setFormRules] = useState<EditableRule[]>([]);
+  const [expandedModalRuleIds, setExpandedModalRuleIds] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [initialFormSnap, setInitialFormSnap] = useState("");
   const [confirmDiscardModal, setConfirmDiscardModal] = useState(false);
@@ -311,6 +314,7 @@ export function CookieSyncDrawer({
     setShowAdvancedCreds(false);
     setFormEnabled(true);
     setFormRules([]);
+    setExpandedModalRuleIds({});
     setInitialFormSnap(serializeForm("", "push", "", 30, "", "", true, []));
     setConfirmDiscardModal(false);
     setFieldErrors({});
@@ -332,10 +336,19 @@ export function CookieSyncDrawer({
     setFormEnabled(source.enabled);
     const baseRules = source.rules.map(toEditableRule);
     const initRules = [...baseRules];
+    let addedRule: EditableRule | null = null;
     if (appendRulePrefill) {
-      baseRules.push(createBlankRule(baseRules.length + 1, appendRulePrefill));
+      addedRule = createBlankRule(baseRules.length + 1, appendRulePrefill);
+      baseRules.push(addedRule);
     }
     setFormRules(baseRules);
+    if (addedRule) {
+      setExpandedModalRuleIds({ [addedRule.id]: true });
+    } else if (baseRules.length === 1 && baseRules[0]) {
+      setExpandedModalRuleIds({ [baseRules[0].id]: true });
+    } else {
+      setExpandedModalRuleIds({});
+    }
     setInitialFormSnap(
       serializeForm(
         source.name,
@@ -438,6 +451,18 @@ export function CookieSyncDrawer({
     }
 
     if (Object.keys(nextErrors).length > 0) {
+      const rulesToExpand: Record<string, boolean> = {};
+      for (const errKey of Object.keys(nextErrors)) {
+        if (errKey.startsWith("rule:")) {
+          const ruleId = errKey.split(":")[1];
+          if (ruleId) {
+            rulesToExpand[ruleId] = true;
+          }
+        }
+      }
+      if (Object.keys(rulesToExpand).length > 0) {
+        setExpandedModalRuleIds((prev) => ({ ...prev, ...rulesToExpand }));
+      }
       setFieldErrors(nextErrors);
       return;
     }
@@ -1247,9 +1272,9 @@ export function CookieSyncDrawer({
                       return (
                         <div className="pl-cs-rules-section">
                           {src.rules.length > 5 && (
-                            <input
+                            <Input
                               type="search"
-                              className="pl-input pl-cs-rule-search"
+                              className="pl-cs-rule-search"
                               placeholder={t("env.cookieSync.ruleSearchPlaceholder")}
                               value={ruleSearchBySource[src.sourceId] ?? ""}
                               onChange={(e) =>
@@ -1424,156 +1449,159 @@ export function CookieSyncDrawer({
           </Button>
         }
       >
-        <div className="pl-flex-col pl-gap-3-5">
+        <div className="pl-flex-col pl-gap-4">
           <FormErrorBanner message={fieldErrors.form} />
-          <div className="pl-field">
-            <span className="pl-label">{t("env.cookieSync.modeLabel")}</span>
-            <SegmentedControl<CookieSyncMode>
-              ariaLabel={t("env.cookieSync.modeLabel")}
-              value={formMode}
-              onChange={(next) => {
-                setFormMode(next);
-                clearFieldError("remoteUrl", "uuid", "password");
-              }}
-              options={[
-                { value: "push", label: t("env.cookieSync.modePush") },
-                { value: "pull", label: t("env.cookieSync.modePull") },
-              ]}
-            />
+
+          <section className="pl-cs-modal-section">
+            <div className="pl-cs-modal-section-head">
+              <span className="pl-cs-modal-section-title">{t("env.cookieSync.sectionBasic")}</span>
+              <div className="pl-cs-modal-enable-inline">
+                <span className="pl-label">{t("env.cookieSync.fieldEnabled")}</span>
+                <ToggleSwitch
+                  checked={formEnabled}
+                  ariaLabel={t("env.cookieSync.fieldEnabled")}
+                  onChange={setFormEnabled}
+                />
+              </div>
+            </div>
+
+            <div className="pl-cs-modal-basic-row">
+              <label className="pl-field">
+                <span className="pl-label">{t("env.cookieSync.fieldName")}</span>
+                <Input
+                  placeholder={t("env.cookieSync.placeholderName")}
+                  invalid={Boolean(fieldErrors.name)}
+                  value={formName}
+                  onChange={(e) => {
+                    setFormName(e.target.value);
+                    clearFieldError("name");
+                  }}
+                />
+                <FieldError message={fieldErrors.name} />
+              </label>
+
+              <div className="pl-field">
+                <span className="pl-label">{t("env.cookieSync.modeLabel")}</span>
+                <SegmentedControl<CookieSyncMode>
+                  ariaLabel={t("env.cookieSync.modeLabel")}
+                  value={formMode}
+                  onChange={(next) => {
+                    setFormMode(next);
+                    clearFieldError("remoteUrl", "uuid", "password");
+                  }}
+                  options={[
+                    { value: "push", label: t("env.cookieSync.modePush") },
+                    { value: "pull", label: t("env.cookieSync.modePull") },
+                  ]}
+                />
+              </div>
+            </div>
+
             <span className="muted pl-text-xs">
               {formMode === "pull"
                 ? t("env.cookieSync.modePullDesc")
                 : t("env.cookieSync.modePushDesc")}
             </span>
-          </div>
 
-          <label className="pl-field">
-            <span className="pl-label">{t("env.cookieSync.fieldName")}</span>
-            <input
-              className="pl-input"
-              placeholder={t("env.cookieSync.placeholderName")}
-              value={formName}
-              onChange={(e) => {
-                setFormName(e.target.value);
-                clearFieldError("name");
-              }}
-            />
-            <FieldError message={fieldErrors.name} />
-          </label>
-
-          {formMode === "pull" ? (
-            <>
-              <label className="pl-field">
-                <span className="pl-label">{t("env.cookieSync.fieldRemoteUrl")}</span>
-                <input
-                  className="pl-input mono"
-                  placeholder={t("env.cookieSync.placeholderRemoteUrl")}
-                  value={formRemoteUrl}
-                  onChange={(e) => {
-                    setFormRemoteUrl(e.target.value);
-                    clearFieldError("remoteUrl");
-                  }}
-                />
-                <FieldError message={fieldErrors.remoteUrl} />
-              </label>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: 10,
-                }}
-              >
+            {formMode === "pull" ? (
+              <>
                 <label className="pl-field">
-                  <span className="pl-label">{t("env.cookieSync.fieldUuidRequired")}</span>
-                  <input
-                    className="pl-input mono"
-                    autoComplete="off"
-                    value={formUuid}
+                  <span className="pl-label">{t("env.cookieSync.fieldRemoteUrl")}</span>
+                  <Input
+                    mono
+                    invalid={Boolean(fieldErrors.remoteUrl)}
+                    placeholder={t("env.cookieSync.placeholderRemoteUrl")}
+                    value={formRemoteUrl}
                     onChange={(e) => {
-                      setFormUuid(e.target.value);
-                      clearFieldError("uuid");
+                      setFormRemoteUrl(e.target.value);
+                      clearFieldError("remoteUrl");
                     }}
                   />
-                  <FieldError message={fieldErrors.uuid} />
+                  <FieldError message={fieldErrors.remoteUrl} />
                 </label>
-                <label className="pl-field">
-                  <span className="pl-label">{t("env.cookieSync.fieldPasswordRequired")}</span>
-                  <input
-                    className="pl-input mono"
-                    autoComplete="off"
-                    value={formPassword}
-                    onChange={(e) => {
-                      setFormPassword(e.target.value);
-                      clearFieldError("password");
-                    }}
-                  />
-                  <FieldError message={fieldErrors.password} />
-                </label>
-              </div>
 
-              <label className="pl-field">
-                <span className="pl-label">{t("env.cookieSync.fieldPollInterval")}</span>
-                <select
-                  className="pl-select"
-                  value={formPollIntervalMin}
-                  onChange={(e) => setFormPollIntervalMin(Number(e.target.value))}
-                >
-                  <option value={0}>{t("env.cookieSync.pollManualOnly")}</option>
-                  <option value={5}>{t("env.cookieSync.pollEveryMinutes", { minutes: 5 })}</option>
-                  <option value={15}>
-                    {t("env.cookieSync.pollEveryMinutes", { minutes: 15 })}
-                  </option>
-                  <option value={30}>
-                    {t("env.cookieSync.pollEveryMinutes", { minutes: 30 })}
-                  </option>
-                  <option value={60}>{t("env.cookieSync.pollEveryHours", { hours: 1 })}</option>
-                  <option value={360}>{t("env.cookieSync.pollEveryHours", { hours: 6 })}</option>
-                  <option value={1440}>{t("env.cookieSync.pollEveryHours", { hours: 24 })}</option>
-                  {![0, 5, 15, 30, 60, 360, 1440].includes(formPollIntervalMin) && (
-                    <option value={formPollIntervalMin}>
-                      {formatPollInterval(formPollIntervalMin)}
+                <div className="pl-cs-modal-grid-2">
+                  <label className="pl-field">
+                    <span className="pl-label">{t("env.cookieSync.fieldUuidRequired")}</span>
+                    <Input
+                      mono
+                      invalid={Boolean(fieldErrors.uuid)}
+                      autoComplete="off"
+                      value={formUuid}
+                      onChange={(e) => {
+                        setFormUuid(e.target.value);
+                        clearFieldError("uuid");
+                      }}
+                    />
+                    <FieldError message={fieldErrors.uuid} />
+                  </label>
+                  <label className="pl-field">
+                    <span className="pl-label">{t("env.cookieSync.fieldPasswordRequired")}</span>
+                    <Input
+                      mono
+                      invalid={Boolean(fieldErrors.password)}
+                      autoComplete="off"
+                      value={formPassword}
+                      onChange={(e) => {
+                        setFormPassword(e.target.value);
+                        clearFieldError("password");
+                      }}
+                    />
+                    <FieldError message={fieldErrors.password} />
+                  </label>
+                </div>
+
+                <label className="pl-field">
+                  <span className="pl-label">{t("env.cookieSync.fieldPollInterval")}</span>
+                  <Select
+                    value={formPollIntervalMin}
+                    onChange={(e) => setFormPollIntervalMin(Number(e.target.value))}
+                  >
+                    <option value={0}>{t("env.cookieSync.pollManualOnly")}</option>
+                    <option value={5}>
+                      {t("env.cookieSync.pollEveryMinutes", { minutes: 5 })}
                     </option>
-                  )}
-                </select>
-                <span className="muted pl-text-xs">{t("env.cookieSync.pollHint")}</span>
-              </label>
-            </>
-          ) : (
-            <>
-              {!editingSource && !showAdvancedCreds && (
-                <div className="muted pl-text-xs">{t("env.cookieSync.autoGenHint")}</div>
-              )}
+                    <option value={15}>
+                      {t("env.cookieSync.pollEveryMinutes", { minutes: 15 })}
+                    </option>
+                    <option value={30}>
+                      {t("env.cookieSync.pollEveryMinutes", { minutes: 30 })}
+                    </option>
+                    <option value={60}>{t("env.cookieSync.pollEveryHours", { hours: 1 })}</option>
+                    <option value={360}>{t("env.cookieSync.pollEveryHours", { hours: 6 })}</option>
+                    <option value={1440}>
+                      {t("env.cookieSync.pollEveryHours", { hours: 24 })}
+                    </option>
+                    {![0, 5, 15, 30, 60, 360, 1440].includes(formPollIntervalMin) && (
+                      <option value={formPollIntervalMin}>
+                        {formatPollInterval(formPollIntervalMin)}
+                      </option>
+                    )}
+                  </Select>
+                  <span className="muted pl-text-xs">{t("env.cookieSync.pollHint")}</span>
+                </label>
+              </>
+            ) : (
+              <>
+                {!editingSource && !showAdvancedCreds && (
+                  <div className="muted pl-text-xs">{t("env.cookieSync.autoGenHint")}</div>
+                )}
 
-              <div>
                 <button
                   type="button"
-                  className="pl-row muted"
-                  style={{
-                    background: "transparent",
-                    border: 0,
-                    padding: 0,
-                    fontSize: "var(--text-xs)",
-                    gap: 4,
-                  }}
+                  className="pl-cs-modal-adv-btn"
+                  aria-expanded={showAdvancedCreds}
                   onClick={() => setShowAdvancedCreds((v) => !v)}
                 >
                   {showAdvancedCreds ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                   <span>{t("env.cookieSync.advancedCredentials")}</span>
                 </button>
                 {showAdvancedCreds && (
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                      gap: 10,
-                      marginTop: 8,
-                    }}
-                  >
+                  <div className="pl-cs-modal-grid-2">
                     <label className="pl-field">
                       <span className="pl-label">{t("env.cookieSync.fieldUuid")}</span>
-                      <input
-                        className="pl-input mono"
+                      <Input
+                        mono
                         autoComplete="off"
                         value={formUuid}
                         onChange={(e) => setFormUuid(e.target.value)}
@@ -1581,8 +1609,8 @@ export function CookieSyncDrawer({
                     </label>
                     <label className="pl-field">
                       <span className="pl-label">{t("env.cookieSync.fieldPassword")}</span>
-                      <input
-                        className="pl-input mono"
+                      <Input
+                        mono
                         autoComplete="off"
                         value={formPassword}
                         onChange={(e) => setFormPassword(e.target.value)}
@@ -1590,54 +1618,117 @@ export function CookieSyncDrawer({
                     </label>
                   </div>
                 )}
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </section>
 
-          <div className="pl-between">
-            <span className="pl-label">{t("env.cookieSync.fieldEnabled")}</span>
-            <ToggleSwitch
-              checked={formEnabled}
-              ariaLabel={t("env.cookieSync.fieldEnabled")}
-              onChange={setFormEnabled}
-            />
-          </div>
-
-          <div className="pl-flex-col pl-gap-2-5">
+          <section className="pl-cs-modal-rules">
             <div className="pl-between">
-              <strong className="pl-text-sm">{t("env.cookieSync.rulesTitle")}</strong>
+              <div className="pl-row pl-gap-2">
+                <strong className="pl-text-sm">{t("env.cookieSync.rulesTitle")}</strong>
+                {formRules.length > 0 && <Badge>{formRules.length}</Badge>}
+              </div>
               <Button
                 size="sm"
-                onClick={() => setFormRules((prev) => [...prev, createBlankRule(prev.length + 1)])}
+                onClick={() => {
+                  const nextRule = createBlankRule(formRules.length + 1);
+                  setFormRules((prev) => [...prev, nextRule]);
+                  setExpandedModalRuleIds((prev) => ({ ...prev, [nextRule.id]: true }));
+                }}
               >
                 <Plus size={12} /> {t("env.cookieSync.addRule")}
               </Button>
             </div>
 
             {formRules.length === 0 ? (
-              <div className="muted pl-text-xs">{t("env.cookieSync.noRulesHint")}</div>
+              <div className="pl-cs-rule-empty muted">{t("env.cookieSync.noRulesHint")}</div>
             ) : (
               formRules.map((rule, index) => {
                 const remarkOptions = remarksByEnvName.get(rule.envName.trim()) ?? [];
                 const remarkListId = `pl-cc-remarks-${rule.id}`;
-                const hasKeys = rule.keysText.trim().length > 0;
+                const parsedKeys = rule.keysText
+                  .split(/[,，\n]/)
+                  .map((k) => k.trim())
+                  .filter(Boolean);
+                const hasKeys = parsedKeys.length > 0;
+                const isExpanded = Boolean(expandedModalRuleIds[rule.id]);
+                const primaryDomain = rule.domainsText
+                  .split(/[,，;\s]+/)
+                  .map((d) => d.trim())
+                  .filter(Boolean)[0];
+                const trimmedEnv = rule.envName.trim();
+                const sourceLabel =
+                  rule.sourceType === "localStorage"
+                    ? t("env.cookieSync.ruleSourceLocalStorage")
+                    : t("env.cookieSync.ruleSourceCookie");
+                const triggerShort =
+                  rule.triggerMode === "on_recovery"
+                    ? t("env.cookieSync.ruleTriggerShortRecovery")
+                    : rule.triggerMode === "on_change"
+                      ? t("env.cookieSync.ruleTriggerShortChange")
+                      : null;
+
                 return (
                   <div
                     key={rule.id}
+                    className="pl-cs-modal-rule"
+                    data-expanded={isExpanded || undefined}
                     data-disabled={!rule.enabled || undefined}
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      border: "1px solid var(--border-subtle)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
                   >
-                    <div className="pl-between">
-                      <span className="muted pl-text-xs pl-font-semibold pl-disabled-dim">
-                        #{index + 1}
-                      </span>
+                    <div className="pl-cs-modal-rule-head">
+                      <button
+                        type="button"
+                        className="pl-cs-modal-rule-toggle pl-disabled-dim"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedModalRuleIds((prev) => ({
+                            ...prev,
+                            [rule.id]: !prev[rule.id],
+                          }))
+                        }
+                      >
+                        {isExpanded ? (
+                          <ChevronDown size={14} className="pl-cs-modal-rule-chevron" />
+                        ) : (
+                          <ChevronRight size={14} className="pl-cs-modal-rule-chevron" />
+                        )}
+                        <span className="pl-cs-modal-rule-idx">#{index + 1}</span>
+                        <span className="pl-cs-modal-rule-summary">
+                          {primaryDomain || trimmedEnv ? (
+                            <>
+                              <span className="pl-cs-modal-rule-summary-text mono">
+                                {primaryDomain || "…"}
+                              </span>
+                              <span className="pl-cs-modal-rule-summary-arrow">→</span>
+                              <span className="pl-cs-modal-rule-summary-text mono">
+                                {trimmedEnv || "…"}
+                              </span>
+                              {rule.envRemark.trim() && (
+                                <span className="pl-cs-modal-rule-summary-remark">
+                                  · {rule.envRemark.trim()}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="muted">{t("env.cookieSync.ruleUnconfigured")}</span>
+                          )}
+                        </span>
+                        {!isExpanded && (
+                          <span className="pl-cs-modal-rule-meta-pills">
+                            <span className="pl-cs-modal-rule-pill">{sourceLabel}</span>
+                            {hasKeys && (
+                              <span className="pl-cs-modal-rule-pill" data-active="true">
+                                {t("env.cookieSync.ruleKeysCount", { count: parsedKeys.length })}
+                              </span>
+                            )}
+                            {triggerShort && (
+                              <span className="pl-cs-modal-rule-pill" data-active="true">
+                                {triggerShort}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </button>
                       <EntityActionBar
                         toggle={
                           <ToggleSwitch
@@ -1660,180 +1751,174 @@ export function CookieSyncDrawer({
                       </EntityActionBar>
                     </div>
 
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                        gap: 8,
-                      }}
-                    >
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleDomain")}</span>
-                        <input
-                          className="pl-input mono"
-                          placeholder={t("env.cookieSync.ruleDomainPlaceholder")}
-                          value={rule.domainsText}
-                          onChange={(e) => {
-                            updateRule(index, { domainsText: e.target.value });
-                            clearFieldError(`rule:${rule.id}:domains`);
-                          }}
-                        />
-                        <FieldError message={fieldErrors[`rule:${rule.id}:domains`]} />
-                      </label>
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleSourceType")}</span>
-                        <select
-                          className="pl-select"
-                          value={rule.sourceType}
-                          onChange={(e) => {
-                            const nextType = e.target.value as CookieSyncSourceType;
-                            updateRule(index, {
-                              sourceType: nextType,
-                              valueMode: nextType === "localStorage" ? "raw" : "pair",
-                            });
-                          }}
-                        >
-                          <option value="cookie">{t("env.cookieSync.ruleSourceCookie")}</option>
-                          <option value="localStorage">
-                            {t("env.cookieSync.ruleSourceLocalStorage")}
-                          </option>
-                        </select>
-                      </label>
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleValueMode")}</span>
-                        <select
-                          className="pl-select"
-                          value={rule.valueMode}
-                          onChange={(e) =>
-                            updateRule(index, {
-                              valueMode: e.target.value as CookieSyncValueMode,
-                            })
-                          }
-                        >
-                          <option value="pair">{t("env.cookieSync.ruleModePair")}</option>
-                          <option value="raw">{t("env.cookieSync.ruleModeRaw")}</option>
-                        </select>
-                      </label>
-                    </div>
+                    {isExpanded && (
+                      <div className="pl-cs-modal-rule-body">
+                        <div className="pl-cs-modal-grid-3">
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleDomain")}</span>
+                            <Input
+                              mono
+                              invalid={Boolean(fieldErrors[`rule:${rule.id}:domains`])}
+                              placeholder={t("env.cookieSync.ruleDomainPlaceholder")}
+                              value={rule.domainsText}
+                              onChange={(e) => {
+                                updateRule(index, { domainsText: e.target.value });
+                                clearFieldError(`rule:${rule.id}:domains`);
+                              }}
+                            />
+                            <FieldError message={fieldErrors[`rule:${rule.id}:domains`]} />
+                          </label>
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleEnvName")}</span>
+                            <Input
+                              mono
+                              invalid={Boolean(fieldErrors[`rule:${rule.id}:envName`])}
+                              list="pl-cookie-sync-env-names"
+                              placeholder="MY_COOKIE"
+                              value={rule.envName}
+                              onChange={(e) => {
+                                updateRule(index, { envName: e.target.value });
+                                clearFieldError(`rule:${rule.id}:envName`);
+                              }}
+                            />
+                            <FieldError message={fieldErrors[`rule:${rule.id}:envName`]} />
+                          </label>
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleEnvRemark")}</span>
+                            <Input
+                              placeholder={t("env.cookieSync.ruleEnvRemarkPlaceholder")}
+                              list={remarkOptions.length > 0 ? remarkListId : undefined}
+                              value={rule.envRemark}
+                              onChange={(e) => updateRule(index, { envRemark: e.target.value })}
+                            />
+                            {remarkOptions.length > 0 && (
+                              <datalist id={remarkListId}>
+                                {remarkOptions.map((rem) => (
+                                  <option key={rem} value={rem} />
+                                ))}
+                              </datalist>
+                            )}
+                          </label>
+                        </div>
 
-                    <label className="pl-field">
-                      <span className="pl-label">{t("env.cookieSync.ruleKeys")}</span>
-                      <input
-                        className="pl-input mono"
-                        placeholder={t("env.cookieSync.ruleKeysPlaceholder")}
-                        value={rule.keysText}
-                        onChange={(e) => updateRule(index, { keysText: e.target.value })}
-                      />
-                    </label>
+                        <div className="pl-cs-modal-rule-divider" />
 
-                    {hasKeys && (
-                      <div className="pl-between">
-                        <span className="pl-text-xs pl-text-secondary">
-                          {t("env.cookieSync.ruleRequireAllKeys")}
-                        </span>
-                        <ToggleSwitch
-                          checked={rule.requireAllKeys}
-                          ariaLabel={t("env.cookieSync.ruleRequireAllKeys")}
-                          onChange={(next) => updateRule(index, { requireAllKeys: next })}
-                        />
-                      </div>
-                    )}
-
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                        gap: 8,
-                      }}
-                    >
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleEnvName")}</span>
-                        <input
-                          className="pl-input mono"
-                          list="pl-cookie-sync-env-names"
-                          placeholder="MY_COOKIE"
-                          value={rule.envName}
-                          onChange={(e) => {
-                            updateRule(index, { envName: e.target.value });
-                            clearFieldError(`rule:${rule.id}:envName`);
-                          }}
-                        />
-                        <FieldError message={fieldErrors[`rule:${rule.id}:envName`]} />
-                      </label>
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleEnvRemark")}</span>
-                        <input
-                          className="pl-input"
-                          list={remarkOptions.length > 0 ? remarkListId : undefined}
-                          value={rule.envRemark}
-                          onChange={(e) => updateRule(index, { envRemark: e.target.value })}
-                        />
-                        {remarkOptions.length > 0 && (
-                          <datalist id={remarkListId}>
-                            {remarkOptions.map((rem) => (
-                              <option key={rem} value={rem} />
-                            ))}
-                          </datalist>
-                        )}
-                      </label>
-                    </div>
-
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                        gap: 8,
-                      }}
-                    >
-                      <label className="pl-field">
-                        <span className="pl-label">{t("env.cookieSync.ruleTriggerMode")}</span>
-                        <select
-                          className="pl-select"
-                          value={rule.triggerMode}
-                          onChange={(e) => {
-                            updateRule(index, {
-                              triggerMode: e.target.value as CookieSyncTriggerMode,
-                            });
-                            clearFieldError(`rule:${rule.id}:triggerScriptId`);
-                          }}
-                        >
-                          <option value="none">{t("env.cookieSync.ruleTriggerNone")}</option>
-                          <option value="on_recovery">
-                            {t("env.cookieSync.ruleTriggerRecovery")}
-                          </option>
-                          <option value="on_change">{t("env.cookieSync.ruleTriggerChange")}</option>
-                        </select>
-                      </label>
-                      {rule.triggerMode !== "none" && (
-                        <label className="pl-field">
-                          <span className="pl-label">{t("env.cookieSync.ruleTriggerScript")}</span>
-                          <select
-                            className="pl-select"
-                            value={rule.triggerScriptId}
-                            onChange={(e) => {
-                              updateRule(index, { triggerScriptId: e.target.value });
-                              clearFieldError(`rule:${rule.id}:triggerScriptId`);
-                            }}
-                          >
-                            <option value="">
-                              {t("env.cookieSync.ruleTriggerScriptPlaceholder")}
-                            </option>
-                            {headlessScripts.map((s) => (
-                              <option key={s.scriptId} value={s.scriptId}>
-                                {s.name} ({s.scriptId})
+                        <div className="pl-cs-modal-grid-extract">
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleSourceType")}</span>
+                            <Select
+                              value={rule.sourceType}
+                              onChange={(e) => {
+                                const nextType = e.target.value as CookieSyncSourceType;
+                                updateRule(index, {
+                                  sourceType: nextType,
+                                  valueMode: nextType === "localStorage" ? "raw" : "pair",
+                                });
+                              }}
+                            >
+                              <option value="cookie">{t("env.cookieSync.ruleSourceCookie")}</option>
+                              <option value="localStorage">
+                                {t("env.cookieSync.ruleSourceLocalStorage")}
                               </option>
-                            ))}
-                          </select>
-                          <FieldError message={fieldErrors[`rule:${rule.id}:triggerScriptId`]} />
-                        </label>
-                      )}
-                    </div>
-                    {rule.triggerMode === "on_change" && (
-                      <div className="pl-row pl-text-xs pl-text-warn pl-gap-1-5 pl-items-start pl-flex-nowrap">
-                        <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span className="pl-min-w-0 pl-flex-1">
-                          {t("env.cookieSync.ruleTriggerChangeWarn")}
-                        </span>
+                            </Select>
+                          </label>
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleValueMode")}</span>
+                            <Select
+                              value={rule.valueMode}
+                              onChange={(e) =>
+                                updateRule(index, {
+                                  valueMode: e.target.value as CookieSyncValueMode,
+                                })
+                              }
+                            >
+                              <option value="pair">{t("env.cookieSync.ruleModePair")}</option>
+                              <option value="raw">{t("env.cookieSync.ruleModeRaw")}</option>
+                            </Select>
+                          </label>
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleKeys")}</span>
+                            <Input
+                              mono
+                              placeholder={t("env.cookieSync.ruleKeysPlaceholder")}
+                              value={rule.keysText}
+                              onChange={(e) => updateRule(index, { keysText: e.target.value })}
+                            />
+                          </label>
+                        </div>
+
+                        {hasKeys && (
+                          <div className="pl-cs-modal-inline-toggle">
+                            <span className="pl-text-xs pl-text-secondary">
+                              {t("env.cookieSync.ruleRequireAllKeys")}
+                            </span>
+                            <ToggleSwitch
+                              checked={rule.requireAllKeys}
+                              ariaLabel={t("env.cookieSync.ruleRequireAllKeys")}
+                              onChange={(next) => updateRule(index, { requireAllKeys: next })}
+                            />
+                          </div>
+                        )}
+
+                        <div
+                          className={rule.triggerMode !== "none" ? "pl-cs-modal-grid-2" : undefined}
+                        >
+                          <label className="pl-field">
+                            <span className="pl-label">{t("env.cookieSync.ruleTriggerMode")}</span>
+                            <Select
+                              value={rule.triggerMode}
+                              onChange={(e) => {
+                                updateRule(index, {
+                                  triggerMode: e.target.value as CookieSyncTriggerMode,
+                                });
+                                clearFieldError(`rule:${rule.id}:triggerScriptId`);
+                              }}
+                            >
+                              <option value="none">{t("env.cookieSync.ruleTriggerNone")}</option>
+                              <option value="on_recovery">
+                                {t("env.cookieSync.ruleTriggerRecovery")}
+                              </option>
+                              <option value="on_change">
+                                {t("env.cookieSync.ruleTriggerChange")}
+                              </option>
+                            </Select>
+                          </label>
+                          {rule.triggerMode !== "none" && (
+                            <label className="pl-field">
+                              <span className="pl-label">
+                                {t("env.cookieSync.ruleTriggerScript")}
+                              </span>
+                              <Select
+                                invalid={Boolean(fieldErrors[`rule:${rule.id}:triggerScriptId`])}
+                                value={rule.triggerScriptId}
+                                onChange={(e) => {
+                                  updateRule(index, { triggerScriptId: e.target.value });
+                                  clearFieldError(`rule:${rule.id}:triggerScriptId`);
+                                }}
+                              >
+                                <option value="">
+                                  {t("env.cookieSync.ruleTriggerScriptPlaceholder")}
+                                </option>
+                                {headlessScripts.map((s) => (
+                                  <option key={s.scriptId} value={s.scriptId}>
+                                    {s.name} ({s.scriptId})
+                                  </option>
+                                ))}
+                              </Select>
+                              <FieldError
+                                message={fieldErrors[`rule:${rule.id}:triggerScriptId`]}
+                              />
+                            </label>
+                          )}
+                        </div>
+                        {rule.triggerMode === "on_change" && (
+                          <div className="pl-row pl-text-xs pl-text-warn pl-gap-1-5 pl-items-start pl-flex-nowrap">
+                            <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                            <span className="pl-min-w-0 pl-flex-1">
+                              {t("env.cookieSync.ruleTriggerChangeWarn")}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1846,7 +1931,7 @@ export function CookieSyncDrawer({
                 <option key={n} value={n} />
               ))}
             </datalist>
-          </div>
+          </section>
         </div>
       </Modal>
 

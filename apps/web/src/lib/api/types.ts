@@ -210,6 +210,7 @@ export interface RunStepSummary {
   status: "success" | "failed" | "stopped" | "skipped";
   completedCount: number;
   durationMs: number;
+  summary?: string;
   reason?: string;
   error?: string;
 }
@@ -246,6 +247,7 @@ export interface RunSummaryItem {
     completedCount?: number;
     failedCount?: number;
     errors?: string[];
+    headline?: string;
     reason?: string;
     steps?: RunStepSummary[];
     hasFailureSnapshot?: boolean;
@@ -359,6 +361,7 @@ export interface ActiveRunStepItem {
   status: "pending" | "running" | "success" | "failed" | "stopped" | "skipped";
   completedCount: number;
   durationMs?: number;
+  summary?: string;
   reason?: string;
   error?: string;
 }
@@ -688,23 +691,6 @@ export interface DirectoryDiskUsageItem {
   fileCount: number;
 }
 
-export type ZombieScheduleReason =
-  | "empty_steps"
-  | "missing_script"
-  | "disabled_script"
-  | "missing_device"
-  | "disabled_device"
-  | "stale_no_runs";
-
-export interface ZombieScheduleItem {
-  scheduleId: string;
-  label: string;
-  targetKind: TargetKind;
-  reason: ZombieScheduleReason;
-  detail: string;
-  lastFiredAt: number | null;
-}
-
 export interface StorageHealthReport {
   checkedAt: number;
   sqlite: {
@@ -733,12 +719,6 @@ export interface StorageHealthReport {
     scripts: DirectoryDiskUsageItem;
   };
   totalTrackedBytes: number;
-  schedules: {
-    totalCount: number;
-    enabledCount: number;
-    zombieCount: number;
-    zombies: ZombieScheduleItem[];
-  };
 }
 
 export interface StorageReclaimResult {

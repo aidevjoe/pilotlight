@@ -2,7 +2,7 @@ import type { ApprovalFieldSpec } from "@pilot/contracts";
 import { Eye, EyeOff, Lock } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
-import { ToggleSwitch } from "../ui/index.js";
+import { Input, Select, Textarea, ToggleSwitch } from "../ui/index.js";
 
 export type ApprovalFormValues = Record<string, unknown>;
 export type ApprovalFormErrors = Record<string, string>;
@@ -248,8 +248,7 @@ export function ApprovalFormFields({
                 {field.label}
                 {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
-              <select
-                className="pl-select"
+              <Select
                 disabled={disabled}
                 data-approval-field-control={field.id}
                 value={typeof val === "string" ? val : val == null ? "" : String(val)}
@@ -263,7 +262,7 @@ export function ApprovalFormFields({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </Select>
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
               {err && <span className="text-danger pl-text-xs">{err}</span>}
             </label>
@@ -281,8 +280,8 @@ export function ApprovalFormFields({
                 {field.label}
                 {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
-              <textarea
-                className="pl-input pl-approval-field-textarea"
+              <Textarea
+                className="pl-approval-field-textarea"
                 rows={3}
                 disabled={disabled}
                 data-approval-field-control={field.id}
@@ -306,9 +305,10 @@ export function ApprovalFormFields({
                 {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
               <div className="pl-approval-pw-wrap">
-                <input
+                <Input
                   type={isShown ? "text" : "password"}
-                  className="pl-input mono pl-approval-pw-input"
+                  mono
+                  className="pl-approval-pw-input"
                   disabled={disabled}
                   autoComplete="off"
                   data-approval-field-control={field.id}
@@ -341,10 +341,10 @@ export function ApprovalFormFields({
                 {field.label}
                 {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
-              <input
+              <Input
                 type="number"
                 step="any"
-                className="pl-input mono"
+                mono
                 disabled={disabled}
                 data-approval-field-control={field.id}
                 placeholder={field.placeholder}
@@ -364,9 +364,8 @@ export function ApprovalFormFields({
               {field.label}
               {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
             </span>
-            <input
+            <Input
               type="text"
-              className="pl-input"
               disabled={disabled}
               data-approval-field-control={field.id}
               placeholder={field.placeholder}

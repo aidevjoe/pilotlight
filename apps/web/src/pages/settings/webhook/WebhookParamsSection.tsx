@@ -10,7 +10,14 @@ import {
   ScriptParamsForm,
   type ScriptParamsSchema,
 } from "../../../components/scripts/ScriptParamsForm.js";
-import { Badge, Button, Checkbox, CollapsibleSection } from "../../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CollapsibleSection,
+  Input,
+  Select,
+} from "../../../components/ui/index.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { type PickedPayloadField, WebhookPayloadPicker } from "./WebhookPayloadPicker.js";
 import {
@@ -303,8 +310,8 @@ export function WebhookParamsSection({
                 onFocusCapture={() => setActiveRuleId(rule.id)}
               >
                 <div className="pl-webhook-source-combo">
-                  <select
-                    className="pl-select pl-webhook-source-kind"
+                  <Select
+                    className="pl-webhook-source-kind"
                     aria-label={t("settings.webhook.ruleColSourceKind")}
                     value={rule.sourceKind}
                     onChange={(e) => {
@@ -322,10 +329,11 @@ export function WebhookParamsSection({
                     <option value="header">{t("settings.webhook.sourceKindHeader")}</option>
                     <option value="wholeBody">{t("settings.webhook.sourceKindWholeBody")}</option>
                     <option value="rawBody">{t("settings.webhook.sourceKindRawBody")}</option>
-                  </select>
+                  </Select>
                   {needsPath && (
-                    <input
-                      className="pl-input mono pl-webhook-source-path"
+                    <Input
+                      mono
+                      className="pl-webhook-source-path"
                       placeholder={pathPlaceholder}
                       aria-label={t("settings.webhook.ruleColSourcePath")}
                       value={rule.sourcePath}
@@ -338,8 +346,8 @@ export function WebhookParamsSection({
                   <ArrowRight size={13} />
                 </span>
 
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   list={schemaEntries.length > 0 ? paramDatalistId : undefined}
                   placeholder={t("settings.webhook.ruleTargetPlaceholder")}
                   aria-label={t("settings.webhook.ruleColTarget")}
@@ -347,8 +355,8 @@ export function WebhookParamsSection({
                   onChange={(e) => updateRule(rule.id, { target: e.target.value })}
                 />
 
-                <select
-                  className="pl-select mono"
+                <Select
+                  mono
                   aria-label={t("settings.webhook.ruleColType")}
                   value={rule.type}
                   onChange={(e) =>
@@ -362,10 +370,10 @@ export function WebhookParamsSection({
                   <option value="number">{t("settings.webhook.typeNumber")}</option>
                   <option value="boolean">{t("settings.webhook.typeBoolean")}</option>
                   <option value="json">{t("settings.webhook.typeJson")}</option>
-                </select>
+                </Select>
 
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder={t("settings.webhook.ruleDefaultPlaceholder")}
                   aria-label={t("settings.webhook.ruleColDefault")}
                   value={rule.defaultValueText}
@@ -428,15 +436,15 @@ export function WebhookParamsSection({
           ) : (
             kvRows.map((row) => (
               <div key={row.id} className="pl-webhook-kv-row">
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder={t("settings.webhook.defaultKvKeyPlaceholder")}
                   aria-label={t("settings.webhook.defaultKvKeyPlaceholder")}
                   value={row.key}
                   onChange={(e) => updateKvRow(row.id, { key: e.target.value })}
                 />
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder={t("settings.webhook.defaultKvValPlaceholder")}
                   aria-label={t("settings.webhook.defaultKvValPlaceholder")}
                   value={row.valueText}

@@ -4,7 +4,7 @@ import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { useAppStore } from "../../../lib/store.js";
 import { AssetThumbPreview } from "../../ui/AssetThumbPreview.js";
-import { Badge, Button, ConfirmDialog } from "../../ui/index.js";
+import { Badge, Button, ConfirmDialog, Input } from "../../ui/index.js";
 import { formatFileSize, type ScriptEditorAsset, type ScriptEditorFile } from "./helpers.js";
 
 function renderFileTypeTag(path: string) {
@@ -116,9 +116,9 @@ export function EditorFileSidebar({
 
       {addingFile && (
         <div className="pl-flex-col pl-gap-1-5">
-          <input
+          <Input
             ref={newFileInputRef}
-            className="pl-input mono"
+            mono
             style={{ minHeight: 30, padding: "4px 8px", fontSize: "var(--text-xs)" }}
             placeholder={t("scripts.editor.newFilePlaceholder", {
               lang: scriptLang,

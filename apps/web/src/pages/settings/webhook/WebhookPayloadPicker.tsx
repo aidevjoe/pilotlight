@@ -5,7 +5,7 @@ import {
 } from "@pilot/contracts";
 import { Check, Copy, MousePointerClick, Radio, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, SegmentedControl } from "../../../components/ui/index.js";
+import { Badge, Button, Input, SegmentedControl, Textarea } from "../../../components/ui/index.js";
 import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { useAppStore } from "../../../lib/store.js";
@@ -293,8 +293,8 @@ export function WebhookPayloadPicker({
           </div>
 
           {sampleTab === "body" ? (
-            <textarea
-              className="pl-textarea pl-webhook-sample-textarea"
+            <Textarea
+              className="pl-webhook-sample-textarea"
               aria-label={t("settings.webhook.sampleBodyAria")}
               placeholder='{"event": "push", "repository": {"name": "demo"}}'
               value={sampleBody}
@@ -304,8 +304,8 @@ export function WebhookPayloadPicker({
             <div className="pl-flex-col pl-gap-2">
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.sampleQueryLabel")}</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder="env=prod&dry=true"
                   value={sampleQuery}
                   onChange={(e) => onSampleQueryChange(e.target.value)}
@@ -313,8 +313,7 @@ export function WebhookPayloadPicker({
               </label>
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.sampleHeadersLabel")}</span>
-                <textarea
-                  className="pl-textarea"
+                <Textarea
                   style={{ minHeight: 74 }}
                   placeholder="X-Event: push"
                   value={sampleHeaders}

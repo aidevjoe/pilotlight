@@ -376,7 +376,7 @@ describe("@pilot/web console app", () => {
       securitySubTab?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("Core Asset Integrity (SHA-256)");
+    expect(container.textContent).toContain("Core Asset Integrity");
 
     const notifySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Notifications"),

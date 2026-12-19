@@ -18,7 +18,17 @@ import {
   type HttpImportTestResult,
 } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, Checkbox, FilterChip, FormErrorBanner, Modal } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  FilterChip,
+  FormErrorBanner,
+  Input,
+  Modal,
+  Select,
+  Textarea,
+} from "../ui/index.js";
 
 export interface HttpImportModalProps {
   open: boolean;
@@ -491,14 +501,9 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               </div>
             )}
 
-            <textarea
-              className="pl-input"
+            <Textarea
+              mono
               rows={12}
-              style={{
-                fontFamily: "var(--font-mono, monospace)",
-                fontSize: "var(--text-sm)",
-                resize: "vertical",
-              }}
               placeholder={t("scripts.httpImport.textareaPlaceholder")}
               value={rawText}
               onChange={(e) => {
@@ -537,9 +542,8 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
             </div>
 
             <div className="pl-between pl-gap-2 pl-flex-wrap">
-              <input
+              <Input
                 type="search"
-                className="pl-input"
                 style={{ flex: 1, minWidth: 200 }}
                 placeholder={t("scripts.httpImport.filterPlaceholder")}
                 value={filterText}
@@ -1071,8 +1075,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
             >
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldScriptId")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   maxLength={64}
                   value={scriptId}
                   onChange={(e) => setScriptId(e.target.value)}
@@ -1080,27 +1083,21 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               </label>
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldName")}</span>
-                <input
-                  className="pl-input"
-                  value={scriptName}
-                  onChange={(e) => setScriptName(e.target.value)}
-                />
+                <Input value={scriptName} onChange={(e) => setScriptName(e.target.value)} />
               </label>
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldLanguage")}</span>
-                <select
-                  className="pl-select"
+                <Select
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as HttpImportScriptLanguage)}
                 >
                   <option value="ts">TypeScript (index.ts)</option>
                   <option value="js">JavaScript (index.js)</option>
-                </select>
+                </Select>
               </label>
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldImpersonate")}</span>
-                <select
-                  className="pl-select"
+                <Select
                   value={impersonate}
                   onChange={(e) => setImpersonate(e.target.value as ImpersonateSelectValue)}
                 >
@@ -1109,7 +1106,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   <option value="firefox">Firefox</option>
                   <option value="okhttp">OkHttp</option>
                   <option value="ios18">iOS 18</option>
-                </select>
+                </Select>
               </label>
               {hasSelectedCredential &&
                 (() => {
@@ -1118,8 +1115,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   return (
                     <label className="pl-flex-col pl-gap-1 pl-text-sm">
                       <span className="muted">{t("scripts.httpImport.fieldEnvName")}</span>
-                      <input
-                        className="pl-input"
+                      <Input
                         list="http-import-existing-env-names"
                         value={envName}
                         onChange={(e) => setEnvName(e.target.value)}
@@ -1158,8 +1154,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
             >
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldAuthExpiredKeywords")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   placeholder={t("scripts.httpImport.placeholderAuthExpiredKeywords")}
                   value={authExpiredKeywordsInput}
                   onChange={(e) => setAuthExpiredKeywordsInput(e.target.value)}
@@ -1170,8 +1165,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               </label>
               <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldSuccessKeywords")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   placeholder={t("scripts.httpImport.placeholderSuccessKeywords")}
                   value={successKeywordsInput}
                   onChange={(e) => setSuccessKeywordsInput(e.target.value)}

@@ -605,18 +605,72 @@
 .pl-select,
 .pl-textarea {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 11px;
   background: var(--bg-control);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: 1.4;
   box-shadow: var(--shadow-control);
   outline: none;
   transition:
     border-color var(--transition-fast),
     box-shadow var(--transition-fast),
     background var(--transition-fast);
+}
+
+.pl-input:not(textarea),
+.pl-select {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 11px;
+}
+
+.pl-input--sm:not(textarea),
+.pl-select--sm {
+  height: 32px;
+  min-height: 32px;
+  font-size: var(--text-xs);
+  padding: 0 9px;
+}
+
+textarea.pl-input {
+  height: auto;
+  min-height: 76px;
+  padding: 8px 11px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.pl-select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+}
+
+.pl-select--sm {
+  padding-right: 28px;
+  background-position: right 8px center;
+  background-size: 13px 13px;
+}
+
+[data-theme="dark"] .pl-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a8a29e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.pl-input[list]::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+
+.pl-input:hover:not(:disabled):not(:focus),
+.pl-select:hover:not(:disabled):not(:focus),
+.pl-textarea:hover:not(:disabled):not(:focus) {
+  border-color: var(--border-strong);
 }
 
 .pl-input:focus,
@@ -647,8 +701,9 @@
 }
 
 .pl-textarea {
-  min-height: 160px;
-  font-family: var(--font-mono);
+  height: auto;
+  min-height: 76px;
+  padding: 8px 11px;
   font-size: var(--text-sm);
   line-height: 1.55;
   resize: vertical;

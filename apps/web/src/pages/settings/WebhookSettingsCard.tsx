@@ -8,7 +8,17 @@ import {
   type WebhookParamMappingMode,
   type WebhookResponseMode,
 } from "@pilot/contracts";
-import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
+import {
+  CalendarClock,
+  Check,
+  Copy,
+  FileCode2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Webhook,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
 import { ToggleSwitch } from "../../components/settings/SettingsControls.js";
@@ -22,7 +32,9 @@ import {
   ErrorState,
   FieldError,
   FormErrorBanner,
+  Input,
   Modal,
+  Select,
   Skeleton,
 } from "../../components/ui/index.js";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
@@ -55,6 +67,14 @@ export { buildSampleCurl };
 function scriptSupportsHeadless(script: ScriptListItem): boolean {
   if (!script.platforms?.length || script.platforms.includes("headless")) return true;
   return Boolean(script.entries?.some((e) => e.platforms?.includes("headless")));
+}
+
+function formatMaskedTriggerUrl(origin: string, secret: string): string {
+  const masked =
+    secret.length > 16
+      ? `${secret.slice(0, 9)}••••${secret.slice(-4)}`
+      : `${secret.slice(0, 4)}••••`;
+  return `${origin}/api/webhooks/trigger/${masked}`;
 }
 
 export function WebhookSettingsCard() {
@@ -588,7 +608,6 @@ export function WebhookSettingsCard() {
       title={
         <span className="pl-row">
           <Webhook size={16} /> {t("settings.webhook.cardTitle")}
-          <Badge tone="neutral">{items.length}</Badge>
         </span>
       }
       action={
@@ -692,21 +711,31 @@ export function WebhookSettingsCard() {
               >
                 <div className="pl-between pl-entity-card-head pl-gap-2">
                   <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-disabled-dim">
-                    <strong>{wh.name}</strong>
-                    <Badge tone="info">
-                      {wh.actionKind === "script"
-                        ? t("settings.webhook.badgeScript")
-                        : t("settings.webhook.badgeSchedule")}{" "}
-                      · {targetLabel}
-                    </Badge>
-                    <Badge tone={isUnboundDeviceWh ? "warn" : isHeadlessWh ? "info" : "neutral"}>
-                      {devLabel}
-                    </Badge>
-                    <Badge tone={whWaitSec > 0 ? "amber" : "neutral"}>
-                      {whWaitSec > 0
-                        ? t("settings.webhook.badgeSync", { sec: whWaitSec })
-                        : t("settings.webhook.badgeAsync")}
-                    </Badge>
+                    <strong className="pl-webhook-name">{wh.name}</strong>
+                    <span
+                      title={`${
+                        wh.actionKind === "script"
+                          ? t("settings.webhook.badgeScript")
+                          : t("settings.webhook.badgeSchedule")
+                      } · ${targetLabel}`}
+                    >
+                      <Badge tone="info">
+                        {wh.actionKind === "script" ? (
+                          <FileCode2 size={11} aria-hidden="true" />
+                        ) : (
+                          <CalendarClock size={11} aria-hidden="true" />
+                        )}
+                        {targetLabel}
+                      </Badge>
+                    </span>
+                    {!isHeadlessWh && (
+                      <Badge tone={isUnboundDeviceWh ? "warn" : "neutral"}>{devLabel}</Badge>
+                    )}
+                    {whWaitSec > 0 && (
+                      <Badge tone="amber">
+                        {t("settings.webhook.badgeSync", { sec: whWaitSec })}
+                      </Badge>
+                    )}
                     {whWaitSec > 0 && whResponseMode === "output" && (
                       <Badge tone="info">{t("settings.webhook.badgeModeOutput")}</Badge>
                     )}
@@ -798,53 +827,55 @@ export function WebhookSettingsCard() {
                   </EntityActionBar>
                 </div>
 
-                <div className="pl-webhook-url pl-disabled-dim">
-                  <code
-                    className="mono"
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {url}
+                <div className="pl-webhook-endpoint pl-disabled-dim">
+                  <span className="pl-webhook-method mono">POST</span>
+                  <code className="mono pl-webhook-url-text" title={url}>
+                    {formatMaskedTriggerUrl(window.location.origin, wh.secret)}
                   </code>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      copyText(url, t("settings.webhook.urlLabel"), `${wh.webhookId}:url`)
-                    }
-                  >
-                    {copiedKey === `${wh.webhookId}:url` ? <Check size={11} /> : <Copy size={11} />}{" "}
-                    URL
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      copyText(curlCmd, t("settings.webhook.curlLabel"), `${wh.webhookId}:curl`)
-                    }
-                  >
-                    {copiedKey === `${wh.webhookId}:curl` ? (
-                      <Check size={11} />
-                    ) : (
-                      <Copy size={11} />
-                    )}{" "}
-                    curl
-                  </Button>
+                  <div className="pl-webhook-copy-actions">
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        copyText(url, t("settings.webhook.urlLabel"), `${wh.webhookId}:url`)
+                      }
+                    >
+                      {copiedKey === `${wh.webhookId}:url` ? (
+                        <Check size={11} />
+                      ) : (
+                        <Copy size={11} />
+                      )}{" "}
+                      URL
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        copyText(curlCmd, t("settings.webhook.curlLabel"), `${wh.webhookId}:curl`)
+                      }
+                    >
+                      {copiedKey === `${wh.webhookId}:curl` ? (
+                        <Check size={11} />
+                      ) : (
+                        <Copy size={11} />
+                      )}{" "}
+                      curl
+                    </Button>
+                  </div>
                 </div>
 
-                <div className="muted tabular pl-text-xs pl-disabled-dim">
-                  {t("settings.webhook.triggerCount", { count: wh.triggerCount })}
-                  {" · "}
-                  {wh.lastTriggeredAt
-                    ? t("settings.webhook.lastTriggered", {
-                        time: formatDateTime(wh.lastTriggeredAt),
-                      })
-                    : t("settings.webhook.neverTriggered")}
-                </div>
+                {(wh.triggerCount > 0 || wh.lastTriggeredAt) && (
+                  <div className="muted tabular pl-text-xs pl-disabled-dim">
+                    {t("settings.webhook.triggerCount", { count: wh.triggerCount })}
+                    {wh.lastTriggeredAt && (
+                      <>
+                        {" · "}
+                        {t("settings.webhook.lastTriggered", {
+                          time: formatDateTime(wh.lastTriggeredAt),
+                        })}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -913,8 +944,7 @@ export function WebhookSettingsCard() {
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.name")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   placeholder={t("settings.webhook.namePlaceholder")}
                   value={name}
                   onChange={(e) => {
@@ -928,8 +958,7 @@ export function WebhookSettingsCard() {
               {!isEditing && (
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.webhook.targetType")}</span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={actionKind}
                     onChange={(e) => {
                       setActionKind(e.target.value as "script" | "schedule");
@@ -940,7 +969,7 @@ export function WebhookSettingsCard() {
                   >
                     <option value="script">{t("settings.webhook.typeScript")}</option>
                     <option value="schedule">{t("settings.webhook.typeSchedule")}</option>
-                  </select>
+                  </Select>
                 </label>
               )}
 
@@ -951,8 +980,7 @@ export function WebhookSettingsCard() {
                       ? t("settings.webhook.targetScript")
                       : t("settings.webhook.targetSchedule")}
                   </span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={actionTargetId}
                     onChange={(e) => {
                       setActionTargetId(e.target.value);
@@ -971,7 +999,7 @@ export function WebhookSettingsCard() {
                         </option>
                       ))
                     )}
-                  </select>
+                  </Select>
                   <FieldError message={fieldErrors.actionTargetId} />
                 </label>
               )}
@@ -979,8 +1007,7 @@ export function WebhookSettingsCard() {
               {actionKind === "script" && availableEntries.length > 0 && (
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.webhook.entryLabel")}</span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={entryId}
                     onChange={(e) => {
                       setEntryId(e.target.value);
@@ -995,14 +1022,13 @@ export function WebhookSettingsCard() {
                         {ent.name} ({ent.id})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
 
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.runTargetType")}</span>
-                <select
-                  className="pl-select"
+                <Select
                   value={targetKind}
                   disabled={!(allowedRunTargets.device && allowedRunTargets.headless)}
                   onChange={(e) => setTargetKind(e.target.value as TargetKind)}
@@ -1013,7 +1039,7 @@ export function WebhookSettingsCard() {
                   {allowedRunTargets.headless && (
                     <option value="headless">{t("schedules.targetHeadless")}</option>
                   )}
-                </select>
+                </Select>
                 {runTargetHint && (
                   <span
                     className="pl-help-text"
@@ -1031,8 +1057,7 @@ export function WebhookSettingsCard() {
               {targetKind === "device" && (
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={deviceId}
                     onChange={(e) => {
                       setDeviceId(e.target.value);
@@ -1052,7 +1077,7 @@ export function WebhookSettingsCard() {
                         </option>
                       ))
                     )}
-                  </select>
+                  </Select>
                   <FieldError message={fieldErrors.deviceId} />
                 </label>
               )}

@@ -36,7 +36,9 @@ import {
   Badge,
   Button,
   FilterChip,
+  Input,
   SegmentedControl,
+  Select,
   ToggleSwitch,
   useDialogLayer,
   useSheetSwipeDismiss,
@@ -1149,8 +1151,8 @@ export function ScreenToolsModal({
 
           <div className="pl-screen-tools-actions">
             {mode === "elements" && (
-              <select
-                className="pl-select pl-screen-tools-select"
+              <Select
+                className="pl-screen-tools-select"
                 value={source}
                 onChange={(e) => {
                   const next = e.target.value as "auto" | "full" | "ocr" | "tree";
@@ -1162,7 +1164,7 @@ export function ScreenToolsModal({
                 <option value="auto">{t("devices.tools.sourceAuto")}</option>
                 <option value="ocr">{t("devices.tools.sourceOcr")}</option>
                 <option value="tree">{t("devices.tools.sourceTree")}</option>
-              </select>
+              </Select>
             )}
             <Button
               size="sm"
@@ -1629,8 +1631,7 @@ export function ScreenToolsModal({
                           pointerEvents: "none",
                         }}
                       />
-                      <input
-                        className="pl-input"
+                      <Input
                         style={{ paddingLeft: 32 }}
                         placeholder={t("devices.tools.filterPlaceholder")}
                         value={filterText}
@@ -2235,8 +2236,7 @@ export function ScreenToolsModal({
 
                   <label className="pl-field">
                     <span className="pl-label">{t("devices.template.targetScript")}</span>
-                    <select
-                      className="pl-select"
+                    <Select
                       value={selectedScriptId}
                       disabled={deviceScripts.length === 0}
                       onChange={(e) => setSelectedScriptId(e.target.value)}
@@ -2250,7 +2250,7 @@ export function ScreenToolsModal({
                           </option>
                         ))
                       )}
-                    </select>
+                    </Select>
                     {deviceScripts.length === 0 && (
                       <span className="pl-help-text">{t("devices.tools.noDeviceScriptsHint")}</span>
                     )}
@@ -2260,8 +2260,8 @@ export function ScreenToolsModal({
                     <span className="pl-label">{t("devices.tools.assetPathLabel")}</span>
                     <div className="pl-input-prefix-group">
                       <span className="pl-input-prefix">assets/</span>
-                      <input
-                        className="pl-input mono"
+                      <Input
+                        mono
                         value={displayFilename}
                         onChange={(e) => setAssetName(e.target.value)}
                         placeholder={t("devices.template.filenamePlaceholder")}
@@ -2280,8 +2280,7 @@ export function ScreenToolsModal({
                   >
                     <label className="pl-field">
                       <span className="pl-label">{t("devices.template.modeTitle")}</span>
-                      <select
-                        className="pl-select"
+                      <Select
                         value={matchMode}
                         onChange={(e) =>
                           setMatchMode(e.target.value as "auto" | "pixel" | "edge" | "mask")
@@ -2292,7 +2291,7 @@ export function ScreenToolsModal({
                         <option value="pixel">{t("devices.template.modePixel")}</option>
                         <option value="edge">{t("devices.template.modeEdge")}</option>
                         <option value="mask">{t("devices.template.modeMask")}</option>
-                      </select>
+                      </Select>
                     </label>
 
                     <div

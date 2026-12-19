@@ -2,7 +2,7 @@ import { Check, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { Badge, Button, Checkbox, CollapsibleSection } from "../../ui/index.js";
+import { Badge, Button, Checkbox, CollapsibleSection, Input } from "../../ui/index.js";
 import { DEVICE_ONLY_PERMISSIONS, type PermissionOptionItem, parseEnvVarList } from "./helpers.js";
 
 export interface EditorPermissionsTabProps {
@@ -260,8 +260,8 @@ export function EditorPermissionsTab({
               </div>
               <label className="pl-field">
                 <span className="pl-label">{t("scripts.editor.fieldEnv")}</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   value={envText}
                   onChange={(e) => onEnvTextChange(e.target.value)}
                   placeholder={t("scripts.editor.fieldEnvPlaceholder")}

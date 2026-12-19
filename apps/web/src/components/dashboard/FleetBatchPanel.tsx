@@ -22,6 +22,7 @@ import {
   ConfirmDialog,
   EmptyState,
   FilterChip,
+  Select,
   Skeleton,
 } from "../ui/index.js";
 
@@ -407,8 +408,8 @@ export function FleetBatchPanel({
               </>
             ) : (
               <>
-                <select
-                  className="pl-select pl-fleet-batch-select"
+                <Select
+                  className="pl-fleet-batch-select"
                   aria-label={t("fleetBatch.selectScriptAria")}
                   value={effectiveTargetKey}
                   onChange={(e) => setTargetKey(e.target.value)}
@@ -425,7 +426,7 @@ export function FleetBatchPanel({
                       </option>
                     );
                   })}
-                </select>
+                </Select>
                 {selectedTarget && compatibleDevices.length === 0 && (
                   <Badge tone="warn">{t("fleetBatch.incompatiblePlatformShort")}</Badge>
                 )}

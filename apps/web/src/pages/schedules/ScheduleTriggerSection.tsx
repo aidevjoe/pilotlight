@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   FilterChip,
+  Input,
   SegmentedControl,
   TimeInput,
 } from "../../components/ui/index.js";
@@ -283,11 +284,11 @@ export function ScheduleTriggerSection({
             <div className="pl-field">
               <span className="pl-label">{t("schedules.intervalMinutesLabel")}</span>
               <div className="pl-row pl-gap-2 pl-flex-wrap">
-                <input
+                <Input
                   type="number"
                   min={1}
                   max={10080}
-                  className="pl-input mono"
+                  mono
                   style={{ width: 120 }}
                   value={draft.intervalMinutes ?? 30}
                   onChange={(e) =>
@@ -374,8 +375,8 @@ export function ScheduleTriggerSection({
           <>
             <label className="pl-field">
               <span className="pl-label">{t("schedules.cronExprLabel")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 value={draft.cronExpr ?? ""}
                 onChange={(e) => onChangeDraft({ ...draft, cronExpr: e.target.value })}
                 placeholder={t("schedules.cronExprPlaceholder")}
@@ -537,9 +538,10 @@ export function ScheduleTriggerSection({
                 <div className="pl-field">
                   <span className="pl-label">{t("schedules.offsetRangeLabel")}</span>
                   <div className="pl-row pl-gap-1-5 pl-items-center">
-                    <input
+                    <Input
                       type="number"
-                      className="pl-input mono tabular pl-schedule-offset-input"
+                      mono
+                      className="tabular pl-schedule-offset-input"
                       aria-label={t("schedules.fieldOffsetMin")}
                       value={draft.jitter.offsetMin}
                       onChange={(e) =>
@@ -553,9 +555,10 @@ export function ScheduleTriggerSection({
                       }
                     />
                     <span className="muted pl-text-xs">~</span>
-                    <input
+                    <Input
                       type="number"
-                      className="pl-input mono tabular pl-schedule-offset-input"
+                      mono
+                      className="tabular pl-schedule-offset-input"
                       aria-label={t("schedules.fieldOffsetMax")}
                       value={draft.jitter.offsetMax}
                       onChange={(e) =>

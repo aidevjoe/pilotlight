@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Badge, Button, Card, ConfirmDialog, EmptyState } from "../ui/index.js";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input } from "../ui/index.js";
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
@@ -380,8 +380,7 @@ export function WebPushCard({
                   <div className="pl-min-w-0 pl-flex-1">
                     {isEditing ? (
                       <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
-                        <input
-                          className="pl-input"
+                        <Input
                           aria-label={t("notify.webPushRenameInputAria")}
                           style={{ height: 28, fontSize: "var(--text-sm)", maxWidth: 220 }}
                           value={editingName}

@@ -1,6 +1,7 @@
 import { DEFAULT_SERVER_URL } from "@pilot/contracts";
 import {
   Copy,
+  ExternalLink,
   KeyRound,
   Lock,
   LogOut,
@@ -18,6 +19,7 @@ import {
   ConfirmDialog,
   CopyButton,
   FormErrorBanner,
+  Input,
   SecretInput,
   SegmentedControl,
 } from "../../components/ui/index.js";
@@ -25,9 +27,23 @@ import { type AuthTokenItem, api } from "../../lib/api/client.js";
 import { formatApiError } from "../../lib/api/errors.js";
 import type { AssetCheckReport } from "../../lib/api/types.js";
 import { useAuth } from "../../lib/auth-context.js";
+import { getResetPasswordDocUrl } from "../../lib/docs.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { WebhookSettingsCard } from "./WebhookSettingsCard.js";
+
+function formatShortDateTime(locale: string, value: string | number | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
 
 export interface SecuritySectionProps {
   assets: AssetCheckReport | null;
@@ -38,8 +54,8 @@ export interface SecuritySectionProps {
 
 export function SecuritySection({ assets, tokens, authRequired, onReload }: SecuritySectionProps) {
   const { authState, refreshAuthState, logout } = useAuth();
-  const { pushToast, isHeadlessMode: storeHeadlessMode, updateInfo } = useAppStore();
-  const { t, formatDateTime } = useI18n();
+  const { pushToast, isHeadlessMode: storeHeadlessMode } = useAppStore();
+  const { locale, t, formatDateTime } = useI18n();
   const isHeadlessMode = storeHeadlessMode || assets?.mode === "headless";
   const assetsRequired = assets?.required ?? !isHeadlessMode;
 
@@ -176,8 +192,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             <div className="pl-grid pl-grid-3">
               <label className="pl-field">
                 <span className="pl-label">{t("auth.usernameLabel")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   autoComplete="username"
                   value={setupUsername}
                   onChange={(e) => setSetupUsername(e.target.value)}
@@ -187,7 +202,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <div className="pl-field">
                 <span className="pl-label">{t("auth.setupPasswordLabel")}</span>
                 <SecretInput
-                  className="pl-input"
+                  mono={false}
                   autoComplete="new-password"
                   value={setupPassword}
                   onChange={setSetupPassword}
@@ -197,7 +212,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <div className="pl-field">
                 <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
                 <SecretInput
-                  className="pl-input"
+                  mono={false}
                   autoComplete="new-password"
                   value={setupConfirm}
                   onChange={setSetupConfirm}
@@ -225,7 +240,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <div className="pl-field">
                 <span className="pl-label">{t("settings.security.currentPassword")}</span>
                 <SecretInput
-                  className="pl-input"
+                  mono={false}
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={setCurrentPassword}
@@ -235,7 +250,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <div className="pl-field">
                 <span className="pl-label">{t("settings.security.newPassword")}</span>
                 <SecretInput
-                  className="pl-input"
+                  mono={false}
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={setNewPassword}
@@ -245,7 +260,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <div className="pl-field">
                 <span className="pl-label">{t("settings.security.confirmNewPassword")}</span>
                 <SecretInput
-                  className="pl-input"
+                  mono={false}
                   autoComplete="new-password"
                   value={confirmNewPassword}
                   onChange={setConfirmNewPassword}
@@ -254,21 +269,27 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               </div>
             </div>
             <FormErrorBanner message={passwordError} />
-            <div className="pl-between pl-flex-wrap">
-              <Button type="submit" size="sm" variant="primary" disabled={passwordBusy}>
+            <div className="pl-between pl-flex-wrap pl-gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                disabled={passwordBusy || !currentPassword || !newPassword || !confirmNewPassword}
+              >
                 <Save size={13} />{" "}
                 {passwordBusy
                   ? t("settings.security.updating")
                   : t("settings.security.changePassword")}
               </Button>
-              <span className="pl-help-text" style={{ overflowWrap: "anywhere" }}>
-                {t("auth.forgotHintPrefix")}{" "}
-                <code className="mono">
-                  {updateInfo?.deployMode === "docker"
-                    ? "docker exec -it pilotlight node apps/cli/dist/index.js auth:reset-password --password <new>"
-                    : "node apps/cli/dist/index.js auth:reset-password --password <new>"}
-                </code>
-              </span>
+              <a
+                href={getResetPasswordDocUrl(locale)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pl-security-doc-link"
+              >
+                {t("auth.forgotToggle")}
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
             </div>
           </form>
         )}
@@ -276,15 +297,9 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
 
       <Card
         title={
-          <span className="pl-row pl-flex-nowrap pl-items-start">
-            <KeyRound size={16} style={{ flexShrink: 0, marginTop: 2 }} />{" "}
-            <span>
-              {t("settings.security.tokenCard", {
-                status: authRequired
-                  ? t("settings.security.authEnabled")
-                  : t("settings.security.authDisabled"),
-              })}
-            </span>
+          <span className="pl-row">
+            <KeyRound size={16} /> {t("settings.security.tokenCard")}
+            {!authRequired && <Badge tone="neutral">{t("settings.security.authDisabled")}</Badge>}
           </span>
         }
       >
@@ -293,21 +308,20 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
           <p className="pl-help-text pl-text-warn">{t("settings.security.tokenRequiresAdmin")}</p>
         )}
         <div className="pl-row">
-          <input
+          <Input
             aria-label={t("settings.security.tokenNameAria")}
-            className="pl-input pl-flex-1"
+            className="pl-flex-1"
             placeholder={t("settings.security.tokenNamePlaceholder")}
             value={newTokenName}
             disabled={tokenCreationBlocked}
             onChange={(e) => setNewTokenName(e.target.value)}
           />
           <Button
-            size="sm"
             variant="primary"
             disabled={tokenCreationBlocked || creatingToken || !newTokenName.trim()}
             onClick={() => void createToken()}
           >
-            <Plus size={13} />{" "}
+            <Plus size={14} />{" "}
             {creatingToken ? t("common.creating") : t("settings.security.generate")}
           </Button>
         </div>
@@ -353,44 +367,51 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
           {tokens.length === 0 ? (
             <div className="muted pl-text-sm">{t("settings.security.noTokens")}</div>
           ) : (
-            tokens.map((tok) => (
-              <div
-                key={tok.tokenId}
-                className="pl-between"
-                style={{
-                  padding: "8px 10px",
-                  borderRadius: 8,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                }}
-              >
-                <div>
-                  <div className="pl-row pl-gap-1-5">
-                    <strong>{tok.name}</strong>
-                  </div>
-                  <div className="muted tabular pl-text-xs pl-mt-0-5">
-                    {t("settings.security.createdAt", {
-                      time: formatDateTime(tok.createdAt),
-                    })}
-                    {" · "}
-                    {tok.lastUsedAt
-                      ? t("settings.security.lastUsedAt", {
-                          time: formatDateTime(tok.lastUsedAt),
-                        })
-                      : t("settings.security.neverUsed")}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  iconOnly
-                  aria-label={t("settings.security.deleteTokenAria", { name: tok.name })}
-                  onClick={() => setConfirmDeleteToken(tok)}
+            tokens.map((tok) => {
+              const createdTitle = t("settings.security.createdAt", {
+                time: formatDateTime(tok.createdAt),
+              });
+              const rowTitle = tok.lastUsedAt
+                ? `${createdTitle} · ${t("settings.security.lastUsedAt", {
+                    time: formatDateTime(tok.lastUsedAt),
+                  })}`
+                : createdTitle;
+              return (
+                <div
+                  key={tok.tokenId}
+                  className="pl-between"
+                  title={rowTitle}
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    background: "var(--bg-elevated)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
                 >
-                  <Trash2 size={12} />
-                </Button>
-              </div>
-            ))
+                  <div>
+                    <div className="pl-row pl-gap-1-5">
+                      <strong>{tok.name}</strong>
+                    </div>
+                    {tok.lastUsedAt && (
+                      <div className="muted tabular pl-text-xs pl-mt-0-5">
+                        {t("settings.security.lastUsedAt", {
+                          time: formatShortDateTime(locale, tok.lastUsedAt),
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    iconOnly
+                    aria-label={t("settings.security.deleteTokenAria", { name: tok.name })}
+                    onClick={() => setConfirmDeleteToken(tok)}
+                  >
+                    <Trash2 size={12} />
+                  </Button>
+                </div>
+              );
+            })
           )}
         </div>
       </Card>
@@ -408,7 +429,9 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
         >
           {assets ? (
             <div className="pl-flex-col pl-gap-2">
-              <div className="muted mono pl-text-xs">{assets.assetsDir}</div>
+              {assets.items.some((a) => !a.ok) && (
+                <div className="muted mono pl-text-xs">{assets.assetsDir}</div>
+              )}
               {assets.items.map((a) => (
                 <div
                   key={a.id}

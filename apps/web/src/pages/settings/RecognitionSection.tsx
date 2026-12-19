@@ -9,7 +9,17 @@ import {
   XCircle,
 } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card, CollapsibleSection, SecretInput } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  CollapsibleSection,
+  Input,
+  NumberInput,
+  SecretInput,
+  Select,
+  Textarea,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { OcrTestResult } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -93,8 +103,7 @@ export function RecognitionSection({
       <div className="pl-grid pl-grid-3">
         <label className="pl-field">
           <span className="pl-label">{t("settings.ocr.defaultBackend")}</span>
-          <select
-            className="pl-select"
+          <Select
             value={config.ocr.mode}
             onChange={(e) =>
               onChangeConfig({
@@ -108,12 +117,11 @@ export function RecognitionSection({
           >
             <option value="device">{t("settings.ocr.backendDevice")}</option>
             <option value="api">{t("settings.ocr.backendApi")}</option>
-          </select>
+          </Select>
         </label>
         <label className="pl-field">
           <span className="pl-label">Android</span>
-          <select
-            className="pl-select"
+          <Select
             value={config.ocr.platform.android}
             onChange={(e) =>
               onChangeConfig({
@@ -131,12 +139,11 @@ export function RecognitionSection({
             <option value="inherit">{t("settings.ocr.inherit")}</option>
             <option value="device">{t("settings.ocr.androidDevice")}</option>
             <option value="api">OCR API</option>
-          </select>
+          </Select>
         </label>
         <label className="pl-field">
           <span className="pl-label">iOS</span>
-          <select
-            className="pl-select"
+          <Select
             value={config.ocr.platform.ios}
             onChange={(e) =>
               onChangeConfig({
@@ -154,7 +161,7 @@ export function RecognitionSection({
             <option value="inherit">{t("settings.ocr.inherit")}</option>
             <option value="device">{t("settings.ocr.iosDevice")}</option>
             <option value="api">OCR API</option>
-          </select>
+          </Select>
         </label>
       </div>
       <p className="pl-help-text">{t("settings.ocr.helpText")}</p>
@@ -177,9 +184,9 @@ export function RecognitionSection({
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
               <span className="pl-label">{t("settings.ocr.apiUrl")}</span>
-              <input
+              <Input
                 type="url"
-                className="pl-input mono"
+                mono
                 placeholder="http://127.0.0.1:8766/ocr"
                 value={config.ocr.api.url}
                 onChange={(e) =>
@@ -195,8 +202,7 @@ export function RecognitionSection({
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.ocr.provider")}</span>
-              <select
-                className="pl-select"
+              <Select
                 value={config.ocr.provider}
                 onChange={(e) =>
                   onChangeConfig({
@@ -210,7 +216,7 @@ export function RecognitionSection({
               >
                 <option value="custom">{t("settings.ocr.providerCustom")}</option>
                 <option value="native">{t("settings.ocr.providerNative")}</option>
-              </select>
+              </Select>
             </label>
           </div>
           {!config.ocr.api.url.trim() ? (
@@ -222,21 +228,16 @@ export function RecognitionSection({
               <div className="pl-grid pl-grid-2">
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.ocr.timeout")}</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={500}
                     max={120000}
-                    className="pl-input mono"
                     value={config.ocr.api.timeoutMs}
-                    onChange={(e) =>
+                    onChange={(timeoutMs) =>
                       onChangeConfig({
                         ...config,
                         ocr: {
                           ...config.ocr,
-                          api: {
-                            ...config.ocr.api,
-                            timeoutMs: Math.max(500, Number(e.target.value) || 8000),
-                          },
+                          api: { ...config.ocr.api, timeoutMs },
                         },
                       })
                     }
@@ -244,8 +245,7 @@ export function RecognitionSection({
                 </label>
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.ocr.coordSpace")}</span>
-                  <select
-                    className="pl-select"
+                  <Select
                     value={config.ocr.api.coordSpace}
                     onChange={(e) =>
                       onChangeConfig({
@@ -263,14 +263,14 @@ export function RecognitionSection({
                     <option value="auto">{t("settings.ocr.coordAuto")}</option>
                     <option value="pixel">{t("settings.ocr.coordPixel")}</option>
                     <option value="normalized">{t("settings.ocr.coordNormalized")}</option>
-                  </select>
+                  </Select>
                 </label>
               </div>
 
               <label className="pl-field">
                 <span className="pl-label">{t("settings.ocr.customHeaders")}</span>
-                <textarea
-                  className="pl-input mono"
+                <Textarea
+                  mono
                   rows={3}
                   spellCheck={false}
                   placeholder={'{ "Authorization": "Bearer ..." }'}

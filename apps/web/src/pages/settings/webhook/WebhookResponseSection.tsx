@@ -1,7 +1,15 @@
 import { MAX_WEBHOOK_WAIT_SEC, type TargetKind, type WebhookResponseMode } from "@pilot/contracts";
 import { AlertTriangle, Clock, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge, CollapsibleSection, FieldError, FilterChip } from "../../../components/ui/index.js";
+import {
+  Badge,
+  CollapsibleSection,
+  FieldError,
+  FilterChip,
+  Input,
+  Select,
+  Textarea,
+} from "../../../components/ui/index.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { buildResponsePreview } from "./webhookUtils.js";
 
@@ -142,11 +150,11 @@ export function WebhookResponseSection({
                 </FilterChip>
               ))}
               <div className="pl-row pl-gap-1-5">
-                <input
+                <Input
                   type="number"
                   min={1}
                   max={MAX_WEBHOOK_WAIT_SEC}
-                  className="pl-input pl-webhook-wait-input tabular"
+                  className="pl-webhook-wait-input tabular"
                   aria-label={t("settings.webhook.maxWaitLabel")}
                   value={defaultWaitSec}
                   onChange={(e) => {
@@ -169,23 +177,21 @@ export function WebhookResponseSection({
 
           <label className="pl-field">
             <span className="pl-label">{t("settings.webhook.responseFormatLabel")}</span>
-            <select
-              className="pl-select"
+            <Select
               value={responseMode}
               onChange={(e) => onResponseModeChange(e.target.value as WebhookResponseMode)}
             >
               <option value="standard">{t("settings.webhook.responseModeStandard")}</option>
               <option value="output">{t("settings.webhook.responseModeOutput")}</option>
               <option value="template">{t("settings.webhook.responseModeTemplate")}</option>
-            </select>
+            </Select>
             <span className="pl-help-text">{responseModeHint}</span>
           </label>
 
           {responseMode === "template" && (
             <div className="pl-field">
               <span className="pl-label">{t("settings.webhook.responseTemplate")}</span>
-              <textarea
-                className="pl-textarea"
+              <Textarea
                 style={{ minHeight: 92 }}
                 placeholder={RESPONSE_TEMPLATE_PLACEHOLDER}
                 value={responseTemplate}

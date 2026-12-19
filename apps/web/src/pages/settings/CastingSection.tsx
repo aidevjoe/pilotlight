@@ -5,7 +5,7 @@ import {
   SettingRow,
   ToggleSwitch,
 } from "../../components/settings/SettingsControls.js";
-import { Card, CollapsibleSection } from "../../components/ui/index.js";
+import { Card, CollapsibleSection, NumberInput, Select } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { detectQualityPreset, type QualityPresetKey, SCRCPY_PRESETS } from "./types.js";
 
@@ -41,9 +41,9 @@ export function CastingSection({
             description={t("settings.casting.connectPolicyDesc")}
             stackOnMobile
             control={
-              <select
+              <Select
                 aria-label={t("settings.casting.connectPolicyAria")}
-                className="pl-select pl-setting-control-select"
+                className="pl-setting-control-select"
                 value={config.scrcpy.mode}
                 onChange={(e) =>
                   onChangeConfig({
@@ -58,7 +58,7 @@ export function CastingSection({
                 <option value="on_demand">{t("settings.casting.modeOnDemand")}</option>
                 <option value="resident">{t("settings.casting.modeResident")}</option>
                 <option value="off">{t("settings.casting.modeOff")}</option>
-              </select>
+              </Select>
             }
           />
           <SettingRow
@@ -66,9 +66,9 @@ export function CastingSection({
             description={t("settings.casting.qualityPresetDesc")}
             stackOnMobile
             control={
-              <select
+              <Select
                 aria-label={t("settings.casting.qualityPresetAria")}
-                className="pl-select pl-setting-control-select"
+                className="pl-setting-control-select"
                 value={qualityPreset}
                 onChange={(e) => {
                   const val = e.target.value as QualityPresetKey;
@@ -90,7 +90,7 @@ export function CastingSection({
                 <option value="tablet">{t("settings.casting.qualityTablet")}</option>
                 <option value="uhd">{t("settings.casting.qualityUhd")}</option>
                 <option value="custom">{t("settings.casting.qualityCustom")}</option>
-              </select>
+              </Select>
             }
           />
           <SettingRow
@@ -128,79 +128,62 @@ export function CastingSection({
               <div className="pl-grid pl-grid-2">
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.casting.maxSize")}</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={320}
                     max={4096}
                     step={16}
-                    className="pl-input mono"
                     value={config.scrcpy.maxSize}
-                    onChange={(e) =>
+                    onChange={(maxSize) =>
                       onChangeConfig({
                         ...config,
-                        scrcpy: {
-                          ...config.scrcpy,
-                          maxSize: Math.max(320, Number(e.target.value) || 960),
-                        },
+                        scrcpy: { ...config.scrcpy, maxSize },
                       })
                     }
                   />
                 </label>
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.casting.maxFps")}</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={1}
                     max={120}
-                    className="pl-input mono"
                     value={config.scrcpy.maxFps}
-                    onChange={(e) =>
+                    onChange={(maxFps) =>
                       onChangeConfig({
                         ...config,
-                        scrcpy: {
-                          ...config.scrcpy,
-                          maxFps: Math.max(1, Number(e.target.value) || 24),
-                        },
+                        scrcpy: { ...config.scrcpy, maxFps },
                       })
                     }
                   />
                 </label>
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.casting.bitRate")}</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={0.2}
                     max={20}
                     step={0.2}
-                    className="pl-input mono"
+                    integer={false}
                     value={Number((config.scrcpy.videoBitRate / 1_000_000).toFixed(2))}
-                    onChange={(e) => {
-                      const mbps = Number(e.target.value) || 2;
+                    onChange={(mbps) =>
                       onChangeConfig({
                         ...config,
                         scrcpy: {
                           ...config.scrcpy,
                           videoBitRate: Math.max(100_000, Math.round(mbps * 1_000_000)),
                         },
-                      });
-                    }}
+                      })
+                    }
                   />
                 </label>
                 <label className="pl-field">
                   <span className="pl-label">{t("settings.casting.iFrameInterval")}</span>
-                  <input
-                    type="number"
+                  <NumberInput
                     min={1}
                     max={60}
-                    className="pl-input mono"
                     value={config.scrcpy.iFrameInterval}
-                    onChange={(e) =>
+                    onChange={(iFrameInterval) =>
                       onChangeConfig({
                         ...config,
-                        scrcpy: {
-                          ...config.scrcpy,
-                          iFrameInterval: Math.max(1, Number(e.target.value) || 4),
-                        },
+                        scrcpy: { ...config.scrcpy, iFrameInterval },
                       })
                     }
                   />
@@ -298,76 +281,56 @@ export function CastingSection({
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
               <span className="pl-label">{t("settings.casting.preconnectLead")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={86400}
-                className="pl-input mono"
                 value={config.scrcpy.preconnectLeadSeconds}
-                onChange={(e) =>
+                onChange={(preconnectLeadSeconds) =>
                   onChangeConfig({
                     ...config,
-                    scrcpy: {
-                      ...config.scrcpy,
-                      preconnectLeadSeconds: Math.max(0, Number(e.target.value) || 0),
-                    },
+                    scrcpy: { ...config.scrcpy, preconnectLeadSeconds },
                   })
                 }
               />
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.casting.idleRelease")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={86400}
-                className="pl-input mono"
                 value={config.scrcpy.idleReleaseDelaySeconds}
-                onChange={(e) =>
+                onChange={(idleReleaseDelaySeconds) =>
                   onChangeConfig({
                     ...config,
-                    scrcpy: {
-                      ...config.scrcpy,
-                      idleReleaseDelaySeconds: Math.max(0, Number(e.target.value) || 0),
-                    },
+                    scrcpy: { ...config.scrcpy, idleReleaseDelaySeconds },
                   })
                 }
               />
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.casting.guardHold")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={86400}
-                className="pl-input mono"
                 value={config.scrcpy.screenGuardHold}
-                onChange={(e) =>
+                onChange={(screenGuardHold) =>
                   onChangeConfig({
                     ...config,
-                    scrcpy: {
-                      ...config.scrcpy,
-                      screenGuardHold: Math.max(0, Number(e.target.value) || 0),
-                    },
+                    scrcpy: { ...config.scrcpy, screenGuardHold },
                   })
                 }
               />
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.casting.guardInterval")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 max={3600}
-                className="pl-input mono"
                 value={config.scrcpy.screenGuardInterval}
-                onChange={(e) =>
+                onChange={(screenGuardInterval) =>
                   onChangeConfig({
                     ...config,
-                    scrcpy: {
-                      ...config.scrcpy,
-                      screenGuardInterval: Math.max(1, Number(e.target.value) || 5),
-                    },
+                    scrcpy: { ...config.scrcpy, screenGuardInterval },
                   })
                 }
               />

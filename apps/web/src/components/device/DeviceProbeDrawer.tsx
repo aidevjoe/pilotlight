@@ -16,7 +16,7 @@ import { api } from "../../lib/api/client.js";
 import type { DeviceForegroundPayload } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
-import { Badge, Button, Drawer, Skeleton } from "../ui/index.js";
+import { Badge, Button, Drawer, Input, Skeleton } from "../ui/index.js";
 
 const RECENT_URLS_STORAGE_KEY = "pilotlight.probe.recentUrls";
 const MAX_RECENT_URLS = 6;
@@ -414,8 +414,9 @@ export function DeviceProbeDrawer({
           </p>
 
           <div className="pl-probe-deeplink-form">
-            <input
-              className="pl-input mono pl-flex-1 pl-text-xs"
+            <Input
+              mono
+              className="pl-flex-1 pl-text-xs"
               value={deepLinkUrl}
               onChange={(e) => setDeepLinkUrl(e.target.value)}
               onKeyDown={(e) => {

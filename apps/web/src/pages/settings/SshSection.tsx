@@ -35,6 +35,7 @@ import {
   ErrorState,
   FieldError,
   FormErrorBanner,
+  Input,
   Modal,
   SecretInput,
   SegmentedControl,
@@ -645,9 +646,9 @@ export function SshSection() {
             <div className="pl-grid pl-grid-2 pl-gap-2-5">
               <label className="pl-field">
                 <span className="pl-label">{t("settings.ssh.fieldName")}</span>
-                <input
+                <Input
                   type="text"
-                  className="pl-input mono"
+                  mono
                   placeholder={t("settings.ssh.fieldNamePlaceholder")}
                   value={form.name}
                   onChange={(e) => {
@@ -660,9 +661,8 @@ export function SshSection() {
 
               <label className="pl-field">
                 <span className="pl-label">{t("settings.ssh.fieldRemark")}</span>
-                <input
+                <Input
                   type="text"
-                  className="pl-input"
                   placeholder={t("settings.ssh.remarkPlaceholder")}
                   value={form.remark}
                   onChange={(e) => setForm((prev) => ({ ...prev, remark: e.target.value }))}
@@ -673,9 +673,9 @@ export function SshSection() {
             <div className="pl-flex pl-flex-wrap pl-gap-2-5">
               <label className="pl-field" style={{ flex: "1 1 130px", minWidth: 110 }}>
                 <span className="pl-label">{t("settings.ssh.fieldUsername")}</span>
-                <input
+                <Input
                   type="text"
-                  className="pl-input mono"
+                  mono
                   placeholder="ubuntu"
                   value={form.username}
                   onChange={(e) => {
@@ -688,9 +688,9 @@ export function SshSection() {
 
               <label className="pl-field" style={{ flex: "2 1 200px", minWidth: 160 }}>
                 <span className="pl-label">{t("settings.ssh.fieldHost")}</span>
-                <input
+                <Input
                   type="text"
-                  className="pl-input mono"
+                  mono
                   placeholder="192.168.1.100"
                   value={form.host}
                   onChange={(e) => {
@@ -703,11 +703,11 @@ export function SshSection() {
 
               <label className="pl-field" style={{ flex: "0 1 88px", minWidth: 80 }}>
                 <span className="pl-label">{t("settings.ssh.fieldPort")}</span>
-                <input
+                <Input
                   type="number"
                   min={1}
                   max={65535}
-                  className="pl-input mono"
+                  mono
                   value={form.port}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -904,9 +904,9 @@ export function SshSection() {
 
               {editingFingerprint ? (
                 <>
-                  <input
+                  <Input
                     type="text"
-                    className="pl-input mono"
+                    mono
                     placeholder="SHA256:..."
                     value={form.hostKeyFingerprint}
                     onChange={(e) =>
@@ -973,12 +973,12 @@ export function SshSection() {
               <label className="pl-field" style={{ flex: "0 0 132px" }}>
                 <span className="pl-label">{t("settings.ssh.fieldTimeoutSec")}</span>
                 <div className="pl-relative pl-flex pl-items-center">
-                  <input
+                  <Input
                     type="number"
                     min={MIN_SSH_TIMEOUT_SEC}
                     max={MAX_SSH_TIMEOUT_SEC}
                     step={5}
-                    className="pl-input mono"
+                    mono
                     style={{ width: "100%", paddingRight: 30 }}
                     value={form.defaultTimeoutSec}
                     onChange={(e) =>

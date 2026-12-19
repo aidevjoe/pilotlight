@@ -1,5 +1,5 @@
 import { CalendarPlus, Play } from "lucide-react";
-import { Button, SortableChips } from "../../components/ui/index.js";
+import { Button, Select, SortableChips } from "../../components/ui/index.js";
 import type { ScriptPlatformItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 
@@ -36,8 +36,7 @@ export function ScriptBatchBar({
       <div className="pl-between pl-flex-wrap pl-gap-2">
         <div className="pl-row pl-flex-wrap">
           <strong>{t("scripts.batch.selectedCount", { count: selectedOrder.length })}</strong>
-          <select
-            className="pl-select"
+          <Select
             aria-label={t("scripts.batch.orderAria")}
             style={{ width: "auto", minHeight: 34, padding: "4px 8px", fontSize: "var(--text-sm)" }}
             value={batchOrderMode}
@@ -45,7 +44,7 @@ export function ScriptBatchBar({
           >
             <option value="fixed">{t("scripts.batch.orderFixed")}</option>
             <option value="random">{t("scripts.batch.orderRandom")}</option>
-          </select>
+          </Select>
         </div>
 
         <div className="pl-row pl-flex-wrap">

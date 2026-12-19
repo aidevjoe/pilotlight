@@ -1,7 +1,7 @@
 import type { DevicePlatform, TargetKind } from "@pilot/contracts";
 import { Check, ChevronDown, ChevronRight, GripVertical, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge, SearchInput } from "../../components/ui/index.js";
+import { Badge, SearchInput, Select } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { isTargetOptionCompatible, type ScriptTargetOption } from "./helpers.js";
@@ -180,8 +180,7 @@ export function ScheduleScriptPicker({
                 onChange={setScriptSearch}
               />
               {appFilterOptions.length > 1 && (
-                <select
-                  className="pl-select"
+                <Select
                   style={{ width: "auto", maxWidth: 128 }}
                   aria-label={t("schedules.pickerAppFilterAria")}
                   value={scriptAppFilter}
@@ -193,7 +192,7 @@ export function ScheduleScriptPicker({
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
             </div>
             <div className="pl-schedule-picker-body">

@@ -9,10 +9,12 @@ import {
   EmptyState,
   ErrorState,
   FormErrorBanner,
+  Input,
   Modal,
   SearchInput,
   SegmentedControl,
   Skeleton,
+  Textarea,
 } from "../../components/ui/index.js";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type { ScriptKvEntryItem, ScriptKvInspectorPayload } from "../../lib/api/types.js";
@@ -448,9 +450,9 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
 
             <label className="pl-field">
               <span className="pl-label">{t("scripts.kv.fieldKey")}</span>
-              <input
+              <Input
                 type="text"
-                className="pl-input mono"
+                mono
                 disabled={editor.mode === "edit"}
                 placeholder={t("scripts.kv.fieldKeyPlaceholder")}
                 value={editor.key}
@@ -498,9 +500,9 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
                   />
                 </div>
               </div>
-              <textarea
+              <Textarea
                 rows={7}
-                className="pl-textarea mono"
+                mono
                 placeholder={
                   editor.valueMode === "json"
                     ? t("scripts.kv.fieldValueJsonPlaceholder")
@@ -513,11 +515,11 @@ export function ScriptKvDrawer({ script, open, onClose }: ScriptKvDrawerProps) {
 
             <label className="pl-field">
               <span className="pl-label">{t("scripts.kv.fieldTtl")}</span>
-              <input
+              <Input
                 type="number"
                 min={1}
                 step={1}
-                className="pl-input mono"
+                mono
                 placeholder={t("scripts.kv.fieldTtlPlaceholder")}
                 value={editor.ttlSec}
                 onChange={(e) => setEditor({ ...editor, ttlSec: e.target.value })}

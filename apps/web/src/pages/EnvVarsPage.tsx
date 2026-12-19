@@ -31,12 +31,14 @@ import {
   EntityActionBar,
   ErrorState,
   FilterChip,
+  Input,
   Modal,
   PageHeader,
   SearchInput,
   SecretInput,
   SegmentedControl,
   Skeleton,
+  Textarea,
   ToggleSwitch,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -1729,9 +1731,9 @@ export function EnvVarsPage() {
         >
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldName")}</span>
-            <input
+            <Input
               ref={nameInputRef}
-              className="pl-input mono"
+              mono
               list="pl-env-existing-names"
               placeholder={t("env.modal.placeholderName")}
               value={formName}
@@ -1795,8 +1797,7 @@ export function EnvVarsPage() {
 
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldRemark")}</span>
-            <input
-              className="pl-input"
+            <Input
               placeholder={t("env.modal.placeholderRemark")}
               value={formRemark}
               onChange={(e) => setFormRemark(e.target.value)}
@@ -1805,8 +1806,7 @@ export function EnvVarsPage() {
 
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldTags")}</span>
-            <input
-              className="pl-input"
+            <Input
               placeholder={t("env.modal.placeholderTags")}
               value={formTags}
               onChange={(e) => setFormTags(e.target.value)}
@@ -1853,8 +1853,7 @@ export function EnvVarsPage() {
           </div>
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldTags")}</span>
-            <input
-              className="pl-input"
+            <Input
               placeholder={t("env.modal.placeholderTags")}
               value={batchTagInput}
               onChange={(e) => setBatchTagInput(e.target.value)}
@@ -1885,8 +1884,8 @@ export function EnvVarsPage() {
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
               <span className="pl-label">{t("env.bulk.defaultName")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 list="env-bulk-name-options"
                 placeholder={t("env.bulk.defaultNamePlaceholder")}
                 value={bulkDefaultName}
@@ -1900,8 +1899,7 @@ export function EnvVarsPage() {
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("env.bulk.defaultTags")}</span>
-              <input
-                className="pl-input"
+              <Input
                 placeholder={t("env.modal.placeholderTags")}
                 value={bulkTags}
                 onChange={(e) => setBulkTags(e.target.value)}
@@ -1911,8 +1909,8 @@ export function EnvVarsPage() {
 
           <label className="pl-field">
             <span className="pl-label">{t("env.bulk.pasteLabel")}</span>
-            <textarea
-              className="pl-textarea mono"
+            <Textarea
+              mono
               rows={7}
               placeholder={t("env.bulk.pastePlaceholder")}
               value={bulkText}

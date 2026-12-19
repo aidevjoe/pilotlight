@@ -14,7 +14,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Badge, Button, Drawer, FilterChip, InternalIdMeta } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Drawer,
+  FilterChip,
+  InternalIdMeta,
+  Select,
+} from "../../components/ui/index.js";
 import type {
   ScriptEnvBindingItem,
   ScriptEnvSlotItem,
@@ -438,8 +445,8 @@ export function ScriptDetailDrawer({
                           </div>
                           {statusBadge}
                         </div>
-                        <select
-                          className="pl-select mono"
+                        <Select
+                          mono
                           style={{ width: "100%", fontSize: "var(--text-xs)" }}
                           aria-label={t("scripts.detail.envBindingsSlotAria", {
                             slot: slot.slotName,
@@ -510,7 +517,7 @@ export function ScriptDetailDrawer({
                               ))}
                             </optgroup>
                           )}
-                        </select>
+                        </Select>
                       </div>
                     );
                   })}

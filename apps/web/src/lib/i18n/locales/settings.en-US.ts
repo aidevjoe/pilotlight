@@ -218,14 +218,8 @@ export const settingsEnUS = {
 
   // Runtime & Data
   "settings.runtime.retentionCard": "History Retention",
-  "settings.runtime.pruneNow": "Prune Expired",
-  "settings.runtime.pruneConfirmTitle": "Prune expired history now?",
-  "settings.runtime.pruneConfirmMsg":
-    "Permanently deletes run history and logs beyond the current retention limits. This cannot be undone.",
-  "settings.runtime.pruneDone": "Pruned {runs} run(s) and {events} log event(s)",
-  "settings.runtime.pruneFailed": "Prune failed",
-  "settings.runtime.healthCard": "Storage & Runtime Health",
-  "settings.runtime.healthLoadFailed": "Failed to load storage health report",
+  "settings.runtime.healthCard": "Storage",
+  "settings.runtime.healthLoadFailed": "Failed to load storage usage",
   "settings.runtime.healthReclaimBtn": "Clean Up Storage",
   "settings.runtime.healthReclaimConfirmTitle": "Clean up expired data & free disk space?",
   "settings.runtime.healthReclaimConfirmMsg":
@@ -249,19 +243,6 @@ export const settingsEnUS = {
   "settings.runtime.healthDbAudit": "Audit Logs",
   "settings.runtime.healthDbCountUnit": "{count}",
   "settings.runtime.healthDbExpiredKv": "{count} expired KV",
-  "settings.runtime.healthSchedulesTitle": "Schedule Health Check",
-  "settings.runtime.healthSchedulesOk": "All {count} enabled schedule(s) are healthy",
-  "settings.runtime.healthSchedulesNone": "No enabled schedules right now",
-  "settings.runtime.healthSchedulesWarnCount": "{count} abnormal schedule(s) found",
-  "settings.runtime.healthSchedulesManageBtn": "Manage Schedules",
-  "settings.runtime.zombieReason.empty_steps": "No steps configured",
-  "settings.runtime.zombieReason.missing_script": "Script deleted",
-  "settings.runtime.zombieReason.disabled_script": "Script disabled",
-  "settings.runtime.zombieReason.missing_device": "Device missing",
-  "settings.runtime.zombieReason.disabled_device": "Device disabled",
-  "settings.runtime.zombieReason.stale_no_runs": "Never or rarely fired",
-  "settings.runtime.zombieNeverFired": "Never fired",
-  "settings.runtime.zombieLastFired": "Last fired: {date}",
   "settings.runtime.backupCard": "Workspace Config Backup & Import",
   "settings.runtime.backupDesc":
     "Export or migrate devices, schedules, market sources, notification channels/rules, environment variables, and runtime settings. The exported JSON contains full keys and tokens for lossless restore — store it safely.",
@@ -371,11 +352,10 @@ export const settingsEnUS = {
   "settings.security.passwordUpdated":
     "Admin password updated; sessions on other devices have been invalidated",
   "settings.security.passwordFailed": "Failed to change password",
-  "settings.security.tokenCard": "API Access Tokens ({status})",
+  "settings.security.tokenCard": "API Access Tokens",
   "settings.security.tokenUsageDesc":
     "For external CLI, scripts, and integrations via the Authorization: Bearer HTTP header.",
   "settings.security.tokenRequiresAdmin": "Enable Admin Login above before generating API tokens.",
-  "settings.security.authEnabled": "Auth enabled",
   "settings.security.authDisabled": "Auth disabled",
   "settings.security.tokenNamePlaceholder": "Token label (e.g., macbook-cli)",
   "settings.security.tokenNameAria": "New API access token label",
@@ -389,7 +369,6 @@ export const settingsEnUS = {
   "settings.security.noTokens": "No external access tokens created yet",
   "settings.security.createdAt": "Created {time}",
   "settings.security.lastUsedAt": "Last used {time}",
-  "settings.security.neverUsed": "Never used",
   "settings.security.deleteTokenAria": "Delete token {name}",
   "settings.security.confirmDeleteTokenTitle": 'Delete access token "{name}"?',
   "settings.security.confirmDeleteTokenMsg":
@@ -412,7 +391,7 @@ export const settingsEnUS = {
   "settings.security.mcpTokenHint": "Replace with an API token above",
   "settings.security.mcpCopyStdio": "Copy bridge command",
   "settings.security.mcpCopiedStdio": "MCP bridge command copied",
-  "settings.security.assetsCard": "Core Asset Integrity (SHA-256)",
+  "settings.security.assetsCard": "Core Asset Integrity",
   "settings.security.assetOk": "Verified",
   "settings.security.assetMissing": "Missing",
   "settings.security.assetOptional": "Optional",
@@ -424,7 +403,7 @@ export const settingsEnUS = {
   "settings.webhook.cardTitle": "External Webhooks",
   "settings.webhook.newBtn": "Add Webhook",
   "settings.webhook.desc":
-    "Generate trigger URLs for Apple Shortcuts, Home Assistant, n8n, GitHub, or cron jobs — with direct parameter passing, field extraction from third-party payloads, and optional result waiting.",
+    "Trigger scripts and schedules via dedicated URLs from Shortcuts, Home Assistant, or external services.",
   "settings.webhook.name": "Name",
   "settings.webhook.namePlaceholder": "e.g., Shortcuts Daily Check-in",
   "settings.webhook.targetType": "Trigger Type",
@@ -461,7 +440,6 @@ export const settingsEnUS = {
   "settings.webhook.jsonBodyLabel": "JSON body",
   "settings.webhook.triggerCount": "Triggered {count} time(s)",
   "settings.webhook.lastTriggered": "Last triggered {time}",
-  "settings.webhook.neverTriggered": "Never triggered",
   "settings.webhook.loadFailed": "Failed to load webhooks",
   "settings.webhook.requiredWarn": "Please enter a name and complete the trigger target settings",
   "settings.webhook.created": "Webhook trigger created",

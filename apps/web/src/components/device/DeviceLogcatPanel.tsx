@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { LogcatEntryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, FilterChip } from "../ui/index.js";
+import { Badge, Button, FilterChip, Input } from "../ui/index.js";
 
 const LEVELS = ["V", "D", "I", "W", "E"] as const;
 const MAX_LINES = 1200;
@@ -347,9 +347,9 @@ export function DeviceLogcatPanel({
           <span>{t("devices.logcat.foregroundOnly")}</span>
         </FilterChip>
 
-        <input
+        <Input
           type="search"
-          className="pl-input mono"
+          mono
           style={{ flex: "1 1 130px", height: 28, fontSize: "var(--text-xs)" }}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}

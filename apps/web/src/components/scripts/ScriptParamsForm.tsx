@@ -1,4 +1,4 @@
-import { ToggleSwitch } from "../ui/index.js";
+import { Input, Select, ToggleSwitch } from "../ui/index.js";
 
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean";
@@ -134,8 +134,7 @@ export function ScriptParamsForm({
                   </span>
                 )}
               </span>
-              <select
-                className="pl-select"
+              <Select
                 value={String(cur ?? prop.enum[0] ?? "")}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -148,7 +147,7 @@ export function ScriptParamsForm({
                     {String(opt)}
                   </option>
                 ))}
-              </select>
+              </Select>
               {prop.description && <span className="muted pl-text-xs">{prop.description}</span>}
             </label>
           );
@@ -166,9 +165,9 @@ export function ScriptParamsForm({
                   </span>
                 )}
               </span>
-              <input
+              <Input
                 type="number"
-                className="pl-input mono"
+                mono
                 value={numVal}
                 placeholder={prop.placeholder}
                 min={prop.minimum}
@@ -202,9 +201,8 @@ export function ScriptParamsForm({
                 </span>
               )}
             </span>
-            <input
+            <Input
               type="text"
-              className="pl-input"
               value={typeof cur === "string" ? cur : cur === undefined ? "" : String(cur)}
               placeholder={prop.placeholder}
               onChange={(e) => updateField(key, e.target.value)}

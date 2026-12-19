@@ -2,6 +2,8 @@ import { Eye, EyeOff } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
+import { Input } from "./Input.js";
+import { Textarea } from "./Textarea.js";
 
 function defaultMaskMultiline(raw: string): string {
   const trimmed = raw.trim();
@@ -37,6 +39,7 @@ export interface SecretInputProps {
   disabled?: boolean;
   placeholder?: string;
   className?: string;
+  mono?: boolean;
   autoComplete?: string;
   ariaLabel?: string;
 }
@@ -58,7 +61,8 @@ export function SecretInput({
   rows = 5,
   disabled = false,
   placeholder,
-  className = "pl-input mono",
+  className = "",
+  mono = true,
   autoComplete = "new-password",
   ariaLabel,
 }: SecretInputProps) {
@@ -155,12 +159,12 @@ export function SecretInput({
             )}
           </div>
         )}
-        <textarea
+        <Textarea
+          mono={mono}
           rows={rows}
           className={className}
           style={{
             width: "100%",
-            fontFamily: "var(--font-mono)",
             fontSize: "var(--text-xs)",
             ...(isCollapsedDraft ? { color: "var(--text-secondary)" } : {}),
           }}
@@ -199,7 +203,8 @@ export function SecretInput({
 
   return (
     <div className="pl-relative pl-flex pl-items-center pl-w-full">
-      <input
+      <Input
+        mono={mono}
         type={inputType}
         className={className}
         style={{ width: "100%", paddingRight: 34 }}

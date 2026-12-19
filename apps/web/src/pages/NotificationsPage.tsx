@@ -22,9 +22,13 @@ import {
   FieldError,
   FilterChip,
   FormErrorBanner,
+  Input,
   Modal,
+  NumberInput,
   PageHeader,
   SecretInput,
+  Select,
+  Textarea,
   TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
@@ -35,13 +39,14 @@ import { useAppStore } from "../lib/store.js";
 const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey }> = [
   { id: "run.failed", labelKey: "notify.event.runFailed" },
   { id: "run.finished", labelKey: "notify.event.runFinished" },
-  { id: "patrol.blocked", labelKey: "notify.event.patrolBlocked" },
-  { id: "device.offline", labelKey: "notify.event.deviceOffline" },
   { id: "script.notify", labelKey: "notify.event.scriptNotify" },
   { id: "recovery.skipped", labelKey: "notify.event.recoverySkipped" },
   { id: "watchdog.stale", labelKey: "notify.event.watchdogStale" },
-  { id: "asset.invalid", labelKey: "notify.event.assetInvalid" },
 ];
+
+const EVENT_LABEL_KEY_MAP = new Map<string, StaticMessageKey>(
+  COMMON_RULE_EVENTS.map((ev) => [ev.id, ev.labelKey]),
+);
 
 const CHANNEL_TYPE_LABEL_KEYS: Record<NotificationChannelConfig["type"], StaticMessageKey> = {
   bark: "notify.channelType.bark",
@@ -225,9 +230,10 @@ export function NotificationsPage() {
   const [ruleId, setRuleId] = useState("");
   const [ruleName, setRuleName] = useState("");
   const [ruleEnabled, setRuleEnabled] = useState(true);
-  const [ruleEvents, setRuleEvents] = useState("run.failed,patrol.blocked,script.notify");
-  const [minSeverity, setMinSeverity] = useState<NotificationRuleItem["minSeverity"]>("warn");
+  const [ruleEvents, setRuleEvents] = useState("run.failed,run.finished,script.notify");
+  const [minSeverity, setMinSeverity] = useState<NotificationRuleItem["minSeverity"]>("info");
   const [cooldownSeconds, setCooldownSeconds] = useState(60);
+  const [quietEnabled, setQuietEnabled] = useState(false);
   const [quietStart, setQuietStart] = useState("23:30");
   const [quietEnd, setQuietEnd] = useState("07:30");
   const [titleTemplate, setTitleTemplate] = useState("");
@@ -275,12 +281,7 @@ export function NotificationsPage() {
   const visibleRuleEvents = useMemo(
     () =>
       isHeadlessMode
-        ? COMMON_RULE_EVENTS.filter(
-            (ev) =>
-              !["device.offline", "recovery.skipped", "watchdog.stale", "asset.invalid"].includes(
-                ev.id,
-              ),
-          )
+        ? COMMON_RULE_EVENTS.filter((ev) => ev.id !== "watchdog.stale")
         : COMMON_RULE_EVENTS,
     [isHeadlessMode],
   );
@@ -541,9 +542,10 @@ export function NotificationsPage() {
     setRuleId(`rule-${Date.now().toString(36)}`);
     setRuleName(t("notify.defaultRuleName"));
     setRuleEnabled(true);
-    setRuleEvents("run.failed,patrol.blocked,script.notify");
-    setMinSeverity("warn");
+    setRuleEvents("run.failed,run.finished,script.notify");
+    setMinSeverity("info");
     setCooldownSeconds(60);
+    setQuietEnabled(false);
     setQuietStart("23:30");
     setQuietEnd("07:30");
     setTitleTemplate("");
@@ -561,8 +563,10 @@ export function NotificationsPage() {
     setRuleEvents(rule.events.join(","));
     setMinSeverity(rule.minSeverity);
     setCooldownSeconds(rule.cooldownSeconds);
-    setQuietStart(rule.quietStart ?? "");
-    setQuietEnd(rule.quietEnd ?? "");
+    const hasQuiet = Boolean(rule.quietStart && rule.quietEnd);
+    setQuietEnabled(hasQuiet);
+    setQuietStart(rule.quietStart ?? "23:30");
+    setQuietEnd(rule.quietEnd ?? "07:30");
     setTitleTemplate(rule.titleTemplate ?? "");
     setBodyTemplate(rule.bodyTemplate ?? "");
     setRuleChannelIds(rule.channelIds ?? []);
@@ -596,8 +600,8 @@ export function NotificationsPage() {
         targetIds: ruleTargetIds,
         channelIds: ruleChannelIds,
         cooldownSeconds,
-        quietStart: quietStart.trim() || undefined,
-        quietEnd: quietEnd.trim() || undefined,
+        quietStart: quietEnabled ? quietStart.trim() || undefined : undefined,
+        quietEnd: quietEnabled ? quietEnd.trim() || undefined : undefined,
         titleTemplate: titleTemplate.trim() || undefined,
         bodyTemplate: bodyTemplate.trim() || undefined,
       });
@@ -1208,6 +1212,18 @@ export function NotificationsPage() {
                   const sevMeta = SEVERITY_META[r.minSeverity];
                   const sevLabel = sevMeta ? t(sevMeta.labelKey) : r.minSeverity;
                   const sevTone = sevMeta ? sevMeta.tone : ("info" as const);
+                  const allVisibleSelected =
+                    visibleRuleEvents.length > 0 &&
+                    visibleRuleEvents.every((ev) => r.events.includes(ev.id));
+                  const formattedEvents =
+                    r.events.length === 0 || allVisibleSelected
+                      ? t("notify.allEvents")
+                      : r.events
+                          .map((ev) => {
+                            const key = EVENT_LABEL_KEY_MAP.get(ev);
+                            return key ? t(key) : ev;
+                          })
+                          .join(t("notify.eventListSep"));
                   return (
                     <div
                       key={r.ruleId}
@@ -1239,9 +1255,9 @@ export function NotificationsPage() {
                             <Badge tone="info">{t("notify.customTemplateBadge")}</Badge>
                           )}
                         </div>
-                        <div className="muted mono pl-text-xs pl-mt-0-5">
+                        <div className="muted pl-text-xs pl-mt-0-5">
                           {t("notify.ruleSummaryEvents", {
-                            events: r.events.join(", ") || t("notify.allEvents"),
+                            events: formattedEvents,
                           })}
                           {" · "}
                           {t("notify.ruleSummaryCooldown", { seconds: r.cooldownSeconds })}
@@ -1560,16 +1576,11 @@ export function NotificationsPage() {
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldDisplayName")}</span>
-            <input
-              className="pl-input"
-              value={chName}
-              onChange={(e) => setChName(e.target.value)}
-            />
+            <Input value={chName} onChange={(e) => setChName(e.target.value)} />
           </label>
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldChannelType")}</span>
-            <select
-              className="pl-select"
+            <Select
               value={chType}
               onChange={(e) => {
                 const nextType = e.target.value as NotificationChannelConfig["type"];
@@ -1587,7 +1598,7 @@ export function NotificationsPage() {
               <option value="wecom">{t("notify.channelOption.wecom")}</option>
               <option value="telegram">{t("notify.channelOption.telegram")}</option>
               <option value="webhook">{t("notify.channelType.webhook")}</option>
-            </select>
+            </Select>
           </label>
         </div>
         <div className="pl-between">
@@ -1603,8 +1614,8 @@ export function NotificationsPage() {
           <>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldBarkUrl")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 placeholder={t("notify.fieldBarkUrlPlaceholder")}
                 value={barkUrlInput}
                 onChange={(e) => {
@@ -1632,8 +1643,7 @@ export function NotificationsPage() {
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
                 <span className="pl-label">{t("notify.fieldBarkGroup")}</span>
-                <input
-                  className="pl-input"
+                <Input
                   placeholder="Pilotlight"
                   value={barkGroup}
                   onChange={(e) => setBarkGroup(e.target.value)}
@@ -1641,8 +1651,8 @@ export function NotificationsPage() {
               </label>
               <label className="pl-field">
                 <span className="pl-label">{t("notify.fieldBarkSound")}</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder={t("notify.fieldBarkSoundPlaceholder")}
                   value={barkSound}
                   onChange={(e) => setBarkSound(e.target.value)}
@@ -1671,8 +1681,8 @@ export function NotificationsPage() {
                   </Button>
                 )}
               </div>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 placeholder={t("notify.fieldBarkIconPlaceholder")}
                 value={barkIcon}
                 onChange={(e) => {
@@ -1701,8 +1711,8 @@ export function NotificationsPage() {
           <>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldBotWebhook")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
                 value={botWebhookUrl}
                 onChange={(e) => {
@@ -1731,8 +1741,8 @@ export function NotificationsPage() {
                 <div className="pl-grid pl-grid-2">
                   <label className="pl-field">
                     <span className="pl-label">{t("notify.fieldFeishuAppId")}</span>
-                    <input
-                      className="pl-input mono"
+                    <Input
+                      mono
                       placeholder="cli_xxxxxxxxxxxx"
                       value={feishuAppId}
                       onChange={(e) => setFeishuAppId(e.target.value)}
@@ -1770,9 +1780,10 @@ export function NotificationsPage() {
                   <div className="pl-field">
                     <span className="pl-label">{t("notify.callbackUrlLabel")}</span>
                     <div className="pl-row pl-gap-1-5">
-                      <input
+                      <Input
                         readOnly
-                        className="pl-input mono pl-flex-1"
+                        mono
+                        className="pl-flex-1"
                         value={`${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`}
                       />
                       <CopyButton
@@ -1814,8 +1825,8 @@ export function NotificationsPage() {
               </div>
               <label className="pl-field">
                 <span className="pl-label">Chat ID</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder="-1001234567890"
                   value={tgChatId}
                   onChange={(e) => {
@@ -1828,8 +1839,8 @@ export function NotificationsPage() {
             </div>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldTgApiBase")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 placeholder="https://api.telegram.org"
                 value={tgApiBase}
                 onChange={(e) => setTgApiBase(e.target.value)}
@@ -1851,9 +1862,10 @@ export function NotificationsPage() {
               <div className="pl-field">
                 <span className="pl-label">{t("notify.callbackUrlLabel")}</span>
                 <div className="pl-row pl-gap-1-5">
-                  <input
+                  <Input
                     readOnly
-                    className="pl-input mono pl-flex-1"
+                    mono
+                    className="pl-flex-1"
                     value={`${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`}
                   />
                   <CopyButton
@@ -1874,8 +1886,8 @@ export function NotificationsPage() {
           <>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldCallbackUrl")}</span>
-              <input
-                className="pl-input mono"
+              <Input
+                mono
                 placeholder="https://example.com/webhook"
                 value={genericUrl}
                 onChange={(e) => {
@@ -1887,8 +1899,8 @@ export function NotificationsPage() {
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldCustomHeaders")}</span>
-              <textarea
-                className="pl-textarea mono"
+              <Textarea
+                mono
                 style={{ minHeight: 80 }}
                 placeholder={'{"Authorization": "Bearer ..."}'}
                 value={genericHeadersJson}
@@ -1923,11 +1935,7 @@ export function NotificationsPage() {
       >
         <label className="pl-field">
           <span className="pl-label">{t("notify.fieldRuleName")}</span>
-          <input
-            className="pl-input"
-            value={ruleName}
-            onChange={(e) => setRuleName(e.target.value)}
-          />
+          <Input value={ruleName} onChange={(e) => setRuleName(e.target.value)} />
         </label>
         <div className="pl-between">
           <span className="pl-text-base pl-font-medium">{t("notify.fieldEnableRule")}</span>
@@ -1951,25 +1959,11 @@ export function NotificationsPage() {
             ))}
           </div>
         </div>
-        <CollapsibleSection
-          title={t("notify.ruleAdvancedEventsTitle")}
-          subtitle={t("notify.ruleAdvancedEventsSubtitle")}
-          defaultOpen={false}
-        >
-          <label className="pl-field">
-            <span className="pl-label">{t("notify.fieldMatchEvents")}</span>
-            <input
-              className="pl-input mono"
-              value={ruleEvents}
-              onChange={(e) => setRuleEvents(e.target.value)}
-            />
-          </label>
-        </CollapsibleSection>
+
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldMinSeverity")}</span>
-            <select
-              className="pl-select"
+            <Select
               value={minSeverity}
               onChange={(e) =>
                 setMinSeverity(e.target.value as NotificationRuleItem["minSeverity"])
@@ -1979,72 +1973,86 @@ export function NotificationsPage() {
               <option value="warn">{t("notify.severityOption.warn")}</option>
               <option value="error">{t("notify.severityOption.error")}</option>
               <option value="critical">{t("notify.severityOption.critical")}</option>
-            </select>
+            </Select>
           </label>
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldCooldown")}</span>
-            <input
-              type="number"
-              min={0}
-              className="pl-input"
-              value={cooldownSeconds}
-              onChange={(e) => setCooldownSeconds(Math.max(0, Number(e.target.value) || 0))}
-            />
+            <NumberInput min={0} value={cooldownSeconds} onChange={setCooldownSeconds} />
           </label>
         </div>
-        <div className="pl-grid pl-grid-2">
-          <div className="pl-field">
-            <span className="pl-label">{t("notify.fieldQuietStart")}</span>
-            <TimeInput
-              variant="field"
-              allowEmpty
-              ariaLabel={t("notify.fieldQuietStart")}
-              value={quietStart}
-              onChange={setQuietStart}
-            />
-          </div>
-          <div className="pl-field">
-            <span className="pl-label">{t("notify.fieldQuietEnd")}</span>
-            <TimeInput
-              variant="field"
-              allowEmpty
-              ariaLabel={t("notify.fieldQuietEnd")}
-              value={quietEnd}
-              onChange={setQuietEnd}
-            />
-          </div>
+        {selectedEventSet.has("run.finished") && minSeverity !== "info" && (
+          <p className="pl-help-text" style={{ color: "var(--status-warn)", marginTop: -4 }}>
+            {t("notify.runFinishedSeverityHint")}
+          </p>
+        )}
+        <div className="pl-between">
+          <span className="pl-text-base pl-font-medium">{t("notify.fieldEnableQuietHours")}</span>
+          <ToggleSwitch
+            checked={quietEnabled}
+            ariaLabel={t("notify.fieldEnableQuietHours")}
+            onChange={setQuietEnabled}
+          />
         </div>
-        <label className="pl-field">
-          <span className="pl-label">{t("notify.fieldTitleTemplate")}</span>
-          <input
-            type="text"
-            className="pl-input mono"
-            maxLength={200}
-            placeholder={t("notify.fieldTitleTemplatePlaceholder", {
-              example: "[{{run.status}}] {{run.label}}",
-            })}
-            value={titleTemplate}
-            onChange={(e) => setTitleTemplate(e.target.value)}
-          />
-        </label>
-        <label className="pl-field">
-          <span className="pl-label">{t("notify.fieldBodyTemplate")}</span>
-          <textarea
-            className="pl-input mono"
-            rows={3}
-            maxLength={2000}
-            placeholder={t("notify.fieldBodyTemplatePlaceholder", {
-              example: "{{output.balance}}, {{account.remark}}, {{body}}",
-            })}
-            value={bodyTemplate}
-            onChange={(e) => setBodyTemplate(e.target.value)}
-          />
-          <span className="muted pl-text-xs">
-            {t("notify.templateHint", {
-              vars: "{{output.key}}, {{run.label}}, {{run.status}}, {{account.remark}}, {{title}}, {{body}}",
-            })}
-          </span>
-        </label>
+        {quietEnabled && (
+          <div className="pl-grid pl-grid-2">
+            <div className="pl-field">
+              <span className="pl-label">{t("notify.fieldQuietStart")}</span>
+              <TimeInput
+                variant="field"
+                ariaLabel={t("notify.fieldQuietStart")}
+                value={quietStart}
+                onChange={setQuietStart}
+              />
+            </div>
+            <div className="pl-field">
+              <span className="pl-label">{t("notify.fieldQuietEnd")}</span>
+              <TimeInput
+                variant="field"
+                ariaLabel={t("notify.fieldQuietEnd")}
+                value={quietEnd}
+                onChange={setQuietEnd}
+              />
+            </div>
+          </div>
+        )}
+        <CollapsibleSection
+          key={`${ruleId}-${ruleModal ? "open" : "closed"}`}
+          title={t("notify.ruleTemplatesTitle")}
+          subtitle={t("notify.ruleTemplatesSubtitle")}
+          defaultOpen={Boolean(titleTemplate || bodyTemplate)}
+        >
+          <label className="pl-field">
+            <span className="pl-label">{t("notify.fieldTitleTemplate")}</span>
+            <Input
+              type="text"
+              mono
+              maxLength={200}
+              placeholder={t("notify.fieldTitleTemplatePlaceholder", {
+                example: "[{{run.status}}] {{run.label}}",
+              })}
+              value={titleTemplate}
+              onChange={(e) => setTitleTemplate(e.target.value)}
+            />
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">{t("notify.fieldBodyTemplate")}</span>
+            <Textarea
+              mono
+              rows={3}
+              maxLength={2000}
+              placeholder={t("notify.fieldBodyTemplatePlaceholder", {
+                example: "{{summary}}, {{output.balance}}, {{body}}",
+              })}
+              value={bodyTemplate}
+              onChange={(e) => setBodyTemplate(e.target.value)}
+            />
+            <span className="muted pl-text-xs">
+              {t("notify.templateHint", {
+                vars: "{{summary}}, {{output.key}}, {{run.label}}, {{run.status}}, {{target.name}}, {{title}}, {{body}}",
+              })}
+            </span>
+          </label>
+        </CollapsibleSection>
         {channels.length > 0 && (
           <div className="pl-field">
             <span className="pl-label">{t("notify.fieldLimitChannels")}</span>

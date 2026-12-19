@@ -2,7 +2,15 @@ import { useEffect, useId, useRef } from "react";
 import type { ScriptPlatformItem, ScriptTriggerModeItem } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { formatPlatform } from "../../../lib/labels.js";
-import { Badge, Button, Checkbox, CollapsibleSection, FilterChip } from "../../ui/index.js";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CollapsibleSection,
+  FilterChip,
+  Input,
+  Select,
+} from "../../ui/index.js";
 import type { EditorFieldError, MetaFieldName } from "./helpers.js";
 
 const TIMEOUT_PRESETS = [
@@ -153,9 +161,9 @@ export function EditorMetaTab({
                 {t("scripts.editor.fieldScriptId")}
                 {editingExisting ? t("scripts.editor.fieldScriptIdLocked") : ""}
               </span>
-              <input
+              <Input
                 ref={scriptIdRef}
-                className="pl-input mono"
+                mono
                 data-invalid={fieldError?.field === "scriptId" ? "true" : undefined}
                 aria-invalid={fieldError?.field === "scriptId" || undefined}
                 value={scriptId}
@@ -171,29 +179,25 @@ export function EditorMetaTab({
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldDisplayName")}</span>
-              <input
-                className="pl-input"
-                value={scriptName}
-                onChange={(e) => onScriptNameChange(e.target.value)}
-              />
+              <Input value={scriptName} onChange={(e) => onScriptNameChange(e.target.value)} />
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldLanguage")}</span>
-              <select
-                className="pl-select"
+              <Select
                 value={scriptLang}
                 onChange={(e) => onScriptLangChange(e.target.value === "js" ? "js" : "ts")}
               >
                 <option value="ts">TypeScript (index.ts)</option>
                 <option value="js">JavaScript (index.js)</option>
-              </select>
+              </Select>
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldVersion")}</span>
               <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
-                <input
+                <Input
                   ref={versionRef}
-                  className="pl-input mono pl-flex-1 pl-min-w-0"
+                  mono
+                  className="pl-flex-1 pl-min-w-0"
                   data-invalid={fieldError?.field === "version" ? "true" : undefined}
                   aria-invalid={fieldError?.field === "version" || undefined}
                   value={version}
@@ -213,13 +217,13 @@ export function EditorMetaTab({
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldTimeout")}</span>
-              <input
+              <Input
                 ref={timeoutMsRef}
                 type="number"
                 min={1000}
                 max={3600000}
                 step={1000}
-                className="pl-input mono"
+                mono
                 data-invalid={fieldError?.field === "timeoutMs" ? "true" : undefined}
                 aria-invalid={fieldError?.field === "timeoutMs" || undefined}
                 value={timeoutMs}
@@ -245,14 +249,13 @@ export function EditorMetaTab({
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldTriggerMode")}</span>
-              <select
-                className="pl-select"
+              <Select
                 value={triggerMode}
                 onChange={(e) => onTriggerModeChange(e.target.value as ScriptTriggerModeItem)}
               >
                 <option value="standard">{t("scripts.editor.triggerStandard")}</option>
                 <option value="cooldown">{t("scripts.editor.triggerCooldown")}</option>
-              </select>
+              </Select>
             </label>
           </div>
 
@@ -276,8 +279,7 @@ export function EditorMetaTab({
 
           <label className="pl-field">
             <span className="pl-label">{t("scripts.editor.fieldDescription")}</span>
-            <input
-              className="pl-input"
+            <Input
               placeholder={t("scripts.editor.placeholderDescription")}
               value={description}
               onChange={(e) => onDescriptionChange(e.target.value)}
@@ -340,8 +342,7 @@ export function EditorMetaTab({
                     ? t("scripts.editor.fieldTargetAppHeadless")
                     : t("scripts.editor.fieldTargetApp")}
                 </span>
-                <input
-                  className="pl-input"
+                <Input
                   placeholder={
                     headlessContext
                       ? t("scripts.editor.placeholderTargetAppHeadless")
@@ -355,8 +356,8 @@ export function EditorMetaTab({
                 <>
                   <label className="pl-field">
                     <span className="pl-label">{t("scripts.editor.fieldAndroidPkg")}</span>
-                    <input
-                      className="pl-input mono"
+                    <Input
+                      mono
                       placeholder={t("scripts.editor.placeholderAndroidPkg")}
                       value={targetAppPkg}
                       onChange={(e) => onTargetAppPkgChange(e.target.value)}
@@ -364,8 +365,8 @@ export function EditorMetaTab({
                   </label>
                   <label className="pl-field">
                     <span className="pl-label">{t("scripts.editor.fieldIosBundleId")}</span>
-                    <input
-                      className="pl-input mono"
+                    <Input
+                      mono
                       placeholder={t("scripts.editor.placeholderIosBundleId")}
                       value={targetAppIosBundleId}
                       onChange={(e) => onTargetAppIosBundleIdChange(e.target.value)}
@@ -375,9 +376,9 @@ export function EditorMetaTab({
               )}
               <label className="pl-field">
                 <span className="pl-label">{t("scripts.editor.fieldMinPilotVersion")}</span>
-                <input
+                <Input
                   ref={minPilotVersionRef}
-                  className="pl-input mono"
+                  mono
                   data-invalid={fieldError?.field === "minPilotVersion" ? "true" : undefined}
                   aria-invalid={fieldError?.field === "minPilotVersion" || undefined}
                   placeholder={t("scripts.editor.placeholderMinPilotVersion")}
@@ -394,8 +395,8 @@ export function EditorMetaTab({
               </label>
               <label className="pl-field">
                 <span className="pl-label">{t("scripts.editor.fieldAuthor")}</span>
-                <input
-                  className="pl-input mono"
+                <Input
+                  mono
                   placeholder={t("scripts.editor.placeholderAuthor")}
                   value={author}
                   onChange={(e) => onAuthorChange(e.target.value)}
@@ -403,9 +404,9 @@ export function EditorMetaTab({
               </label>
               <label className="pl-field">
                 <span className="pl-label">{t("scripts.editor.fieldAuthorUrl")}</span>
-                <input
+                <Input
                   type="url"
-                  className="pl-input mono"
+                  mono
                   placeholder="https://example.com/author"
                   value={authorUrl}
                   onChange={(e) => onAuthorUrlChange(e.target.value)}
@@ -413,9 +414,9 @@ export function EditorMetaTab({
               </label>
               <label className="pl-field">
                 <span className="pl-label">{t("scripts.editor.fieldRepository")}</span>
-                <input
+                <Input
                   type="url"
-                  className="pl-input mono"
+                  mono
                   placeholder="https://example.com/repo"
                   value={repository}
                   onChange={(e) => onRepositoryChange(e.target.value)}

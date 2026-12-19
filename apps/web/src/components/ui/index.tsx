@@ -26,9 +26,13 @@ import type { ToastItem } from "../../lib/store.js";
 import { CopyButton } from "./CopyButton.js";
 
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
+export { Input, type InputProps } from "./Input.js";
+export { NumberInput, type NumberInputProps } from "./NumberInput.js";
 export { SearchInput, type SearchInputProps } from "./SearchInput.js";
 export { SecretInput, type SecretInputProps } from "./SecretInput.js";
+export { Select, type SelectProps } from "./Select.js";
 export { type SortableChipItem, SortableChips, type SortableChipsProps } from "./SortableChips.js";
+export { Textarea, type TextareaProps } from "./Textarea.js";
 export { TimeInput, type TimeInputProps } from "./TimeInput.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

@@ -1,7 +1,7 @@
 import { AlignLeft, Plus } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { Button } from "../../ui/index.js";
+import { Button, Textarea } from "../../ui/index.js";
 import {
   buildDefaultScriptParams,
   hasScriptParams,
@@ -94,8 +94,8 @@ export function EditorParamsTab({
         <div className="pl-editor-params-editor">
           <Suspense
             fallback={
-              <textarea
-                className="pl-textarea mono"
+              <Textarea
+                mono
                 style={{ flex: 1, minHeight: 0 }}
                 placeholder={exampleParamsSchema}
                 value={paramsJson}

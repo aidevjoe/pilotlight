@@ -20,6 +20,7 @@ import {
   DeviceScreenConsole,
   type DeviceScreenConsoleHandle,
 } from "../../device/DeviceScreenConsole.js";
+import { Select } from "../../ui/index.js";
 
 export interface EditorSplitDebugPaneProps {
   active: boolean;
@@ -142,8 +143,8 @@ export function EditorSplitDebugPane({
               aria-label={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
             />
           )}
-          <select
-            className="pl-select pl-editor-device-select"
+          <Select
+            className="pl-editor-device-select"
             style={{ flex: 1, minWidth: 120, maxWidth: "none" }}
             value={debugDevice?.deviceId ?? ""}
             onChange={(e) => onSelectDevice(e.target.value)}
@@ -160,7 +161,7 @@ export function EditorSplitDebugPane({
                 </option>
               ))
             )}
-          </select>
+          </Select>
         </div>
 
         {debugDevice && (

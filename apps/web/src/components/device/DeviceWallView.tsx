@@ -21,7 +21,7 @@ import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatActiveRunLabel } from "../../lib/labels.js";
 import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
-import { Badge, Button, Card, EmptyState, SegmentedControl } from "../ui/index.js";
+import { Badge, Button, Card, EmptyState, SegmentedControl, Select } from "../ui/index.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "./DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "./DeviceScreenConsole.js";
 
@@ -1173,8 +1173,8 @@ export function DeviceWallView({
         </div>
 
         <div className="pl-wall-toolbar-group pl-wall-toolbar-right">
-          <select
-            className="pl-select pl-wall-select"
+          <Select
+            className="pl-wall-select"
             title={t("devices.wall.sizeAria")}
             aria-label={t("devices.wall.sizeAria")}
             value={sizeMode}
@@ -1184,10 +1184,10 @@ export function DeviceWallView({
             <option value="lg">{t("devices.wall.sizeLg")}</option>
             <option value="md">{t("devices.wall.sizeMd")}</option>
             <option value="sm">{t("devices.wall.sizeSm")}</option>
-          </select>
+          </Select>
 
-          <select
-            className="pl-select pl-wall-select"
+          <Select
+            className="pl-wall-select"
             title={t("devices.wall.refreshRate")}
             aria-label={t("devices.wall.refreshRate")}
             value={String(refreshMode)}
@@ -1202,7 +1202,7 @@ export function DeviceWallView({
             <option value="1000">{t("devices.wall.rate1Fps")}</option>
             <option value="1500">{t("devices.wall.rate07Fps")}</option>
             <option value="3000">{t("devices.wall.ecoRate")}</option>
-          </select>
+          </Select>
 
           <Button
             size="sm"

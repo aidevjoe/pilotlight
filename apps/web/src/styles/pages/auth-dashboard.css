@@ -86,46 +86,26 @@
 
 .pl-auth-reset {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  justify-content: center;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
   font-size: var(--text-xs);
 }
 
-.pl-auth-reset-toggle {
-  align-self: center;
-  border: 0;
-  background: transparent;
+.pl-auth-reset-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
   color: var(--text-muted);
   font-size: var(--text-xs);
-  cursor: pointer;
+  text-decoration: none;
   transition: color var(--transition-fast);
 }
 
-.pl-auth-reset-toggle:hover {
-  color: var(--text-primary);
-}
-
-.pl-auth-reset-cmd {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-}
-
-.pl-auth-reset-cmd code {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  font-size: var(--text-2xs);
-  color: var(--text-secondary);
+.pl-auth-reset-link:hover {
+  color: var(--accent-primary);
 }
 
 /* ================= Dashboard Health & Responsive Recent Runs ================= */

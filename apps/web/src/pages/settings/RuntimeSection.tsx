@@ -2,7 +2,14 @@ import type { AppConfigView } from "@pilot/contracts";
 import { ArrowUpRight, PlugZap } from "lucide-react";
 import { useState } from "react";
 import { SettingRow, ToggleSwitch } from "../../components/settings/SettingsControls.js";
-import { Button, Card, CollapsibleSection } from "../../components/ui/index.js";
+import {
+  Button,
+  Card,
+  CollapsibleSection,
+  Input,
+  NumberInput,
+  Select,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -25,10 +32,11 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
           <div className="pl-field">
             <span className="pl-label">{t("settings.runtime.httpProxy")}</span>
             <div className="pl-row pl-gap-2">
-              <input
+              <Input
                 type="text"
                 aria-label={t("settings.runtime.httpProxy")}
-                className="pl-input mono pl-flex-1"
+                mono
+                className="pl-flex-1"
                 placeholder={t("settings.runtime.httpProxyPlaceholder")}
                 value={config.scriptGateway.httpProxy ?? ""}
                 onChange={(e) =>
@@ -89,9 +97,9 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
           </div>
           <label className="pl-field">
             <span className="pl-label">{t("settings.runtime.httpNoProxy")}</span>
-            <input
+            <Input
               type="text"
-              className="pl-input mono"
+              mono
               placeholder="localhost,127.0.0.1,.internal.local"
               value={config.scriptGateway.httpNoProxy ?? ""}
               onChange={(e) =>
@@ -143,18 +151,16 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.maxCallsPerSec")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 max={10000}
-                className="pl-input mono"
                 value={config.scriptGateway.maxCallsPerSecond}
-                onChange={(e) =>
+                onChange={(maxCallsPerSecond) =>
                   onChangeConfig({
                     ...config,
                     scriptGateway: {
                       ...config.scriptGateway,
-                      maxCallsPerSecond: Math.max(1, Number(e.target.value) || 120),
+                      maxCallsPerSecond,
                     },
                   })
                 }
@@ -162,18 +168,16 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.maxCallsTotal")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 max={1000000}
-                className="pl-input mono"
                 value={config.scriptGateway.maxCallsTotal}
-                onChange={(e) =>
+                onChange={(maxCallsTotal) =>
                   onChangeConfig({
                     ...config,
                     scriptGateway: {
                       ...config.scriptGateway,
-                      maxCallsTotal: Math.max(1, Number(e.target.value) || 5000),
+                      maxCallsTotal,
                     },
                   })
                 }
@@ -181,18 +185,16 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.maxLogEntries")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 max={100000}
-                className="pl-input mono"
                 value={config.scriptGateway.maxLogEntries}
-                onChange={(e) =>
+                onChange={(maxLogEntries) =>
                   onChangeConfig({
                     ...config,
                     scriptGateway: {
                       ...config.scriptGateway,
-                      maxLogEntries: Math.max(1, Number(e.target.value) || 5000),
+                      maxLogEntries,
                     },
                   })
                 }
@@ -200,8 +202,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.logLevel")}</span>
-              <select
-                className="pl-select"
+              <Select
                 value={config.scriptGateway.logLevel ?? "debug"}
                 onChange={(e) =>
                   onChangeConfig({
@@ -217,27 +218,22 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                 <option value="info">info</option>
                 <option value="warn">warn</option>
                 <option value="error">error</option>
-              </select>
+              </Select>
               <span className="pl-help-text">{t("settings.runtime.logLevelDesc")}</span>
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.httpMaxTimeoutMs")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1000}
                 max={300000}
                 step={1000}
-                className="pl-input mono"
                 value={config.scriptGateway.httpMaxTimeoutMs ?? 60_000}
-                onChange={(e) =>
+                onChange={(httpMaxTimeoutMs) =>
                   onChangeConfig({
                     ...config,
                     scriptGateway: {
                       ...config.scriptGateway,
-                      httpMaxTimeoutMs: Math.min(
-                        300_000,
-                        Math.max(1000, Math.floor(Number(e.target.value) || 60_000)),
-                      ),
+                      httpMaxTimeoutMs,
                     },
                   })
                 }
@@ -254,10 +250,11 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             description={t("settings.general.publicBaseUrlDesc")}
             stackOnMobile
             control={
-              <input
+              <Input
                 type="url"
                 aria-label={t("settings.general.publicBaseUrlTitle")}
-                className="pl-input mono pl-setting-control-input"
+                mono
+                className="pl-setting-control-input"
                 placeholder={t("settings.general.publicBaseUrlPlaceholder")}
                 value={config.console.publicBaseUrl ?? ""}
                 onChange={(e) =>
@@ -327,19 +324,17 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.staleTimeout")}</span>
-              <input
-                type="number"
+              <NumberInput
                 min={15}
                 max={7200}
-                className="pl-input mono"
                 value={config.watchdog?.maxStaleScreenSeconds ?? 300}
-                onChange={(e) =>
+                onChange={(maxStaleScreenSeconds) =>
                   onChangeConfig({
                     ...config,
                     watchdog: {
                       enabled: config.watchdog?.enabled ?? true,
                       action: config.watchdog?.action ?? "warn",
-                      maxStaleScreenSeconds: Math.max(15, Number(e.target.value) || 300),
+                      maxStaleScreenSeconds,
                     },
                   })
                 }
@@ -347,8 +342,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("settings.runtime.watchdogAction")}</span>
-              <select
-                className="pl-select"
+              <Select
                 value={config.watchdog?.action ?? "warn"}
                 onChange={(e) =>
                   onChangeConfig({
@@ -363,7 +357,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
               >
                 <option value="warn">{t("settings.runtime.actionWarn")}</option>
                 <option value="stop">{t("settings.runtime.actionStop")}</option>
-              </select>
+              </Select>
             </label>
           </div>
         </Card>
@@ -374,18 +368,14 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
             <span className="pl-label">{t("settings.runtime.headlessMaxConcurrency")}</span>
-            <input
-              type="number"
+            <NumberInput
               min={1}
               max={64}
-              className="pl-input mono"
               value={config.headless?.maxConcurrency ?? 4}
-              onChange={(e) =>
+              onChange={(maxConcurrency) =>
                 onChangeConfig({
                   ...config,
-                  headless: {
-                    maxConcurrency: Math.min(64, Math.max(1, Number(e.target.value) || 4)),
-                  },
+                  headless: { maxConcurrency },
                 })
               }
             />

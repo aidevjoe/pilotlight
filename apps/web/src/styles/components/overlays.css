@@ -328,7 +328,7 @@
 .pl-schedule-picker-toolbar .pl-select {
   min-height: 30px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 26px 0 8px;
   font-size: var(--text-sm);
 }
 

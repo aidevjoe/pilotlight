@@ -11,7 +11,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Drawer, Skeleton } from "../../components/ui/index.js";
+import { Badge, Button, Drawer, Input, Skeleton } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { DeviceHealthPayload, FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -712,9 +712,9 @@ export function DeviceDiagnosticsDrawer({
               )}
 
               {totalTextCount > 6 && (
-                <input
+                <Input
                   type="search"
-                  className="pl-input pl-diag-filter-input"
+                  className="pl-diag-filter-input"
                   value={textFilter}
                   placeholder={t("devices.diag.filterPlaceholder")}
                   aria-label={t("devices.diag.filterPlaceholder")}

@@ -11,8 +11,10 @@ import {
   Button,
   CollapsibleSection,
   FilterChip,
+  Input,
   InternalIdMeta,
   Modal,
+  Select,
   ToggleSwitch,
 } from "../../components/ui/index.js";
 import { api, type ScriptTaskKindItem } from "../../lib/api/client.js";
@@ -373,8 +375,7 @@ export function ScheduleFormModal({
           <div className="pl-schedule-form-basics">
             <label className="pl-field">
               <span className="pl-label">{t("schedules.fieldName")}</span>
-              <input
-                className="pl-input"
+              <Input
                 value={draft.label}
                 onChange={(e) => setDraft({ ...draft, label: e.target.value })}
                 placeholder={t("schedules.fieldNamePlaceholder")}
@@ -383,8 +384,7 @@ export function ScheduleFormModal({
 
             <div className="pl-field">
               <span className="pl-label">{t("schedules.fieldTags")}</span>
-              <input
-                className="pl-input"
+              <Input
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
                 placeholder={t("schedules.fieldTagsPlaceholder")}
@@ -619,8 +619,7 @@ export function ScheduleFormModal({
                       <div className="pl-grid pl-grid-2">
                         <label className="pl-field">
                           <span className="pl-label">{t("schedules.recoveryScript")}</span>
-                          <select
-                            className="pl-select"
+                          <Select
                             value={rec.recoveryStep}
                             onChange={(e) =>
                               setDraft({
@@ -638,12 +637,11 @@ export function ScheduleFormModal({
                                 {opt.label}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                         <label className="pl-field">
                           <span className="pl-label">{t("schedules.recoveryDevice")}</span>
-                          <select
-                            className="pl-select"
+                          <Select
                             value={rec.deviceId ?? ""}
                             onChange={(e) =>
                               setDraft({
@@ -661,7 +659,7 @@ export function ScheduleFormModal({
                                 {dev.name}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                       </div>
                       <div className="pl-between">
@@ -709,9 +707,9 @@ export function ScheduleFormModal({
                   {!isHeadlessTarget && (
                     <label className="pl-field">
                       <span className="pl-label">{t("schedules.fieldStagger")}</span>
-                      <input
+                      <Input
                         type="number"
-                        className="pl-input mono"
+                        mono
                         value={draft.jitter.staggerSeconds}
                         onChange={(e) => {
                           const sec = Math.max(0, Number(e.target.value) || 0);
@@ -733,8 +731,7 @@ export function ScheduleFormModal({
                         ? t("schedules.fieldOverlapHeadless")
                         : t("schedules.fieldOverlap")}
                     </span>
-                    <select
-                      className="pl-select"
+                    <Select
                       value={draft.overlap}
                       onChange={(e) =>
                         setDraft({
@@ -749,13 +746,13 @@ export function ScheduleFormModal({
                           ? t("schedules.overlapQueueHeadless")
                           : t("schedules.overlapQueue")}
                       </option>
-                    </select>
+                    </Select>
                   </label>
                   <label className="pl-field">
                     <span className="pl-label">{t("schedules.fieldTimeout")}</span>
-                    <input
+                    <Input
                       type="number"
-                      className="pl-input mono"
+                      mono
                       value={draft.taskTimeoutSeconds}
                       onChange={(e) =>
                         setDraft({
@@ -767,9 +764,9 @@ export function ScheduleFormModal({
                   </label>
                   <label className="pl-field">
                     <span className="pl-label">{t("schedules.fieldRetryLimit")}</span>
-                    <input
+                    <Input
                       type="number"
-                      className="pl-input mono"
+                      mono
                       min={0}
                       max={10}
                       value={draft.retryLimit}

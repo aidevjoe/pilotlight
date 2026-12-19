@@ -29,6 +29,7 @@ import {
   ErrorState,
   SearchInput,
   SegmentedControl,
+  Select,
   Skeleton,
 } from "../../components/ui/index.js";
 import { type AuditLogQueryParams, api } from "../../lib/api/client.js";
@@ -470,8 +471,8 @@ export function AuditLogSection() {
             onChange={setSearchInput}
           />
 
-          <select
-            className="pl-select pl-audit-select"
+          <Select
+            className="pl-audit-select"
             aria-label={t("settings.audit.filterCategoryAria")}
             value={category}
             onChange={(e) => {
@@ -485,10 +486,10 @@ export function AuditLogSection() {
                 {t(CATEGORY_LABEL_KEY[cat])}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <select
-            className="pl-select pl-audit-select"
+          <Select
+            className="pl-audit-select"
             aria-label={t("settings.audit.filterActorAria")}
             value={actorType}
             onChange={(e) => {
@@ -502,10 +503,10 @@ export function AuditLogSection() {
                 {t(ACTOR_LABEL_KEY[actor])}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <select
-            className="pl-select pl-audit-select"
+          <Select
+            className="pl-audit-select"
             aria-label={t("settings.audit.filterOutcomeAria")}
             value={outcome}
             onChange={(e) => {
@@ -520,7 +521,7 @@ export function AuditLogSection() {
                 {t(OUTCOME_LABEL_KEY[out])}
               </option>
             ))}
-          </select>
+          </Select>
 
           <SegmentedControl<TimeRangeKey>
             ariaLabel={t("settings.audit.timeRangeAria")}

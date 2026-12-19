@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,9 +13,10 @@ import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import { formatApiError } from "../../lib/api/errors.js";
 import { useAuth } from "../../lib/auth-context.js";
+import { getResetPasswordDocUrl } from "../../lib/docs.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, CopyButton } from "../ui/index.js";
+import { Button, Input } from "../ui/index.js";
 
 function formatLockoutText(
   resetAt: number,
@@ -35,9 +37,6 @@ function formatLockoutText(
   return t("auth.lockoutMsg", { clock, wait });
 }
 
-const RESET_PASSWORD_CMD =
-  "node apps/cli/dist/index.js auth:reset-password --password <new-password>";
-
 /**
  * 控制台登录与首次管理员初始化界面（支持浏览器与 1Password 等密码管理器自动填充）。
  */
@@ -55,7 +54,6 @@ export function AuthScreen() {
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
-  const [showResetHelp, setShowResetHelp] = useState(false);
 
   const isLocked = lockedUntil !== null && lockedUntil > nowMs;
 
@@ -180,8 +178,7 @@ export function AuthScreen() {
         <form onSubmit={(e) => void handleSubmit(e)} className="pl-auth-form">
           <label className="pl-field">
             <span className="pl-label">{t("auth.usernameLabel")}</span>
-            <input
-              className="pl-input"
+            <Input
               name="username"
               autoComplete="username"
               value={username}
@@ -196,8 +193,7 @@ export function AuthScreen() {
               {isSetup ? t("auth.setupPasswordLabel") : t("auth.passwordLabel")}
             </span>
             <div className="pl-auth-pw-wrap">
-              <input
-                className="pl-input"
+              <Input
                 style={{ paddingRight: 38 }}
                 type={showPassword ? "text" : "password"}
                 name="password"
@@ -222,8 +218,7 @@ export function AuthScreen() {
           {isSetup && (
             <label className="pl-field">
               <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
-              <input
-                className="pl-input"
+              <Input
                 type={showPassword ? "text" : "password"}
                 name="confirmPassword"
                 autoComplete="new-password"
@@ -262,30 +257,15 @@ export function AuthScreen() {
 
         {!isSetup && (
           <div className="pl-auth-reset">
-            <button
-              type="button"
-              className="pl-auth-reset-toggle"
-              aria-expanded={showResetHelp}
-              onClick={() => setShowResetHelp((v) => !v)}
+            <a
+              href={getResetPasswordDocUrl(locale)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pl-auth-reset-link"
             >
               {t("auth.forgotToggle")}
-            </button>
-            {showResetHelp && (
-              <>
-                <span className="muted">{t("auth.forgotHintPrefix")}</span>
-                <div className="pl-auth-reset-cmd">
-                  <code className="mono">{RESET_PASSWORD_CMD}</code>
-                  <CopyButton
-                    value={RESET_PASSWORD_CMD}
-                    variant="ghost"
-                    iconSize={12}
-                    className="pl-id-meta-copy"
-                    onCopied={() => pushToast(t("common.copied"), { tone: "success" })}
-                    onCopyError={() => pushToast(t("common.copyFailed"), { tone: "warn" })}
-                  />
-                </div>
-              </>
-            )}
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
           </div>
         )}
       </div>

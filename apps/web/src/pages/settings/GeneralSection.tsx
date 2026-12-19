@@ -4,7 +4,7 @@ import {
   SettingRow,
   ToggleSwitch,
 } from "../../components/settings/SettingsControls.js";
-import { Badge, Card } from "../../components/ui/index.js";
+import { Card } from "../../components/ui/index.js";
 import { type LocalePreference, resolveLocale, useI18n } from "../../lib/i18n/index.js";
 import { type ThemePreference, useAppStore } from "../../lib/store.js";
 
@@ -31,7 +31,6 @@ export function GeneralSection({ config, onChangeConfig }: GeneralSectionProps) 
         <SettingRow
           title={t("settings.general.languageTitle")}
           description={t("settings.general.languageDesc")}
-          badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
           stackOnMobile
           control={
             <SegmentedControl<LocalePreference>
@@ -57,7 +56,6 @@ export function GeneralSection({ config, onChangeConfig }: GeneralSectionProps) 
         <SettingRow
           title={t("settings.general.themeTitle")}
           description={t("settings.general.themeDesc")}
-          badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
           stackOnMobile
           control={
             <SegmentedControl<ThemePreference>
@@ -79,7 +77,6 @@ export function GeneralSection({ config, onChangeConfig }: GeneralSectionProps) 
               ? t("settings.general.autoMonitorDescHeadless")
               : t("settings.general.autoMonitorDesc")
           }
-          badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
           control={
             <ToggleSwitch
               ariaLabel={t("settings.general.autoMonitorTitle")}
@@ -92,7 +89,6 @@ export function GeneralSection({ config, onChangeConfig }: GeneralSectionProps) 
           <SettingRow
             title={t("settings.general.scriptOverlayTitle")}
             description={t("settings.general.scriptOverlayDesc")}
-            badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
             control={
               <ToggleSwitch
                 ariaLabel={t("settings.general.scriptOverlayTitle")}

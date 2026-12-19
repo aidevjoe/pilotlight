@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { StaticMessageKey } from "../../lib/i18n/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, Drawer } from "../ui/index.js";
+import { Badge, Button, Drawer, Input } from "../ui/index.js";
 
 interface ShellEntry {
   id: number;
@@ -223,10 +223,11 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
           <span className="pl-shell-prompt mono" aria-hidden="true">
             $
           </span>
-          <input
+          <Input
             ref={inputRef}
             type="text"
-            className="pl-input mono pl-shell-input"
+            mono
+            className="pl-shell-input"
             value={command}
             onChange={(e) => {
               setCommand(e.target.value);

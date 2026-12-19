@@ -12,6 +12,7 @@ import {
   ErrorState,
   PageHeader,
   SearchInput,
+  Select,
   Skeleton,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -122,10 +123,12 @@ export function HistoryPage() {
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       if (q) {
         const targetName = formatRunTarget(r).toLowerCase();
+        const headline = (r.summary.headline ?? "").toLowerCase();
         if (
           !r.label.toLowerCase().includes(q) &&
           !r.targetId.toLowerCase().includes(q) &&
-          !targetName.includes(q)
+          !targetName.includes(q) &&
+          !headline.includes(q)
         ) {
           return false;
         }
@@ -164,6 +167,17 @@ export function HistoryPage() {
             ) : null}
           </div>
           {(() => {
+            if (r.summary.headline) {
+              return (
+                <div
+                  className="muted truncate pl-text-xs"
+                  style={{ marginTop: 2, maxWidth: 420 }}
+                  title={r.summary.headline}
+                >
+                  {r.summary.headline}
+                </div>
+              );
+            }
             const kvs = extractInlineOutputEntries(r.output, 4);
             if (kvs.length === 0) return null;
             return (
@@ -273,7 +287,11 @@ export function HistoryPage() {
           ) : null}
         </div>
 
-        {kvs.length > 0 && (
+        {r.summary.headline ? (
+          <div className="muted truncate pl-text-xs" title={r.summary.headline}>
+            {r.summary.headline}
+          </div>
+        ) : kvs.length > 0 ? (
           <div className="pl-output-inline-list">
             {kvs.map(([k, v]) => (
               <span key={k} className="pl-output-pill mono">
@@ -282,7 +300,7 @@ export function HistoryPage() {
               </span>
             ))}
           </div>
-        )}
+        ) : null}
 
         <div className="pl-mobile-card-foot">
           <span className="muted tabular pl-text-xs">
@@ -315,8 +333,7 @@ export function HistoryPage() {
             value={runSearch}
             onChange={setRunSearch}
           />
-          <select
-            className="pl-select"
+          <Select
             style={{ width: "auto", minWidth: 150 }}
             aria-label={t("history.deviceFilterAria")}
             value={deviceFilter}
@@ -332,9 +349,8 @@ export function HistoryPage() {
                   {d.name}
                 </option>
               ))}
-          </select>
-          <select
-            className="pl-select"
+          </Select>
+          <Select
             style={{ width: "auto", minWidth: 130 }}
             aria-label={t("history.statusFilterAria")}
             value={statusFilter}
@@ -345,7 +361,7 @@ export function HistoryPage() {
             <option value="success">{t("history.statusSuccessOnly")}</option>
             <option value="failed">{t("history.statusFailedOnly")}</option>
             <option value="stopped">{t("history.statusStopped")}</option>
-          </select>
+          </Select>
         </div>
       </Card>
 

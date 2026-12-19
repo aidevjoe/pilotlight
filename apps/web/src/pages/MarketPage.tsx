@@ -20,9 +20,11 @@ import {
   EmptyState,
   EntityActionBar,
   ErrorState,
+  Input,
   Modal,
   PageHeader,
   SearchInput,
+  Select,
   Skeleton,
   ToggleSwitch,
 } from "../components/ui/index.js";
@@ -449,8 +451,8 @@ export function MarketPage() {
                 setPage(1);
               }}
             />
-            <select
-              className="pl-select pl-market-risk-select"
+            <Select
+              className="pl-market-risk-select"
               aria-label={t("market.platformAria")}
               value={platformFilter}
               onChange={(e) => {
@@ -467,9 +469,9 @@ export function MarketPage() {
                 </>
               )}
               <option value="headless">{t("schedules.headlessBadge")}</option>
-            </select>
-            <select
-              className="pl-select pl-market-risk-select"
+            </Select>
+            <Select
+              className="pl-market-risk-select"
               aria-label={t("market.riskAria")}
               value={maxRisk}
               onChange={(e) => {
@@ -480,7 +482,7 @@ export function MarketPage() {
               <option value="">{t("market.riskAll")}</option>
               <option value="low">{t("market.riskLowOnly")}</option>
               <option value="medium">{t("market.riskLowMedium")}</option>
-            </select>
+            </Select>
             <Button
               className="pl-market-refresh-btn"
               loading={refreshing}
@@ -838,8 +840,8 @@ export function MarketPage() {
                   })}
                 </span>
                 <div className="pl-market-pagination-controls">
-                  <select
-                    className="pl-select pl-market-pagination-size"
+                  <Select
+                    className="pl-market-pagination-size"
                     aria-label={t("market.paginationPageSizeAria")}
                     value={pageSize}
                     onChange={(e) => {
@@ -852,7 +854,7 @@ export function MarketPage() {
                         {t("market.paginationPerPage", { count: size })}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   {totalPages > 1 && (
                     <div className="pl-market-pagination-pages">
                       <Button
@@ -1003,11 +1005,7 @@ export function MarketPage() {
       >
         <label className="pl-field">
           <span className="pl-label">{t("market.fieldDisplayName")}</span>
-          <input
-            className="pl-input"
-            value={srcName}
-            onChange={(e) => setSrcName(e.target.value)}
-          />
+          <Input value={srcName} onChange={(e) => setSrcName(e.target.value)} />
         </label>
         <div className="pl-between">
           <span className="pl-text-base pl-font-medium">{t("market.fieldEnableSource")}</span>
@@ -1019,8 +1017,7 @@ export function MarketPage() {
         </div>
         <label className="pl-field">
           <span className="pl-label">{t("market.fieldType")}</span>
-          <select
-            className="pl-select"
+          <Select
             value={srcKind}
             onChange={(e) => {
               setSrcKind(e.target.value as "local" | "http");
@@ -1029,15 +1026,15 @@ export function MarketPage() {
           >
             <option value="http">{t("market.typeHttpOption")}</option>
             <option value="local">{t("market.typeLocalOption")}</option>
-          </select>
+          </Select>
         </label>
         <label className="pl-field">
           <span className="pl-label">
             {srcKind === "local" ? t("market.fieldLocalDir") : t("market.fieldRemoteUrl")}
           </span>
-          <input
+          <Input
             ref={srcLocInputRef}
-            className="pl-input mono"
+            mono
             aria-invalid={Boolean(srcLocError)}
             value={srcLoc}
             onChange={(e) => {

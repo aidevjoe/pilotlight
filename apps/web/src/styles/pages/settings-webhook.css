@@ -9,15 +9,52 @@
   border: 1px solid var(--border-subtle);
 }
 
-.pl-webhook-url {
+.pl-webhook-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pl-webhook-endpoint {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 8px;
+  padding: 5px 6px 5px 8px;
   border-radius: var(--radius-xs);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.pl-webhook-method {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.pl-webhook-url-text {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-xs);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-webhook-copy-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .pl-webhook-form-section {
@@ -509,6 +546,10 @@
   height: 32px;
   padding: 0 8px;
   font-size: var(--text-xs);
+}
+
+.pl-webhook-rule-row .pl-select {
+  padding-right: 26px;
 }
 
 .pl-webhook-source-combo {

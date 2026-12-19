@@ -29,7 +29,7 @@ import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatShortcut } from "../../lib/platform.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, Checkbox, ConfirmDialog, useDialogLayer } from "../ui/index.js";
+import { Button, Checkbox, ConfirmDialog, Select, Textarea, useDialogLayer } from "../ui/index.js";
 import type {
   CodeEditorCursorInfo,
   CodeEditorDiagnosticSummary,
@@ -1172,8 +1172,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
                       </Button>
                       {!sidebarOpen && files.length > 1 ? (
-                        <select
-                          className="pl-select pl-editor-file-select mono"
+                        <Select
+                          mono
+                          className="pl-editor-file-select"
                           value={activeFile?.path ?? entryPath}
                           aria-label={t("scripts.editor.fileListAria")}
                           onChange={(e) => onSelectFile(e.target.value)}
@@ -1186,7 +1187,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 : ""}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       ) : (
                         <strong className="mono truncate pl-text-sm">
                           {activeFile?.path ?? entryPath}
@@ -1198,8 +1199,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         !isHeadlessMode &&
                         !isHeadlessOnly &&
                         compatibleDebugDevices.length > 0 && (
-                          <select
-                            className="pl-select pl-editor-device-select"
+                          <Select
+                            className="pl-editor-device-select"
                             value={
                               useHeadlessEval
                                 ? DEFAULT_HEADLESS_POOL_ID
@@ -1222,7 +1223,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                   : ""}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         )}
                       {hasConfiguredParams && parsedParamsSchema && (
                         <div className="pl-editor-popover-wrap" ref={paramsPopoverRef}>
@@ -1399,8 +1400,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   {activeFile && (
                     <Suspense
                       fallback={
-                        <textarea
-                          className="pl-textarea mono"
+                        <Textarea
+                          mono
                           style={{ flex: 1, minHeight: 0 }}
                           value={activeFile.content}
                           onChange={(e) => onUpdateFileContent(activeFile.path, e.target.value)}

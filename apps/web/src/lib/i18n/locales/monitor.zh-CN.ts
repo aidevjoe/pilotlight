@@ -59,6 +59,7 @@ export const monitorZhCN = {
   "history.metaResultDuration": "结果 / 耗时",
   "history.metaCounts": "完成 / 失败统计",
   "history.countsValue": "成功 {completed} · 失败 {failed}",
+  "history.headlineLabel": "运行结论",
   "history.reasonLabel": "结束说明：",
   "history.errorsLabel": "异常明细：",
   "history.recoveryRunsLabel": "关联设备恢复运行：",

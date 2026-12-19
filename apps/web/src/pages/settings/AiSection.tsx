@@ -40,8 +40,10 @@ import {
   FieldError,
   FilterChip,
   FormErrorBanner,
+  Input,
   Modal,
   SecretInput,
+  Select,
   SettingRow,
   Skeleton,
   SortableChips,
@@ -1249,9 +1251,10 @@ export function AiSection() {
             title={t("settings.ai.maxCallsTitle")}
             description={t("settings.ai.maxCallsDesc")}
             control={
-              <input
+              <Input
                 type="number"
-                className="pl-input mono tabular"
+                mono
+                className="tabular"
                 style={{ width: 96 }}
                 min={1}
                 max={200}
@@ -1273,9 +1276,10 @@ export function AiSection() {
             title={t("settings.ai.defaultTimeoutTitle")}
             description={t("settings.ai.defaultTimeoutDesc")}
             control={
-              <input
+              <Input
                 type="number"
-                className="pl-input mono tabular"
+                mono
+                className="tabular"
                 style={{ width: 112 }}
                 min={3000}
                 max={120000}
@@ -1341,9 +1345,8 @@ export function AiSection() {
           <div className="pl-grid pl-grid-2 pl-gap-2-5">
             <label className="pl-field">
               <span className="pl-field-label">{t("settings.ai.fieldName")}</span>
-              <input
+              <Input
                 type="text"
-                className="pl-input"
                 placeholder={t("settings.ai.fieldNamePlaceholder")}
                 value={form.name}
                 onChange={(e) => {
@@ -1356,9 +1359,10 @@ export function AiSection() {
 
             <label className="pl-field">
               <span className="pl-field-label">{t("settings.ai.fieldTimeout")}</span>
-              <input
+              <Input
                 type="number"
-                className="pl-input mono tabular"
+                mono
+                className="tabular"
                 min={3000}
                 max={120000}
                 step={1000}
@@ -1370,9 +1374,9 @@ export function AiSection() {
 
           <label className="pl-field">
             <span className="pl-field-label">{t("settings.ai.fieldBaseUrl")}</span>
-            <input
+            <Input
               type="text"
-              className="pl-input mono"
+              mono
               placeholder={t("settings.ai.fieldBaseUrlPlaceholder")}
               value={form.baseUrl}
               onChange={(e) => {
@@ -1452,9 +1456,10 @@ export function AiSection() {
 
             {/* 手动输入添加 Model ID */}
             <div className="pl-row pl-gap-1-5">
-              <input
+              <Input
                 type="text"
-                className="pl-input mono pl-flex-1 pl-min-w-0"
+                mono
+                className="pl-flex-1 pl-min-w-0"
                 placeholder={t("settings.ai.addModelPlaceholder")}
                 value={manualModelInput}
                 onChange={(e) => setManualModelInput(e.target.value)}
@@ -1486,9 +1491,8 @@ export function AiSection() {
               >
                 <div className="pl-row pl-gap-1-5">
                   <Search size={13} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
-                  <input
+                  <Input
                     type="text"
-                    className="pl-input"
                     style={{ flex: 1, minWidth: 0, height: 28, fontSize: "var(--text-xs)" }}
                     placeholder={t("settings.ai.searchModelsPlaceholder", {
                       count: fetchedModels.length,
@@ -1620,8 +1624,7 @@ export function AiSection() {
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldTier")}
                           </span>
-                          <select
-                            className="pl-select"
+                          <Select
                             value={m.tier}
                             onChange={(e) =>
                               updateDraftModel(m.model, { tier: e.target.value as AiTier })
@@ -1632,15 +1635,14 @@ export function AiSection() {
                                 {t(TIER_LABEL_KEY[tier])}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
 
                         <label className="pl-field">
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldReasoningMode")}
                           </span>
-                          <select
-                            className="pl-select"
+                          <Select
                             value={m.reasoningMode}
                             onChange={(e) =>
                               updateDraftModel(m.model, {
@@ -1653,7 +1655,7 @@ export function AiSection() {
                                 {t(REASONING_LABEL_KEY[mode])}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                       </div>
 
@@ -1665,9 +1667,10 @@ export function AiSection() {
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldMaxTokens")}
                           </span>
-                          <input
+                          <Input
                             type="number"
-                            className="pl-input mono tabular"
+                            mono
+                            className="tabular"
                             min={64}
                             max={32768}
                             placeholder={t("settings.ai.fieldMaxTokensPlaceholder")}
@@ -1682,9 +1685,10 @@ export function AiSection() {
                           <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldPriority")}
                           </span>
-                          <input
+                          <Input
                             type="number"
-                            className="pl-input mono tabular"
+                            mono
+                            className="tabular"
                             min={0}
                             max={1000}
                             value={m.priority}

@@ -1,13 +1,4 @@
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  CheckCircle2,
-  Database,
-  FolderArchive,
-  HardDrive,
-  Image as ImageIcon,
-  Sparkles,
-} from "lucide-react";
+import { Database, FolderArchive, HardDrive, Image as ImageIcon, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -18,7 +9,7 @@ import {
   Skeleton,
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
-import type { StorageHealthReport, ZombieScheduleReason } from "../../lib/api/types.js";
+import type { StorageHealthReport } from "../../lib/api/types.js";
 import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -29,7 +20,7 @@ export interface StorageHealthCardProps {
 
 export function StorageHealthCard({ refreshKey = 0 }: StorageHealthCardProps) {
   const { t, locale } = useI18n();
-  const { pushToast, navigate } = useAppStore();
+  const { pushToast } = useAppStore();
 
   const [report, setReport] = useState<StorageHealthReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,23 +71,6 @@ export function StorageHealthCard({ refreshKey = 0 }: StorageHealthCardProps) {
     }
   };
 
-  const getZombieReasonLabel = (reason: ZombieScheduleReason) => {
-    switch (reason) {
-      case "empty_steps":
-        return t("settings.runtime.zombieReason.empty_steps");
-      case "missing_script":
-        return t("settings.runtime.zombieReason.missing_script");
-      case "disabled_script":
-        return t("settings.runtime.zombieReason.disabled_script");
-      case "missing_device":
-        return t("settings.runtime.zombieReason.missing_device");
-      case "disabled_device":
-        return t("settings.runtime.zombieReason.disabled_device");
-      case "stale_no_runs":
-        return t("settings.runtime.zombieReason.stale_no_runs");
-    }
-  };
-
   const segments = report
     ? [
         {
@@ -135,7 +109,6 @@ export function StorageHealthCard({ refreshKey = 0 }: StorageHealthCardProps) {
         action={
           <Button
             size="sm"
-            variant="primary"
             loading={reclaiming}
             disabled={loading || reclaiming || !report}
             onClick={() => setConfirmReclaimOpen(true)}
@@ -332,89 +305,6 @@ export function StorageHealthCard({ refreshKey = 0 }: StorageHealthCardProps) {
                   </div>
                 ))}
               </div>
-            </div>
-
-            {/* 异常定时计划检查 */}
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 8,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <div className="pl-between pl-gap-2 pl-flex-wrap">
-                <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-                  {report.schedules.zombieCount > 0 ? (
-                    <AlertTriangle
-                      size={14}
-                      style={{ color: "var(--status-warn)" }}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <CheckCircle2
-                      size={14}
-                      style={{ color: "var(--status-success)" }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <strong className="pl-text-sm">
-                    {t("settings.runtime.healthSchedulesTitle")}
-                  </strong>
-                  {report.schedules.zombieCount > 0 ? (
-                    <Badge tone="warn">
-                      {t("settings.runtime.healthSchedulesWarnCount", {
-                        count: report.schedules.zombieCount,
-                      })}
-                    </Badge>
-                  ) : (
-                    <Badge tone={report.schedules.enabledCount > 0 ? "success" : "neutral"}>
-                      {report.schedules.enabledCount > 0
-                        ? t("settings.runtime.healthSchedulesOk", {
-                            count: report.schedules.enabledCount,
-                          })
-                        : t("settings.runtime.healthSchedulesNone")}
-                    </Badge>
-                  )}
-                </div>
-                <Button size="sm" variant="ghost" onClick={() => navigate("schedules")}>
-                  {t("settings.runtime.healthSchedulesManageBtn")} <ArrowUpRight size={12} />
-                </Button>
-              </div>
-
-              {report.schedules.zombies.length > 0 && (
-                <div className="pl-stack pl-stack-xs">
-                  {report.schedules.zombies.map((z) => (
-                    <div
-                      key={z.scheduleId}
-                      className="pl-between pl-gap-2 pl-flex-wrap"
-                      style={{
-                        padding: "6px 8px",
-                        borderRadius: 6,
-                        background: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                        fontSize: "var(--text-xs)",
-                      }}
-                    >
-                      <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-min-w-0">
-                        <span className="pl-font-semibold">{z.label}</span>
-                        <Badge tone="warn">{getZombieReasonLabel(z.reason)}</Badge>
-                        {z.detail && <span className="muted mono">{z.detail}</span>}
-                      </div>
-                      <span className="muted pl-text-2xs tabular pl-shrink-0">
-                        {z.lastFiredAt
-                          ? t("settings.runtime.zombieLastFired", {
-                              date: new Date(z.lastFiredAt).toLocaleDateString(locale),
-                            })
-                          : t("settings.runtime.zombieNeverFired")}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         ) : null}

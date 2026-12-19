@@ -2881,7 +2881,7 @@
   width: auto;
   min-height: 30px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 26px 0 8px;
   font-size: var(--text-xs);
   font-weight: 500;
 }
@@ -3470,8 +3470,9 @@
 }
 
 .pl-logcat-panel .pl-input {
+  height: 26px;
   min-height: 26px;
-  padding: 3px 8px;
+  padding: 0 8px;
 }
 
 .pl-logcat-levels {
@@ -3666,7 +3667,7 @@
   min-width: 156px;
   min-height: 30px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 26px 0 10px;
   font-size: var(--text-xs);
   line-height: 1;
 }
@@ -3985,8 +3986,12 @@
 .pl-studio-card .pl-input {
   min-height: 30px;
   height: 30px;
-  padding: 4px 8px;
+  padding: 0 8px;
   font-size: var(--text-xs);
+}
+
+.pl-studio-card .pl-select {
+  padding-right: 26px;
 }
 
 .pl-studio-preview-box {
