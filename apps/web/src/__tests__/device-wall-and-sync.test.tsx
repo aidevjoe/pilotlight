@@ -118,7 +118,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     container?.remove();
   });
 
-  it("hides transportAddr and platform badges, protects offline/busy devices, and shows single-device hint + Clear", async () => {
+  it("hides transportAddr and platform badges, protects offline/busy devices, and hides sync bar for single selection", async () => {
     const longAddr = "swipt-long-transport-endpoint-001.local:45605";
     const devOnline = makeDevice({
       deviceId: "android:m20",
@@ -157,7 +157,6 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     ];
 
     const onToggleSyncTarget = vi.fn();
-    const onClearSyncTargets = vi.fn();
 
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -172,7 +171,6 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
             activeInterventions={[]}
             syncTargetIds={["android:m20"]}
             onToggleSyncTarget={onToggleSyncTarget}
-            onClearSyncTargets={onClearSyncTargets}
             onOpenDevice={vi.fn()}
           />
         </I18nProvider>,
@@ -187,17 +185,15 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     expect(container.querySelectorAll(".pl-wall-tile-identity .pl-phone-battery")).toHaveLength(2);
 
     expect(container.textContent).toContain("Disabled");
-    expect(container.textContent).toContain("1 synced");
-    expect(container.textContent).toContain("Select 1 more device to start split sync");
-
-    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Clear",
-    );
-    expect(clearBtn).toBeDefined();
-    await act(async () => {
-      clearBtn?.click();
-    });
-    expect(onClearSyncTargets).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("1 synced");
+    expect(container.textContent).not.toContain("Select 1 more device to start split sync");
+    expect(container.textContent).not.toContain("Start Sync");
+    expect(container.textContent).not.toContain("Sync all idle");
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.textContent?.trim() === "Clear",
+      ),
+    ).toBeUndefined();
 
     const findSyncBtnFor = (name: string) => {
       const tile = Array.from(container.querySelectorAll<HTMLElement>(".pl-wall-tile")).find(
@@ -237,7 +233,6 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
             activeInterventions={[]}
             syncTargetIds={["android:m20", "ios:demo"]}
             onToggleSyncTarget={onToggleSyncTarget}
-            onClearSyncTargets={onClearSyncTargets}
             onOpenDevice={vi.fn()}
           />
         </I18nProvider>,
@@ -258,7 +253,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     expect(onToggleSyncTarget).toHaveBeenCalledWith("ios:demo");
   });
 
-  it("supports manual size override, pause toggle, and select-all-idle sync + open sync console", async () => {
+  it("supports manual size override and pause toggle without select-all-idle sync button", async () => {
     localStorage.clear();
     localStorage.setItem("pilotlight:locale", "en-US");
     const devA = makeDevice({ deviceId: "dev-a", name: "Phone A" });
@@ -300,16 +295,12 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     expect(container.querySelector<HTMLElement>(".pl-wall-grid")?.dataset.size).toBe("sm");
     expect(localStorage.getItem("pl.wall.sizeMode")).toBe("sm");
 
-    // Select all idle devices for sync
-    const selectAllIdleBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((b) => b.textContent?.includes("Sync all idle"));
-    expect(selectAllIdleBtn).toBeDefined();
-    await act(async () => {
-      selectAllIdleBtn?.click();
-    });
-    expect(onToggleSyncTarget).toHaveBeenCalledWith("dev-a");
-    expect(onToggleSyncTarget).toHaveBeenCalledWith("dev-b");
+    // Select-all-idle sync button is removed
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+        b.textContent?.includes("Sync all idle"),
+      ),
+    ).toBeUndefined();
 
     // Pause button toggles state
     const pauseBtn = container.querySelector<HTMLButtonElement>(
@@ -475,6 +466,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
       (b) => b.textContent?.includes("Start Sync"),
     );
     expect(startSyncBtn).toBeDefined();
+    expect(startSyncBtn?.className).not.toContain("pl-btn-primary");
 
     await act(async () => {
       startSyncBtn?.click();

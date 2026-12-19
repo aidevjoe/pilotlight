@@ -1,7 +1,7 @@
 import { AlignLeft, Plus } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { Button, Textarea } from "../../ui/index.js";
+import { Button, EmptyState, FormErrorBanner, Textarea } from "../../ui/index.js";
 import {
   buildDefaultScriptParams,
   hasScriptParams,
@@ -117,20 +117,24 @@ export function EditorParamsTab({
         <aside className="pl-editor-params-preview">
           <span className="pl-label">{t("scripts.editor.paramsPreviewTitle")}</span>
           {!paramsJson.trim() ? (
-            <div className="pl-editor-params-empty">
-              <strong className="pl-text-sm">{t("scripts.editor.paramsPreviewEmptyTitle")}</strong>
-              <p className="muted pl-text-xs pl-editor-params-empty-desc">
-                {t("scripts.editor.paramsPreviewEmptyHint")}
-              </p>
-              <Button size="sm" onClick={() => onParamsJsonChange(exampleParamsSchema)}>
-                <Plus size={13} /> {t("scripts.editor.insertExampleParams")}
-              </Button>
-            </div>
+            <EmptyState
+              surface="borderless"
+              fill
+              compact
+              align="start"
+              title={t("scripts.editor.paramsPreviewEmptyTitle")}
+              detail={t("scripts.editor.paramsPreviewEmptyHint")}
+              action={
+                <Button size="sm" onClick={() => onParamsJsonChange(exampleParamsSchema)}>
+                  <Plus size={13} /> {t("scripts.editor.insertExampleParams")}
+                </Button>
+              }
+            />
           ) : parsedParamsPreview.error ? (
-            <div role="alert" className="pl-editor-params-error">
+            <FormErrorBanner scrollIntoView={false}>
               <strong>{t("scripts.editor.paramsPreviewInvalid")}</strong>
               <div className="mono pl-mt-1">{parsedParamsPreview.error}</div>
-            </div>
+            </FormErrorBanner>
           ) : parsedParamsPreview.schema && hasScriptParams(parsedParamsPreview.schema) ? (
             <ScriptParamsForm
               schema={parsedParamsPreview.schema}
@@ -138,9 +142,12 @@ export function EditorParamsTab({
               onChange={setPreviewValues}
             />
           ) : (
-            <div className="muted pl-text-xs pl-editor-params-empty-desc">
-              {t("scripts.editor.paramsPreviewNoFields")}
-            </div>
+            <EmptyState
+              surface="borderless"
+              compact
+              align="start"
+              detail={t("scripts.editor.paramsPreviewNoFields")}
+            />
           )}
         </aside>
       </div>

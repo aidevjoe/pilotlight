@@ -778,6 +778,7 @@ export const settingsEnUS = {
   "settings.audit.actorLabel.system": "System",
   "settings.audit.actorLabel.apiToken": "API Token",
   "settings.audit.actorLabel.snippetEval": "Snippet Eval",
+  "settings.audit.actorLabel.draftEval": "Draft Script",
   "settings.audit.actorLabel.aiService": "AI Service",
   "settings.audit.actorLabel.anonymous": "Anonymous",
   "settings.audit.actorLabel.unknown": "Unknown",

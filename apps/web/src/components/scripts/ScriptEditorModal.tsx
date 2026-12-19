@@ -29,7 +29,17 @@ import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatShortcut } from "../../lib/platform.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, Checkbox, ConfirmDialog, Select, Textarea, useDialogLayer } from "../ui/index.js";
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  FormErrorBanner,
+  Modal,
+  Popover,
+  PopoverMenuItem,
+  Select,
+  Textarea,
+} from "../ui/index.js";
 import type {
   CodeEditorCursorInfo,
   CodeEditorDiagnosticSummary,
@@ -393,35 +403,6 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     return keys.some((k) => draftParams[k] !== defaults[k]);
   }, [draftParams, parsedParamsSchema]);
 
-  useEffect(() => {
-    if (!runMenuOpen && !paramsPopoverOpen) return;
-    const onPointerDown = (e: globalThis.PointerEvent) => {
-      const target = e.target as Node;
-      if (runMenuOpen && runMenuRef.current && !runMenuRef.current.contains(target)) {
-        setRunMenuOpen(false);
-      }
-      if (
-        paramsPopoverOpen &&
-        paramsPopoverRef.current &&
-        !paramsPopoverRef.current.contains(target)
-      ) {
-        setParamsPopoverOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setRunMenuOpen(false);
-        setParamsPopoverOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [paramsPopoverOpen, runMenuOpen]);
-
   const [detectedPermissions, setDetectedPermissions] = useState<string[]>([]);
 
   useEffect(() => {
@@ -662,9 +643,6 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     }
     onClose();
   }, [isDirty, onClose, saving]);
-
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  useDialogLayer(open, dialogRef, requestClose, { closeOnEscape: false });
 
   const activeFile = files.find((f) => f.path === activeFilePath) ?? files[0];
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
@@ -1034,13 +1012,15 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
 
   return (
     <>
-      <dialog
-        ref={dialogRef}
-        open
-        tabIndex={-1}
-        aria-modal="true"
+      <Modal
+        open={open}
+        bare
+        noBackdrop
+        swipeDismiss={false}
+        closeOnEscape={false}
         className="pl-editor-workspace"
-        aria-label={t("scripts.editor.dialogAria")}
+        ariaLabel={t("scripts.editor.dialogAria")}
+        onClose={requestClose}
       >
         <EditorHeader
           editingExisting={editingExisting}
@@ -1068,43 +1048,52 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         {/* 中央工作区 */}
         <div className="pl-editor-body">
           {editorError && (
-            <div role="alert" className="pl-editor-error-banner">
-              <div className="pl-flex-1 pl-min-w-0">
-                <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
-                <span className="mono">{editorError}</span>
-              </div>
-              {bannerErrorLoc && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="pl-editor-error-jump"
-                  onClick={() =>
-                    handleJumpToLocation(
-                      bannerErrorLoc.filePath,
-                      bannerErrorLoc.line,
-                      bannerErrorLoc.col,
-                    )
-                  }
-                >
-                  <Crosshair size={12} />
-                  {t("scripts.editor.jumpToErrorLocation", {
-                    file: bannerErrorLoc.filePath,
-                    line: bannerErrorLoc.line,
-                  })}
-                </Button>
-              )}
-              {onClearEditorError && (
-                <button
-                  type="button"
-                  className="pl-editor-error-dismiss"
-                  title={t("scripts.editor.dismissError")}
-                  aria-label={t("scripts.editor.dismissError")}
-                  onClick={onClearEditorError}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
+            <FormErrorBanner
+              scrollIntoView={false}
+              action={
+                bannerErrorLoc || onClearEditorError ? (
+                  <>
+                    {bannerErrorLoc && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="pl-editor-error-jump"
+                        onClick={() =>
+                          handleJumpToLocation(
+                            bannerErrorLoc.filePath,
+                            bannerErrorLoc.line,
+                            bannerErrorLoc.col,
+                          )
+                        }
+                      >
+                        <Crosshair size={12} />
+                        {t("scripts.editor.jumpToErrorLocation", {
+                          file: bannerErrorLoc.filePath,
+                          line: bannerErrorLoc.line,
+                        })}
+                      </Button>
+                    )}
+                    {onClearEditorError && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        title={t("scripts.editor.dismissError")}
+                        aria-label={t("scripts.editor.dismissError")}
+                        onClick={onClearEditorError}
+                      >
+                        <X size={14} />
+                      </Button>
+                    )}
+                  </>
+                ) : undefined
+              }
+            >
+              <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
+              <span className="mono" style={{ whiteSpace: "pre-wrap" }}>
+                {editorError}
+              </span>
+            </FormErrorBanner>
           )}
 
           <div
@@ -1240,37 +1229,39 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             <SlidersHorizontal size={12} />
                             <span>{t("scripts.editor.debugParamsBtn")}</span>
                           </Button>
-                          {paramsPopoverOpen && (
-                            <div
-                              className="pl-editor-params-popover"
-                              role="dialog"
-                              aria-label={t("scripts.editor.debugParamsTitle")}
-                            >
-                              <div className="pl-between pl-gap-2">
-                                <strong className="pl-text-xs">
-                                  {t("scripts.editor.debugParamsTitle")}
-                                </strong>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={!isDraftParamsCustomized}
-                                  onClick={() =>
-                                    setDraftParams(buildDefaultScriptParams(parsedParamsSchema))
-                                  }
-                                >
-                                  <RotateCcw size={11} />
-                                  {t("scripts.paramModal.resetDefault")}
-                                </Button>
-                              </div>
-                              <div className="pl-editor-params-popover-body">
-                                <ScriptParamsForm
-                                  schema={parsedParamsSchema}
-                                  value={draftParams}
-                                  onChange={setDraftParams}
-                                />
-                              </div>
+                          <Popover
+                            open={paramsPopoverOpen}
+                            onClose={() => setParamsPopoverOpen(false)}
+                            containerRef={paramsPopoverRef}
+                            role="dialog"
+                            ariaLabel={t("scripts.editor.debugParamsTitle")}
+                            mobileSheetTitle={t("scripts.editor.debugParamsTitle")}
+                            className="pl-editor-params-popover"
+                          >
+                            <div className="pl-between pl-gap-2">
+                              <strong className="pl-text-xs">
+                                {t("scripts.editor.debugParamsTitle")}
+                              </strong>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={!isDraftParamsCustomized}
+                                onClick={() =>
+                                  setDraftParams(buildDefaultScriptParams(parsedParamsSchema))
+                                }
+                              >
+                                <RotateCcw size={11} />
+                                {t("scripts.paramModal.resetDefault")}
+                              </Button>
                             </div>
-                          )}
+                            <div className="pl-editor-params-popover-body">
+                              <ScriptParamsForm
+                                schema={parsedParamsSchema}
+                                value={draftParams}
+                                onChange={setDraftParams}
+                              />
+                            </div>
+                          </Popover>
                         </div>
                       )}
                       <label
@@ -1304,7 +1295,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         <div className="pl-editor-run-split" ref={runMenuRef}>
                           <Button
                             size="sm"
-                            className="pl-btn-accent-soft pl-editor-run-main"
+                            variant="accent-soft"
+                            className="pl-editor-run-main"
                             disabled={!canRunSnippet || files.length === 0}
                             title={
                               !canRunSnippet && isHeadlessMode
@@ -1327,9 +1319,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                               </>
                             )}
                           </Button>
-                          <button
-                            type="button"
-                            className="pl-btn pl-btn-sm pl-btn-accent-soft pl-editor-run-caret"
+                          <Button
+                            size="sm"
+                            variant="accent-soft"
+                            className="pl-editor-run-caret"
                             disabled={!canRunSnippet || files.length === 0}
                             aria-haspopup="menu"
                             aria-expanded={runMenuOpen}
@@ -1338,40 +1331,37 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             onClick={() => setRunMenuOpen((v) => !v)}
                           >
                             <ChevronDown size={12} aria-hidden="true" />
-                          </button>
-                          {runMenuOpen && (
-                            <div className="pl-editor-run-menu" role="menu">
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="pl-editor-run-menu-item"
-                                onClick={() => {
-                                  setRunMenuOpen(false);
-                                  void handleRunFullScript();
-                                }}
-                              >
-                                <Play size={12} />
-                                <span>{t("scripts.editor.runFullScriptMenu")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="pl-editor-run-menu-item"
-                                disabled={activeFileLang === "json"}
-                                onClick={() => {
-                                  setRunMenuOpen(false);
-                                  void handleRunSnippet();
-                                }}
-                              >
-                                <Zap size={12} />
-                                <span>
-                                  {t("scripts.editor.runSelectionOrLineMenu", {
-                                    shortcut: formatShortcut("↵"),
-                                  })}
-                                </span>
-                              </button>
-                            </div>
-                          )}
+                          </Button>
+                          <Popover
+                            open={runMenuOpen}
+                            onClose={() => setRunMenuOpen(false)}
+                            containerRef={runMenuRef}
+                            mobileSheetTitle={t("scripts.editor.runMenuAria")}
+                          >
+                            <PopoverMenuItem
+                              onClick={() => {
+                                setRunMenuOpen(false);
+                                void handleRunFullScript();
+                              }}
+                            >
+                              <Play size={12} />
+                              <span>{t("scripts.editor.runFullScriptMenu")}</span>
+                            </PopoverMenuItem>
+                            <PopoverMenuItem
+                              disabled={activeFileLang === "json"}
+                              onClick={() => {
+                                setRunMenuOpen(false);
+                                void handleRunSnippet();
+                              }}
+                            >
+                              <Zap size={12} />
+                              <span>
+                                {t("scripts.editor.runSelectionOrLineMenu", {
+                                  shortcut: formatShortcut("↵"),
+                                })}
+                              </span>
+                            </PopoverMenuItem>
+                          </Popover>
                         </div>
                       )}
                       {(evalResult || evalRunning) && (
@@ -1613,7 +1603,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             </div>
           )}
         </div>
-      </dialog>
+      </Modal>
 
       <ConfirmDialog
         open={confirmDiscardOpen}

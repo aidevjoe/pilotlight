@@ -4,7 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  FormErrorBanner,
+  Input,
+} from "../ui/index.js";
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
@@ -333,24 +341,30 @@ export function WebPushCard({
         </div>
 
         {env.iosNeedsHomeScreen && (
-          <div className="pl-diag-alert" data-tone="warn">
-            <Smartphone size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div className="pl-text-xs">{t("notify.webPushIosHint")}</div>
-          </div>
+          <FormErrorBanner
+            tone="warn"
+            scrollIntoView={false}
+            icon={<Smartphone size={14} className="pl-diag-alert-icon" aria-hidden="true" />}
+            message={t("notify.webPushIosHint")}
+          />
         )}
 
         {!env.iosNeedsHomeScreen && !env.secure && (
-          <div className="pl-diag-alert" data-tone="warn">
-            <BellOff size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div className="pl-text-xs">{t("notify.webPushHttpsRequired")}</div>
-          </div>
+          <FormErrorBanner
+            tone="warn"
+            scrollIntoView={false}
+            icon={<BellOff size={14} className="pl-diag-alert-icon" aria-hidden="true" />}
+            message={t("notify.webPushHttpsRequired")}
+          />
         )}
 
         {env.supported && env.permission === "denied" && (
-          <div className="pl-diag-alert" data-tone="danger">
-            <BellOff size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div className="pl-text-xs">{t("notify.webPushPermissionDeniedHint")}</div>
-          </div>
+          <FormErrorBanner
+            tone="danger"
+            scrollIntoView={false}
+            icon={<BellOff size={14} className="pl-diag-alert-icon" aria-hidden="true" />}
+            message={t("notify.webPushPermissionDeniedHint")}
+          />
         )}
 
         {!loading && subs.length === 0 ? (
@@ -396,6 +410,7 @@ export function WebPushCard({
                           variant="primary"
                           iconOnly
                           disabled={savingRename || !editingName.trim()}
+                          title={t("common.save")}
                           aria-label={t("common.save")}
                           onClick={() => void handleSaveRename(sub.subscriptionId)}
                         >
@@ -405,6 +420,7 @@ export function WebPushCard({
                           size="sm"
                           variant="ghost"
                           iconOnly
+                          title={t("common.cancel")}
                           aria-label={t("common.cancel")}
                           onClick={() => setEditingId(null)}
                         >

@@ -334,7 +334,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
-    hasVisibleScriptUpdates,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -449,14 +448,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       i.id !== "approvals" &&
       i.id !== "history",
   );
-  const hasScriptUpdates = hasVisibleScriptUpdates;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
   const overflowExpiredEnvCount = mobileOverflow.some((i) => i.id === "env") ? expiredEnvCount : 0;
   const overflowPendingApprovalsCount = mobileOverflow.some((i) => i.id === "approvals")
     ? pendingApprovalsCount
     : 0;
-  const overflowHasUpdate = mobileOverflow.some((i) => i.id === "automation") && hasScriptUpdates;
   const activeRunCount = status?.activeRuns.length ?? 0;
   const queuedRunCount = queuedRuns.length;
   const runPillLabel =
@@ -584,9 +581,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
                     </span>
-                  )}
-                  {item.id === "automation" && hasScriptUpdates && (
-                    <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
                   )}
                   {item.id === "settings" && hasVisibleUpdate && (
                     <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
@@ -872,8 +866,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       {expiredEnvCount > 99 ? "99+" : expiredEnvCount}
                     </span>
                   )}
-                  {((item.id === "settings" && hasVisibleUpdate) ||
-                    (item.id === "automation" && hasScriptUpdates)) && (
+                  {item.id === "settings" && hasVisibleUpdate && (
                     <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
                   )}
                 </button>
@@ -915,8 +908,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   {expiredEnvCount > 99 ? "99+" : expiredEnvCount}
                 </span>
               )}
-              {((item.id === "settings" && hasVisibleUpdate) ||
-                (item.id === "automation" && hasScriptUpdates)) && (
+              {item.id === "settings" && hasVisibleUpdate && (
                 <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
               )}
             </span>
@@ -951,8 +943,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                     ? "99+"
                     : overflowPendingApprovalsCount + overflowExpiredEnvCount}
                 </span>
-              ) : overflowHasUpdate ? (
-                <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
               ) : null}
             </span>
             <span>{t("nav.moreShort")}</span>

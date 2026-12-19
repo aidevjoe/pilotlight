@@ -1,8 +1,8 @@
 import { ArrowLeft, BookOpen, ChevronDown, Columns2, FileCode2, Play, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { formatShortcut } from "../../../lib/platform.js";
-import { Badge, Button, SegmentedControl } from "../../ui/index.js";
+import { Badge, Button, Popover, PopoverMenuItem, SegmentedControl, Tabs } from "../../ui/index.js";
 import { type EditorTab, getScriptDocsUrl } from "./helpers.js";
 
 export interface EditorHeaderProps {
@@ -55,26 +55,6 @@ export function EditorHeader({
   const saveShortcut = useMemo(() => formatShortcut("S"), []);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!saveMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (saveMenuRef.current && !saveMenuRef.current.contains(e.target as Node)) {
-        setSaveMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSaveMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [saveMenuOpen]);
 
   const dryRunTooltip = !canDryRun
     ? isHeadlessMode
@@ -143,57 +123,37 @@ export function EditorHeader({
       </div>
 
       <div className="pl-editor-header-center">
-        <div className="pl-tabs" role="tablist" aria-label={t("scripts.editor.tabsAria")}>
-          <button
-            type="button"
-            role="tab"
-            id="editor-tab-code"
-            aria-controls="editor-panel-code"
-            className="pl-tab"
-            data-active={activeTab === "code" || undefined}
-            aria-selected={activeTab === "code"}
-            onClick={() => onSelectTab("code")}
-          >
-            {t("scripts.editor.tabCode", { count: fileCount })}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="editor-tab-meta"
-            aria-controls="editor-panel-meta"
-            className="pl-tab"
-            data-active={activeTab === "meta" || undefined}
-            aria-selected={activeTab === "meta"}
-            onClick={() => onSelectTab("meta")}
-          >
-            {t("scripts.editor.tabMeta")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="editor-tab-permissions"
-            aria-controls="editor-panel-permissions"
-            className="pl-tab"
-            data-active={activeTab === "permissions" || undefined}
-            aria-selected={activeTab === "permissions"}
-            onClick={() => onSelectTab("permissions")}
-          >
-            {t("scripts.editor.tabPermissions", { count: permissionCount })}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="editor-tab-params"
-            aria-controls="editor-panel-params"
-            className="pl-tab"
-            data-active={activeTab === "params" || undefined}
-            aria-selected={activeTab === "params"}
-            onClick={() => onSelectTab("params")}
-          >
-            {t("scripts.editor.tabParams")}
-            {hasParams ? t("scripts.editor.tabParamsConfigured") : ""}
-          </button>
-        </div>
+        <Tabs<EditorTab>
+          value={activeTab}
+          onChange={onSelectTab}
+          ariaLabel={t("scripts.editor.tabsAria")}
+          items={[
+            {
+              id: "code",
+              tabId: "editor-tab-code",
+              controls: "editor-panel-code",
+              label: t("scripts.editor.tabCode", { count: fileCount }),
+            },
+            {
+              id: "meta",
+              tabId: "editor-tab-meta",
+              controls: "editor-panel-meta",
+              label: t("scripts.editor.tabMeta"),
+            },
+            {
+              id: "permissions",
+              tabId: "editor-tab-permissions",
+              controls: "editor-panel-permissions",
+              label: t("scripts.editor.tabPermissions", { count: permissionCount }),
+            },
+            {
+              id: "params",
+              tabId: "editor-tab-params",
+              controls: "editor-panel-params",
+              label: `${t("scripts.editor.tabParams")}${hasParams ? t("scripts.editor.tabParamsConfigured") : ""}`,
+            },
+          ]}
+        />
       </div>
 
       <div className="pl-editor-header-actions pl-row pl-gap-1-5">
@@ -240,9 +200,10 @@ export function EditorHeader({
           >
             {saving ? t("scripts.editor.compiling") : t("scripts.editor.compileAndSave")}
           </Button>
-          <button
-            type="button"
-            className="pl-btn pl-btn-sm pl-btn-primary pl-editor-save-caret"
+          <Button
+            size="sm"
+            variant="primary"
+            className="pl-editor-save-caret"
             disabled={saving}
             aria-haspopup="menu"
             aria-expanded={saveMenuOpen}
@@ -251,27 +212,27 @@ export function EditorHeader({
             onClick={() => setSaveMenuOpen((v) => !v)}
           >
             <ChevronDown size={12} aria-hidden="true" />
-          </button>
-          {saveMenuOpen && (
-            <div className="pl-editor-run-menu" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                className="pl-editor-run-menu-item"
-                disabled={saving || !canDryRun}
-                title={dryRunTooltip}
-                onClick={() => {
-                  setSaveMenuOpen(false);
-                  onSave({ dryRun: true });
-                }}
-              >
-                <Play size={12} />
-                <span>
-                  {saving ? t("scripts.editor.processing") : t("scripts.editor.saveAndDryRun")}
-                </span>
-              </button>
-            </div>
-          )}
+          </Button>
+          <Popover
+            open={saveMenuOpen}
+            onClose={() => setSaveMenuOpen(false)}
+            containerRef={saveMenuRef}
+            mobileSheetTitle={t("scripts.editor.saveMenuAria")}
+          >
+            <PopoverMenuItem
+              disabled={saving || !canDryRun}
+              title={dryRunTooltip}
+              onClick={() => {
+                setSaveMenuOpen(false);
+                onSave({ dryRun: true });
+              }}
+            >
+              <Play size={12} />
+              <span>
+                {saving ? t("scripts.editor.processing") : t("scripts.editor.saveAndDryRun")}
+              </span>
+            </PopoverMenuItem>
+          </Popover>
         </div>
       </div>
     </header>

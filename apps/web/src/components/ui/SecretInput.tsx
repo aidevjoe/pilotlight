@@ -42,6 +42,11 @@ export interface SecretInputProps {
   mono?: boolean;
   autoComplete?: string;
   ariaLabel?: string;
+  id?: string;
+  name?: string;
+  required?: boolean;
+  invalid?: boolean;
+  [dataAttr: `data-${string}`]: string | undefined;
 }
 
 /**
@@ -65,6 +70,11 @@ export function SecretInput({
   mono = true,
   autoComplete = "new-password",
   ariaLabel,
+  id,
+  name,
+  required,
+  invalid,
+  ...dataAttrs
 }: SecretInputProps) {
   const { t } = useI18n();
   const { pushToast } = useAppStore();
@@ -160,6 +170,11 @@ export function SecretInput({
           </div>
         )}
         <Textarea
+          {...dataAttrs}
+          id={id}
+          name={name}
+          required={required}
+          invalid={invalid}
           mono={mono}
           rows={rows}
           className={className}
@@ -204,7 +219,13 @@ export function SecretInput({
   return (
     <div className="pl-relative pl-flex pl-items-center pl-w-full">
       <Input
+        {...dataAttrs}
+        id={id}
+        name={name}
+        required={required}
+        invalid={invalid}
         mono={mono}
+        clearable={false}
         type={inputType}
         className={className}
         style={{ width: "100%", paddingRight: 34 }}

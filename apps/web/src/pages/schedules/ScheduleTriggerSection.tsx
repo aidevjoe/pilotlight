@@ -7,6 +7,7 @@ import {
   FilterChip,
   Input,
   SegmentedControl,
+  Tabs,
   TimeInput,
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
@@ -236,47 +237,28 @@ export function ScheduleTriggerSection({
       });
   })();
 
-  const scheduleTypeTabs: { value: ScheduleType; label: string }[] = [
-    { value: "window", label: t("schedules.scheduleTypeWindow") },
-    { value: "interval", label: t("schedules.scheduleTypeInterval") },
-    { value: "cron", label: t("schedules.scheduleTypeCron") },
-  ];
-
   return (
     <div className="pl-schedule-trigger-box">
-      <div
+      <Tabs<ScheduleType>
+        variant="underline"
         className="pl-schedule-trigger-tabs"
-        role="tablist"
-        aria-label={t("schedules.scheduleTypeLabel")}
-      >
-        {scheduleTypeTabs.map((tab) => {
-          const active = draftScheduleType === tab.value;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-active={active ? "true" : undefined}
-              className="pl-schedule-trigger-tab"
-              onClick={() =>
-                onChangeDraft({
-                  ...draft,
-                  scheduleType: tab.value,
-                  intervalMinutes:
-                    tab.value === "interval"
-                      ? (draft.intervalMinutes ?? 30)
-                      : draft.intervalMinutes,
-                  cronExpr:
-                    tab.value === "cron" ? draft.cronExpr || "*/15 * * * *" : draft.cronExpr,
-                })
-              }
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+        value={draftScheduleType}
+        ariaLabel={t("schedules.scheduleTypeLabel")}
+        onChange={(nextType) =>
+          onChangeDraft({
+            ...draft,
+            scheduleType: nextType,
+            intervalMinutes:
+              nextType === "interval" ? (draft.intervalMinutes ?? 30) : draft.intervalMinutes,
+            cronExpr: nextType === "cron" ? draft.cronExpr || "*/15 * * * *" : draft.cronExpr,
+          })
+        }
+        items={[
+          { id: "window", label: t("schedules.scheduleTypeWindow") },
+          { id: "interval", label: t("schedules.scheduleTypeInterval") },
+          { id: "cron", label: t("schedules.scheduleTypeCron") },
+        ]}
+      />
 
       <div className="pl-schedule-trigger-body">
         {draftScheduleType === "interval" ? (

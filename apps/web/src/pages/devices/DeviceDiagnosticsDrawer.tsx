@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   Check,
   Copy,
   Crosshair,
@@ -11,7 +10,16 @@ import {
   Wifi,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Drawer, Input, Skeleton } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  Drawer,
+  EmptyState,
+  FormErrorBanner,
+  Input,
+  Skeleton,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { DeviceHealthPayload, FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -71,7 +79,6 @@ export function DeviceDiagnosticsDrawer({
   const [ocrResultMap, setOcrResultMap] = useState<Record<string, OcrTestSnapshot>>({});
   const [ocrErrorMap, setOcrErrorMap] = useState<Record<string, string>>({});
   const [textFilter, setTextFilter] = useState("");
-  const [addrCopied, setAddrCopied] = useState(false);
   const [copiedEntryId, setCopiedEntryId] = useState<string | null>(null);
 
   const busyTokenRef = useRef(0);
@@ -345,15 +352,6 @@ export function DeviceDiagnosticsDrawer({
 
   const totalTextCount = ocrResult ? ocrResult.nodes.length + ocrResult.unpositionedText.length : 0;
 
-  const handleCopyAddress = () => {
-    const addr = health?.transportAddr || device.transportAddr;
-    void navigator.clipboard?.writeText(addr).then(() => {
-      setAddrCopied(true);
-      pushToast(t("devices.diag.copiedAddr"), { tone: "success", detail: addr });
-      window.setTimeout(() => setAddrCopied(false), 1400);
-    });
-  };
-
   const handleCopyTextEntry = (entry: OcrTextEntry) => {
     void navigator.clipboard?.writeText(entry.text).then(() => {
       setCopiedEntryId(entry.id);
@@ -400,15 +398,16 @@ export function DeviceDiagnosticsDrawer({
             >
               {device.deviceId} · {health?.transportAddr || device.transportAddr}
             </span>
-            <button
-              type="button"
-              className="pl-diag-copy-btn"
-              title={t("devices.diag.copyAddr")}
-              aria-label={t("devices.diag.copyAddr")}
-              onClick={handleCopyAddress}
-            >
-              {addrCopied ? <Check size={12} /> : <Copy size={12} />}
-            </button>
+            <CopyButton
+              variant="ghost"
+              size="sm"
+              iconSize={12}
+              value={health?.transportAddr || device.transportAddr}
+              label={t("devices.diag.copyAddr")}
+              onCopied={(addr) =>
+                pushToast(t("devices.diag.copiedAddr"), { tone: "success", detail: addr })
+              }
+            />
             {healthEntry && (
               <span className="pl-diag-checked-at tabular">
                 {t("devices.diag.lastChecked", { time: formatClockTime(healthEntry.checkedAt) })}
@@ -492,21 +491,21 @@ export function DeviceDiagnosticsDrawer({
           </div>
 
           {resolvedConnState === "unauthorized" && (
-            <div className="pl-diag-alert" data-tone="warn">
-              <AlertTriangle size={14} className="pl-diag-alert-icon" aria-hidden="true" />
-              <span>
-                {device.platform === "ios"
+            <FormErrorBanner
+              tone="warn"
+              scrollIntoView={false}
+              message={
+                device.platform === "ios"
                   ? t("devices.diag.unauthHintIos")
-                  : t("devices.diag.unauthHintAndroid")}
-              </span>
-            </div>
+                  : t("devices.diag.unauthHintAndroid")
+              }
+            />
           )}
 
           {connErrorDetail && resolvedConnState !== "unauthorized" && (
-            <div className="pl-diag-alert" data-tone="danger">
-              <AlertTriangle size={14} className="pl-diag-alert-icon" aria-hidden="true" />
+            <FormErrorBanner scrollIntoView={false}>
               <span className="mono">{connErrorDetail}</span>
-            </div>
+            </FormErrorBanner>
           )}
 
           <div className="pl-diag-actions">
@@ -552,15 +551,14 @@ export function DeviceDiagnosticsDrawer({
           </div>
 
           {ocrReady === false && (
-            <div className="pl-diag-alert" data-tone="danger">
-              <AlertTriangle size={14} className="pl-diag-alert-icon" aria-hidden="true" />
+            <FormErrorBanner scrollIntoView={false}>
               <div className="pl-diag-alert-stack">
                 {health?.ocrError && <span className="mono">{health.ocrError}</span>}
                 {device.platform === "android" && (
                   <span>{t("devices.diag.ocrStartHintAndroid")}</span>
                 )}
               </div>
-            </div>
+            </FormErrorBanner>
           )}
 
           <div className="pl-diag-actions">
@@ -681,10 +679,9 @@ export function DeviceDiagnosticsDrawer({
               <Skeleton rows={4} />
             </div>
           ) : ocrError ? (
-            <div className="pl-diag-alert" data-tone="danger">
-              <AlertTriangle size={14} className="pl-diag-alert-icon" aria-hidden="true" />
+            <FormErrorBanner scrollIntoView={false}>
               <span className="mono">{ocrError}</span>
-            </div>
+            </FormErrorBanner>
           ) : ocrResult ? (
             <div className="pl-diag-result-body">
               <div className="pl-diag-metrics-strip">
@@ -705,10 +702,11 @@ export function DeviceDiagnosticsDrawer({
               </div>
 
               {ocrResult.noCoordinates && (
-                <div className="pl-diag-alert" data-tone="warn">
-                  <AlertTriangle size={14} className="pl-diag-alert-icon" aria-hidden="true" />
-                  <span>{t("devices.diag.ocrNoCoordsToast")}</span>
-                </div>
+                <FormErrorBanner
+                  tone="warn"
+                  scrollIntoView={false}
+                  message={t("devices.diag.ocrNoCoordsToast")}
+                />
               )}
 
               {totalTextCount > 6 && (
@@ -792,21 +790,23 @@ export function DeviceDiagnosticsDrawer({
               )}
             </div>
           ) : (
-            <div className="pl-diag-ocr-empty">
-              <span className="pl-diag-ocr-empty-icon" aria-hidden="true">
-                <ScanText size={18} />
-              </span>
-              <div className="pl-diag-ocr-empty-title">{t("devices.diag.resultEmptyTitle")}</div>
-              <p className="pl-diag-ocr-empty-desc">{t("devices.diag.resultEmptyDetail")}</p>
-              <Button
-                size="sm"
-                disabled={busyAction !== null}
-                onClick={() => void runOcrTest(deviceId)}
-              >
-                <Search size={12} />
-                {t("devices.diag.runOcrNow")}
-              </Button>
-            </div>
+            <EmptyState
+              surface="dashed"
+              iconTone="accent"
+              icon={<ScanText size={18} />}
+              title={t("devices.diag.resultEmptyTitle")}
+              detail={t("devices.diag.resultEmptyDetail")}
+              action={
+                <Button
+                  size="sm"
+                  disabled={busyAction !== null}
+                  onClick={() => void runOcrTest(deviceId)}
+                >
+                  <Search size={12} />
+                  {t("devices.diag.runOcrNow")}
+                </Button>
+              }
+            />
           )}
         </section>
       </div>

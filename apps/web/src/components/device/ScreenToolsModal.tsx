@@ -35,13 +35,15 @@ import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
 import {
   Badge,
   Button,
+  EmptyState,
   FilterChip,
+  FormErrorBanner,
   Input,
+  Modal,
   SegmentedControl,
   Select,
+  Tabs,
   ToggleSwitch,
-  useDialogLayer,
-  useSheetSwipeDismiss,
 } from "../ui/index.js";
 
 export type ScreenToolsMode = "elements" | "coords" | "template";
@@ -246,10 +248,6 @@ export function ScreenToolsModal({
   onNotify,
 }: ScreenToolsModalProps) {
   const { t } = useI18n();
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  useDialogLayer(open, dialogRef, onClose);
-  useSheetSwipeDismiss(cardRef, onClose, open);
 
   const [mode, setMode] = useState<ScreenToolsMode>(initialMode);
   const [source, setSource] = useState<"auto" | "full" | "ocr" | "tree">("full");
@@ -1047,1485 +1045,1441 @@ export function ScreenToolsModal({
   );
 
   return (
-    <dialog
-      ref={dialogRef}
-      open
-      tabIndex={-1}
-      aria-modal="true"
-      className="pl-screen-tools-dialog"
-      aria-label={t("devices.tools.dialogAria")}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
+    <Modal
+      open={open}
+      bare
+      backdropClassName="pl-screen-tools-backdrop"
+      className="pl-screen-tools-card"
+      ariaLabel={t("devices.tools.dialogAria")}
+      onClose={onClose}
     >
-      <div ref={cardRef} className="pl-screen-tools-card">
-        {/* 顶栏：三模式切换 + 按模式自适应信息徽章 + 前台包名胶囊 + 采集控制 */}
-        <div className="pl-screen-tools-header">
-          <div className="pl-screen-tools-meta">
-            <div className="pl-tabs" style={{ padding: 3 }}>
-              <button
-                type="button"
-                className="pl-tab"
-                data-active={mode === "elements"}
-                style={{
-                  minHeight: 28,
-                  padding: "3px 10px",
-                  fontSize: "var(--text-sm)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                }}
-                onClick={() => switchMode("elements")}
-              >
-                <Crosshair size={13} /> {t("devices.tools.tabInspect")}
-              </button>
-              <button
-                type="button"
-                className="pl-tab"
-                data-active={mode === "coords"}
-                style={{
-                  minHeight: 28,
-                  padding: "3px 10px",
-                  fontSize: "var(--text-sm)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                }}
-                onClick={() => switchMode("coords")}
-              >
-                <MousePointerClick size={13} /> {t("devices.tools.tabCoords")}
-              </button>
-              <button
-                type="button"
-                className="pl-tab"
-                data-active={mode === "template"}
-                style={{
-                  minHeight: 28,
-                  padding: "3px 10px",
-                  fontSize: "var(--text-sm)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                }}
-                onClick={() => switchMode("template")}
-              >
-                <Crop size={13} /> {t("devices.tools.tabTemplate")}
-              </button>
-            </div>
-            {data && (
-              <Badge tone="info">
-                {mode === "elements"
-                  ? `${t("devices.tools.statsBadge", {
-                      width: data.width,
-                      height: data.height,
-                      nodes: data.nodeCount,
-                    })} · ${data.latencyMs}ms`
-                  : `${data.width}×${data.height}`}
-              </Badge>
-            )}
-            {data?.packageName && (
-              <button
-                type="button"
-                className="pl-screen-tools-pkg mono"
-                data-copied={copiedKey === "pkg" || undefined}
-                title={t("devices.tools.copyStartAppTitle")}
-                onClick={() =>
-                  deliverCode(
-                    "pkg",
-                    `await ctx.device.app.start(${JSON.stringify(data.packageName)});`,
-                    { label: data.packageName, toast: t("devices.tools.copiedStartApp") },
-                  )
-                }
-              >
-                {copiedKey === "pkg" ? <Check size={11} /> : <Copy size={11} />}
-                <span>{data.packageName}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="pl-screen-tools-actions">
-            {mode === "elements" && (
-              <Select
-                className="pl-screen-tools-select"
-                value={source}
-                onChange={(e) => {
-                  const next = e.target.value as "auto" | "full" | "ocr" | "tree";
-                  setSource(next);
-                  void runCapture(next);
-                }}
-              >
-                <option value="full">{t("devices.tools.sourceFull")}</option>
-                <option value="auto">{t("devices.tools.sourceAuto")}</option>
-                <option value="ocr">{t("devices.tools.sourceOcr")}</option>
-                <option value="tree">{t("devices.tools.sourceTree")}</option>
-              </Select>
-            )}
-            <Button
-              size="sm"
-              disabled={!imgSrc || loading}
-              title={t("devices.tools.saveFullTitle")}
-              onClick={handleDownloadFullScreenshot}
+      {/* 顶栏：三模式切换 + 按模式自适应信息徽章 + 前台包名胶囊 + 采集控制 */}
+      <div className="pl-screen-tools-header">
+        <div className="pl-screen-tools-meta">
+          <Tabs<ScreenToolsMode>
+            compact
+            value={mode}
+            onChange={switchMode}
+            ariaLabel={t("devices.tools.dialogAria")}
+            items={[
+              {
+                id: "elements",
+                label: (
+                  <>
+                    <Crosshair size={13} /> {t("devices.tools.tabInspect")}
+                  </>
+                ),
+              },
+              {
+                id: "coords",
+                label: (
+                  <>
+                    <MousePointerClick size={13} /> {t("devices.tools.tabCoords")}
+                  </>
+                ),
+              },
+              {
+                id: "template",
+                label: (
+                  <>
+                    <Crop size={13} /> {t("devices.tools.tabTemplate")}
+                  </>
+                ),
+              },
+            ]}
+          />
+          {data && (
+            <Badge tone="info">
+              {mode === "elements"
+                ? `${t("devices.tools.statsBadge", {
+                    width: data.width,
+                    height: data.height,
+                    nodes: data.nodeCount,
+                  })} · ${data.latencyMs}ms`
+                : `${data.width}×${data.height}`}
+            </Badge>
+          )}
+          {data?.packageName && (
+            <button
+              type="button"
+              className="pl-screen-tools-pkg mono"
+              data-copied={copiedKey === "pkg" || undefined}
+              title={t("devices.tools.copyStartAppTitle")}
+              onClick={() =>
+                deliverCode(
+                  "pkg",
+                  `await ctx.device.app.start(${JSON.stringify(data.packageName)});`,
+                  { label: data.packageName, toast: t("devices.tools.copiedStartApp") },
+                )
+              }
             >
-              <Download size={12} /> {t("devices.tools.saveFullBtn")}
-            </Button>
-            <Button size="sm" onClick={() => void runCapture(source)} disabled={loading}>
-              <RefreshCw size={12} />{" "}
-              {loading ? t("devices.tools.capturing") : t("devices.tools.recapture")}
-            </Button>
-          </div>
+              {copiedKey === "pkg" ? <Check size={11} /> : <Copy size={11} />}
+              <span>{data.packageName}</span>
+            </button>
+          )}
+        </div>
 
+        <div className="pl-screen-tools-actions">
+          {mode === "elements" && (
+            <Select
+              className="pl-screen-tools-select"
+              value={source}
+              onChange={(e) => {
+                const next = e.target.value as "auto" | "full" | "ocr" | "tree";
+                setSource(next);
+                void runCapture(next);
+              }}
+            >
+              <option value="full">{t("devices.tools.sourceFull")}</option>
+              <option value="auto">{t("devices.tools.sourceAuto")}</option>
+              <option value="ocr">{t("devices.tools.sourceOcr")}</option>
+              <option value="tree">{t("devices.tools.sourceTree")}</option>
+            </Select>
+          )}
           <Button
             size="sm"
-            variant="ghost"
-            iconOnly
-            className="pl-screen-tools-close"
-            onClick={onClose}
-            aria-label={t("devices.tools.closeAria")}
+            disabled={!imgSrc || loading}
+            title={t("devices.tools.saveFullTitle")}
+            onClick={handleDownloadFullScreenshot}
           >
-            <X size={15} />
+            <Download size={12} /> {t("devices.tools.saveFullBtn")}
+          </Button>
+          <Button size="sm" onClick={() => void runCapture(source)} disabled={loading}>
+            <RefreshCw size={12} />{" "}
+            {loading ? t("devices.tools.capturing") : t("devices.tools.recapture")}
           </Button>
         </div>
 
-        {error && <div className="pl-screen-tools-error">{error}</div>}
+        <Button
+          size="sm"
+          variant="ghost"
+          iconOnly
+          className="pl-screen-tools-close"
+          onClick={onClose}
+          title={t("devices.tools.closeAria")}
+          aria-label={t("devices.tools.closeAria")}
+        >
+          <X size={15} />
+        </Button>
+      </div>
 
-        {mode === "elements" || mode === "coords" ? (
-          <div className="pl-screen-tools-grid">
-            {/* 左侧暗色工作室画布：原分辨率截图 + 元素叠加层 / 坐标取点层 */}
-            <div ref={stageRef} className="pl-screen-tools-stage">
-              <div className="pl-screen-tools-stage-bar">
-                {mode === "elements" ? (
-                  <span className="pl-row pl-gap-1-5">
-                    <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
-                      {t("devices.tools.layerUi")}
-                    </FilterChip>
-                    <FilterChip active={showOcrLayer} onClick={() => setShowOcrLayer((v) => !v)}>
-                      {t("devices.tools.layerOcr")}
-                    </FilterChip>
-                  </span>
-                ) : hoverCoord && data ? (
-                  <span className="mono tabular pl-text-accent pl-text-xs">
-                    {t("devices.tools.coordsHover", {
-                      x: hoverCoord.x,
-                      y: hoverCoord.y,
-                      nx: (hoverCoord.x / Math.max(1, data.width)).toFixed(3),
-                      ny: (hoverCoord.y / Math.max(1, data.height)).toFixed(3),
-                    })}
-                  </span>
-                ) : (
-                  <span className="muted">{t("devices.tools.coordsHint")}</span>
-                )}
-                {zoomControls}
-              </div>
+      {error && (
+        <div style={{ padding: "8px 16px 0", flexShrink: 0 }}>
+          <FormErrorBanner message={error} scrollIntoView={false} />
+        </div>
+      )}
 
-              <div className="pl-screen-tools-stage-viewport">
-                {loading ? (
-                  <div className="pl-screen-tools-stage-empty">
-                    {t("devices.tools.loadingInspect")}
-                  </div>
-                ) : imgSrc && data ? (
-                  <div ref={mediaWrapRef} className="pl-screen-tools-media-wrap">
-                    <img
-                      src={imgSrc}
-                      alt={t("devices.tools.screenAlt")}
-                      className="pl-screen-tools-media"
-                      style={zoomedMediaStyle}
-                    />
-                    <svg
-                      ref={inspectSvgRef}
-                      viewBox={`0 0 ${data.width} ${data.height}`}
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        width: "100%",
-                        height: "100%",
-                        cursor: mode === "coords" ? "crosshair" : "default",
-                        touchAction: mode === "coords" ? "none" : undefined,
-                      }}
-                      onPointerDown={(e) => {
-                        if (mode !== "coords") return;
-                        e.preventDefault();
+      {mode === "elements" || mode === "coords" ? (
+        <div className="pl-screen-tools-grid">
+          {/* 左侧暗色工作室画布：原分辨率截图 + 元素叠加层 / 坐标取点层 */}
+          <div ref={stageRef} className="pl-screen-tools-stage">
+            <div className="pl-screen-tools-stage-bar">
+              {mode === "elements" ? (
+                <span className="pl-row pl-gap-1-5">
+                  <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
+                    {t("devices.tools.layerUi")}
+                  </FilterChip>
+                  <FilterChip active={showOcrLayer} onClick={() => setShowOcrLayer((v) => !v)}>
+                    {t("devices.tools.layerOcr")}
+                  </FilterChip>
+                </span>
+              ) : hoverCoord && data ? (
+                <span className="mono tabular pl-text-accent pl-text-xs">
+                  {t("devices.tools.coordsHover", {
+                    x: hoverCoord.x,
+                    y: hoverCoord.y,
+                    nx: (hoverCoord.x / Math.max(1, data.width)).toFixed(3),
+                    ny: (hoverCoord.y / Math.max(1, data.height)).toFixed(3),
+                  })}
+                </span>
+              ) : (
+                <span className="muted">{t("devices.tools.coordsHint")}</span>
+              )}
+              {zoomControls}
+            </div>
+
+            <div className="pl-screen-tools-stage-viewport">
+              {loading ? (
+                <EmptyState surface="borderless" fill detail={t("devices.tools.loadingInspect")} />
+              ) : imgSrc && data ? (
+                <div ref={mediaWrapRef} className="pl-screen-tools-media-wrap">
+                  <img
+                    src={imgSrc}
+                    alt={t("devices.tools.screenAlt")}
+                    className="pl-screen-tools-media"
+                    style={zoomedMediaStyle}
+                  />
+                  <svg
+                    ref={inspectSvgRef}
+                    viewBox={`0 0 ${data.width} ${data.height}`}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      cursor: mode === "coords" ? "crosshair" : "default",
+                      touchAction: mode === "coords" ? "none" : undefined,
+                    }}
+                    onPointerDown={(e) => {
+                      if (mode !== "coords") return;
+                      e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      const pt = mapSvgPointer(e);
+                      coordDraggingRef.current = true;
+                      setHoverCoord(pt);
+                      setCoordDraft({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+                    }}
+                    onPointerMove={(e) => {
+                      if (mode !== "coords") return;
+                      const pt = mapSvgPointer(e);
+                      setHoverCoord(pt);
+                      if (!coordDraggingRef.current) return;
+                      setCoordDraft((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
+                    }}
+                    onPointerLeave={() => {
+                      if (mode === "coords" && !coordDraggingRef.current) {
+                        setHoverCoord(null);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (mode !== "coords" || !coordDraggingRef.current) return;
+                      coordDraggingRef.current = false;
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
                         try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
+                          e.currentTarget.releasePointerCapture(e.pointerId);
                         } catch {
                           // ignore
                         }
-                        const pt = mapSvgPointer(e);
-                        coordDraggingRef.current = true;
-                        setHoverCoord(pt);
-                        setCoordDraft({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
-                      }}
-                      onPointerMove={(e) => {
-                        if (mode !== "coords") return;
-                        const pt = mapSvgPointer(e);
-                        setHoverCoord(pt);
-                        if (!coordDraggingRef.current) return;
-                        setCoordDraft((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
-                      }}
-                      onPointerLeave={() => {
-                        if (mode === "coords" && !coordDraggingRef.current) {
-                          setHoverCoord(null);
+                      }
+                      const pt = mapSvgPointer(e);
+                      setCoordDraft((prev) => {
+                        if (!prev) return null;
+                        const dist = Math.hypot(pt.x - prev.x1, pt.y - prev.y1);
+                        if (dist > 18) {
+                          setCoordPick({
+                            kind: "swipe",
+                            x1: prev.x1,
+                            y1: prev.y1,
+                            x2: pt.x,
+                            y2: pt.y,
+                          });
+                        } else {
+                          setCoordPick({ kind: "tap", x: pt.x, y: pt.y });
                         }
-                      }}
-                      onPointerUp={(e) => {
-                        if (mode !== "coords" || !coordDraggingRef.current) return;
+                        return null;
+                      });
+                    }}
+                    onPointerCancel={() => {
+                      if (coordDraggingRef.current) {
                         coordDraggingRef.current = false;
-                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                          try {
-                            e.currentTarget.releasePointerCapture(e.pointerId);
-                          } catch {
-                            // ignore
-                          }
-                        }
-                        const pt = mapSvgPointer(e);
-                        setCoordDraft((prev) => {
-                          if (!prev) return null;
-                          const dist = Math.hypot(pt.x - prev.x1, pt.y - prev.y1);
-                          if (dist > 18) {
-                            setCoordPick({
-                              kind: "swipe",
-                              x1: prev.x1,
-                              y1: prev.y1,
-                              x2: pt.x,
-                              y2: pt.y,
-                            });
-                          } else {
-                            setCoordPick({ kind: "tap", x: pt.x, y: pt.y });
-                          }
-                          return null;
-                        });
-                      }}
-                      onPointerCancel={() => {
-                        if (coordDraggingRef.current) {
-                          coordDraggingRef.current = false;
-                          setCoordDraft(null);
-                        }
-                      }}
-                    >
-                      <title>{t("devices.tools.svgTitle")}</title>
-                      {mode === "elements" &&
-                        activeCandidate?.matcher.region &&
-                        data &&
-                        (() => {
-                          const [rx1, ry1, rx2, ry2] = activeCandidate.matcher.region;
-                          return (
-                            <rect
-                              x={rx1 * data.width}
-                              y={ry1 * data.height}
-                              width={Math.max(2, (rx2 - rx1) * data.width)}
-                              height={Math.max(2, (ry2 - ry1) * data.height)}
-                              fill="rgba(16, 185, 129, 0.06)"
-                              stroke="#10b981"
-                              strokeWidth={2.5}
-                              strokeDasharray="10 6"
-                              pointerEvents="none"
-                            />
-                          );
-                        })()}
-                      {mode === "elements" &&
-                        filteredNodes.map(({ node, index }) => {
-                          const [l, top, r, b] = node.bounds;
-                          const w = Math.max(2, r - l);
-                          const h = Math.max(2, b - top);
-                          const key = `node-${index}`;
-                          const isSelected =
-                            pickedTarget?.kind === "node" && pickedTarget.index === index;
-                          const isSelectorHit = !isSelected && matchedIndexSet.has(index);
-                          const isHovered = hoveredKey === key;
-                          const stroke = isSelected
-                            ? "#10b981"
-                            : isSelectorHit
+                        setCoordDraft(null);
+                      }
+                    }}
+                  >
+                    <title>{t("devices.tools.svgTitle")}</title>
+                    {mode === "elements" &&
+                      activeCandidate?.matcher.region &&
+                      data &&
+                      (() => {
+                        const [rx1, ry1, rx2, ry2] = activeCandidate.matcher.region;
+                        return (
+                          <rect
+                            x={rx1 * data.width}
+                            y={ry1 * data.height}
+                            width={Math.max(2, (rx2 - rx1) * data.width)}
+                            height={Math.max(2, (ry2 - ry1) * data.height)}
+                            fill="rgba(16, 185, 129, 0.06)"
+                            stroke="#10b981"
+                            strokeWidth={2.5}
+                            strokeDasharray="10 6"
+                            pointerEvents="none"
+                          />
+                        );
+                      })()}
+                    {mode === "elements" &&
+                      filteredNodes.map(({ node, index }) => {
+                        const [l, top, r, b] = node.bounds;
+                        const w = Math.max(2, r - l);
+                        const h = Math.max(2, b - top);
+                        const key = `node-${index}`;
+                        const isSelected =
+                          pickedTarget?.kind === "node" && pickedTarget.index === index;
+                        const isSelectorHit = !isSelected && matchedIndexSet.has(index);
+                        const isHovered = hoveredKey === key;
+                        const stroke = isSelected
+                          ? "#10b981"
+                          : isSelectorHit
+                            ? "#f59e0b"
+                            : node.source === "ocr"
                               ? "#f59e0b"
-                              : node.source === "ocr"
-                                ? "#f59e0b"
-                                : "#3b82f6";
-                          return (
-                            // biome-ignore lint/a11y/useSemanticElements: SVG rect cannot be replaced by HTML <button>
+                              : "#3b82f6";
+                        return (
+                          // biome-ignore lint/a11y/useSemanticElements: SVG rect cannot be replaced by HTML <button>
+                          <rect
+                            key={`${key}-${l}-${top}`}
+                            x={l}
+                            y={top}
+                            width={w}
+                            height={h}
+                            fill={
+                              isSelected
+                                ? "rgba(16, 185, 129, 0.24)"
+                                : isSelectorHit
+                                  ? "rgba(245, 158, 11, 0.22)"
+                                  : isHovered
+                                    ? "rgba(59, 130, 246, 0.18)"
+                                    : "transparent"
+                            }
+                            stroke={stroke}
+                            strokeWidth={isSelected ? 5 : isSelectorHit ? 4 : isHovered ? 3.5 : 2}
+                            strokeDasharray={isSelectorHit ? "8 5" : undefined}
+                            style={{ cursor: "pointer" }}
+                            role="button"
+                            tabIndex={0}
+                            onMouseEnter={() => setHoveredKey(key)}
+                            onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                            onClick={() => setPickedTarget({ kind: "node", index, node })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setPickedTarget({ kind: "node", index, node });
+                              }
+                            }}
+                          />
+                        );
+                      })}
+
+                    {mode === "coords" && (
+                      <>
+                        {coordDraft && (
+                          <g>
+                            <line
+                              x1={coordDraft.x1}
+                              y1={coordDraft.y1}
+                              x2={coordDraft.x2}
+                              y2={coordDraft.y2}
+                              stroke="#38bdf8"
+                              strokeWidth={3 * svgUnit}
+                              strokeDasharray={`${6 * svgUnit} ${4 * svgUnit}`}
+                              strokeLinecap="round"
+                            />
+                            <circle
+                              cx={coordDraft.x1}
+                              cy={coordDraft.y1}
+                              r={6 * svgUnit}
+                              fill="#38bdf8"
+                              stroke="#ffffff"
+                              strokeWidth={1.8 * svgUnit}
+                            />
+                          </g>
+                        )}
+                        {!coordDraft && coordPick?.kind === "tap" && (
+                          <g>
+                            <circle
+                              cx={coordPick.x}
+                              cy={coordPick.y}
+                              r={14 * svgUnit}
+                              fill="rgba(16, 185, 129, 0.22)"
+                              stroke="#10b981"
+                              strokeWidth={2.6 * svgUnit}
+                            />
+                            <line
+                              x1={coordPick.x - 20 * svgUnit}
+                              y1={coordPick.y}
+                              x2={coordPick.x + 20 * svgUnit}
+                              y2={coordPick.y}
+                              stroke="#10b981"
+                              strokeWidth={1.6 * svgUnit}
+                            />
+                            <line
+                              x1={coordPick.x}
+                              y1={coordPick.y - 20 * svgUnit}
+                              x2={coordPick.x}
+                              y2={coordPick.y + 20 * svgUnit}
+                              stroke="#10b981"
+                              strokeWidth={1.6 * svgUnit}
+                            />
+                            <circle
+                              cx={coordPick.x}
+                              cy={coordPick.y}
+                              r={3.5 * svgUnit}
+                              fill="#ffffff"
+                            />
+                          </g>
+                        )}
+                        {!coordDraft && coordPick?.kind === "swipe" && (
+                          <g>
+                            <line
+                              x1={coordPick.x1}
+                              y1={coordPick.y1}
+                              x2={coordPick.x2}
+                              y2={coordPick.y2}
+                              stroke="#10b981"
+                              strokeWidth={3.4 * svgUnit}
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d={buildSwipeArrow(
+                                coordPick.x1,
+                                coordPick.y1,
+                                coordPick.x2,
+                                coordPick.y2,
+                                12 * svgUnit,
+                              )}
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth={2.8 * svgUnit}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <circle
+                              cx={coordPick.x1}
+                              cy={coordPick.y1}
+                              r={6 * svgUnit}
+                              fill="#10b981"
+                              stroke="#ffffff"
+                              strokeWidth={1.8 * svgUnit}
+                            />
+                          </g>
+                        )}
+                      </>
+                    )}
+                  </svg>
+                </div>
+              ) : (
+                <EmptyState surface="borderless" fill detail={t("devices.tools.noFrame")} />
+              )}
+            </div>
+          </div>
+
+          {/* 右侧面板：节点详情列表 或 坐标滑动代码生成器 */}
+          <div className="pl-screen-tools-panel">
+            <div
+              className={
+                mode === "elements"
+                  ? "pl-screen-tools-panel-body pl-screen-tools-panel-body--elements"
+                  : "pl-screen-tools-panel-body"
+              }
+            >
+              {mode === "coords" && data ? (
+                <div className="pl-studio-card">
+                  <div className="pl-between">
+                    <strong>{t("devices.tools.coordsPanelTitle")}</strong>
+                    <Badge tone="info">
+                      {data.width}×{data.height}
+                    </Badge>
+                  </div>
+                  {!coordPick ? (
+                    <div className="muted" style={{ fontSize: "var(--text-sm)", lineHeight: 1.6 }}>
+                      {t("devices.tools.coordsEmptyPrefix")}
+                      <strong>{t("devices.tools.coordsEmptyClick")}</strong>
+                      {t("devices.tools.coordsEmptyMid")}
+                      <strong>{t("devices.tools.coordsEmptyDrag")}</strong>
+                      {t("devices.tools.coordsEmptySuffix")}
+                    </div>
+                  ) : coordPick.kind === "tap" ? (
+                    <>
+                      <div className="mono pl-text-xs">
+                        {t("devices.tools.pixelCoords", { x: coordPick.x, y: coordPick.y })}
+                        <br />
+                        {t("devices.tools.normCoords", {
+                          nx: (coordPick.x / Math.max(1, data.width)).toFixed(3),
+                          ny: (coordPick.y / Math.max(1, data.height)).toFixed(3),
+                        })}
+                      </div>
+                      <pre
+                        className="pl-log-box mono"
+                        style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
+                      >
+                        {`await ctx.device.click(${coordPick.x}, ${coordPick.y});`}
+                      </pre>
+                      <div className="pl-row pl-gap-1-5">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            deliverCode(
+                              "coord-click",
+                              `await ctx.device.click(${coordPick.x}, ${coordPick.y});`,
+                              { toast: t("devices.tools.copiedClick") },
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-click" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyClickBtn")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "coord-ratio",
+                              `const { width, height } = await ctx.device.size();\nawait ctx.device.click(Math.round(width * ${(coordPick.x / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y / Math.max(1, data.height)).toFixed(3)}));`,
+                              { toast: t("devices.tools.copiedRatioClick") },
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-ratio" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyRatioBtn")}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mono pl-text-xs">
+                        {t("devices.tools.swipeEndpoints", {
+                          x1: coordPick.x1,
+                          y1: coordPick.y1,
+                          x2: coordPick.x2,
+                          y2: coordPick.y2,
+                        })}
+                        <br />
+                        {t("devices.tools.swipeDistance", {
+                          dist: Math.round(
+                            Math.hypot(coordPick.x2 - coordPick.x1, coordPick.y2 - coordPick.y1),
+                          ),
+                        })}
+                      </div>
+                      <pre
+                        className="pl-log-box mono"
+                        style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
+                      >
+                        {`await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`}
+                      </pre>
+                      <div className="pl-row pl-gap-1-5">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            deliverCode(
+                              "coord-swipe",
+                              `await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`,
+                              { toast: t("devices.tools.copiedSwipe") },
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-swipe" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copySwipeBtn")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "coord-swipe-ratio",
+                              `const { width, height } = await ctx.device.size();\nawait ctx.device.swipe(Math.round(width * ${(coordPick.x1 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y1 / Math.max(1, data.height)).toFixed(3)}), Math.round(width * ${(coordPick.x2 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y2 / Math.max(1, data.height)).toFixed(3)}), 0.4);`,
+                              { toast: t("devices.tools.copiedRatioSwipe") },
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-swipe-ratio" ? (
+                            <Check size={12} />
+                          ) : (
+                            <Copy size={12} />
+                          )}{" "}
+                          {t("devices.tools.copyRatioSwipeBtn")}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="pl-relative pl-shrink-0">
+                    <Search
+                      size={14}
+                      className="muted"
+                      style={{
+                        position: "absolute",
+                        left: 10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        pointerEvents: "none",
+                      }}
+                    />
+                    <Input
+                      style={{ paddingLeft: 32 }}
+                      placeholder={t("devices.tools.filterPlaceholder")}
+                      value={filterText}
+                      onChange={(e) => setFilterText(e.target.value)}
+                    />
+                  </div>
+
+                  {pickedTarget && data ? (
+                    <div className="pl-studio-card pl-shrink-0">
+                      <div className="pl-between">
+                        <strong className="pl-text-sm">
+                          {t("devices.tools.selectedNode", { index: pickedTarget.index })}
+                        </strong>
+                        <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
+                          {pickedTarget.node.source}
+                          {pickedTarget.node.score !== undefined
+                            ? ` · ${pickedTarget.node.score.toFixed(2)}`
+                            : ""}
+                        </Badge>
+                      </div>
+                      <div className="pl-text-sm">
+                        <span className="muted">{t("devices.tools.textLabel")}</span>
+                        <span className="mono">
+                          {pickedTarget.node.text || t("devices.tools.emptyText")}
+                        </span>
+                      </div>
+                      <div className="mono muted pl-text-xs">
+                        center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
+                        bounds: [{pickedTarget.node.bounds.join(", ")}]
+                      </div>
+                      {pickedTarget.node.resourceId && (
+                        <div className="mono pl-text-xs pl-break-all">
+                          resourceId: {pickedTarget.node.resourceId}
+                        </div>
+                      )}
+                      {pickedTarget.node.contentDesc && (
+                        <div className="mono pl-text-xs pl-break-all">
+                          contentDesc: {pickedTarget.node.contentDesc}
+                        </div>
+                      )}
+                      {pickedCandidates.length > 0 && (
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                            paddingTop: 4,
+                            borderTop: "1px dashed var(--border-subtle)",
+                          }}
+                        >
+                          <div className="pl-between pl-gap-1-5">
+                            <span className="pl-row muted pl-gap-1 pl-text-xs pl-font-semibold">
+                              <Sparkles size={11} /> {t("devices.tools.selectorStrategies")}
+                            </span>
+                            {activeCandidate && (
+                              <Badge tone={activeCandidate.unique ? "success" : "warn"}>
+                                {activeCandidate.unique
+                                  ? t("devices.tools.selectorUniqueHit")
+                                  : t("devices.tools.selectorMultiHit", {
+                                      count: activeCandidate.matchIndices.length,
+                                    })}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="pl-row pl-gap-1 pl-flex-wrap">
+                            {pickedCandidates.map((cand) => {
+                              const kindLabel =
+                                cand.kind === "resourceId"
+                                  ? "resourceId"
+                                  : cand.kind === "contentDesc"
+                                    ? "contentDesc"
+                                    : cand.kind === "ocr"
+                                      ? "OCR"
+                                      : "text";
+                              return (
+                                <FilterChip
+                                  key={cand.id}
+                                  active={activeCandidate?.id === cand.id}
+                                  onClick={() => setSelectedCandidateId(cand.id)}
+                                >
+                                  <span>
+                                    {kindLabel}
+                                    {cand.withRegion
+                                      ? ` + ${t("devices.tools.selectorRegionTag")}`
+                                      : ""}
+                                  </span>
+                                  <span style={{ opacity: 0.75, marginLeft: 4 }}>
+                                    {cand.unique ? "✓" : `×${cand.matchIndices.length}`}
+                                  </span>
+                                </FilterChip>
+                              );
+                            })}
+                          </div>
+                          {activeCandidate && (
+                            <code
+                              className="mono"
+                              style={{
+                                fontSize: "var(--text-2xs)",
+                                padding: "4px 6px",
+                                borderRadius: 6,
+                                background: "var(--bg-sunken)",
+                                border: "1px solid var(--border-subtle)",
+                                overflowX: "auto",
+                                whiteSpace: "nowrap",
+                                display: "block",
+                              }}
+                            >
+                              {formatSelectorSnippet(activeCandidate.matcher, "click")}
+                            </code>
+                          )}
+                        </div>
+                      )}
+                      <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            deliverCode(
+                              "click",
+                              activeCandidate
+                                ? formatSelectorSnippet(activeCandidate.matcher, "click")
+                                : buildMatcherSnippet(
+                                    pickedTarget.node,
+                                    data.width,
+                                    data.height,
+                                    "click",
+                                  ),
+                              {
+                                label:
+                                  pickedTarget.node.text ||
+                                  pickedTarget.node.contentDesc ||
+                                  pickedTarget.node.resourceId,
+                              },
+                            )
+                          }
+                        >
+                          {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyClick")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "waitAndClick",
+                              activeCandidate
+                                ? formatSelectorSnippet(activeCandidate.matcher, "waitAndClick")
+                                : buildMatcherSnippet(
+                                    pickedTarget.node,
+                                    data.width,
+                                    data.height,
+                                    "click",
+                                  ).replace("ctx.screen.click(", "ctx.screen.waitAndClick("),
+                              {
+                                label:
+                                  pickedTarget.node.text ||
+                                  pickedTarget.node.contentDesc ||
+                                  pickedTarget.node.resourceId,
+                              },
+                            )
+                          }
+                        >
+                          {copiedKey === "waitAndClick" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyWaitAndClick")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "find",
+                              activeCandidate
+                                ? formatSelectorSnippet(activeCandidate.matcher, "find")
+                                : buildMatcherSnippet(
+                                    pickedTarget.node,
+                                    data.width,
+                                    data.height,
+                                    "find",
+                                  ),
+                              {
+                                label:
+                                  pickedTarget.node.text ||
+                                  pickedTarget.node.contentDesc ||
+                                  pickedTarget.node.resourceId,
+                              },
+                            )
+                          }
+                        >
+                          {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyFind")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "xy",
+                              `await ctx.device.click(${pickedTarget.node.center.x}, ${pickedTarget.node.center.y});`,
+                            )
+                          }
+                        >
+                          {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyXY")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            handleCutTemplateFromBounds(
+                              pickedTarget.node.bounds,
+                              pickedTarget.node.text ||
+                                pickedTarget.node.contentDesc ||
+                                pickedTarget.node.resourceId?.split("/").pop(),
+                            )
+                          }
+                        >
+                          <Crop size={12} /> {t("devices.tools.cutTemplateFromSelection")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pl-studio-card muted pl-text-sm pl-shrink-0">
+                      {t("devices.tools.pickHint")}
+                    </div>
+                  )}
+
+                  <div className="pl-inspect-node-list">
+                    {filteredNodes.slice(0, 120).map(({ node, index }) => {
+                      const key = `node-${index}`;
+                      const isSelected =
+                        pickedTarget?.kind === "node" && pickedTarget.index === index;
+                      return (
+                        <button
+                          key={`${key}-${node.text}`}
+                          type="button"
+                          className="pl-inspect-node-row"
+                          data-selected={isSelected || undefined}
+                          onClick={() => setPickedTarget({ kind: "node", index, node })}
+                          onMouseEnter={() => setHoveredKey(key)}
+                          onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                        >
+                          <span className="truncate">
+                            {node.text ||
+                              node.contentDesc ||
+                              node.resourceId ||
+                              t("devices.tools.noTextNode")}
+                          </span>
+                          <span className="muted mono tabular pl-text-2xs pl-shrink-0">
+                            ({node.center.x},{node.center.y})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* 模板切图与脚本资产模式（暗色工作室画布 + 缩放/拖拽/8手柄/放大镜 + 结构化右侧栏 + 吸底操作栏） */
+        <div className="pl-screen-tools-grid pl-screen-tools-grid--crop">
+          <div ref={stageRef} className="pl-screen-tools-stage">
+            <div className="pl-screen-tools-stage-bar">
+              <span className="muted">{t("devices.tools.cropGuidePro")}</span>
+              <div className="pl-row pl-gap-1-5">
+                {matchResult && (
+                  <>
+                    <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
+                      {matchResult.source === "live"
+                        ? t("devices.template.matchBadgeLive", {
+                            count: matchResult.hits.length,
+                            ms: matchResult.elapsedMs,
+                          })
+                        : t("devices.template.matchBadgeSnapshot", {
+                            count: matchResult.hits.length,
+                            ms: matchResult.elapsedMs,
+                          })}
+                    </Badge>
+                    <Button size="sm" variant="ghost" onClick={() => setMatchResult(null)}>
+                      {isLiveMatchFrame
+                        ? t("devices.template.backToCropFrame")
+                        : t("devices.template.clearOverlay")}
+                    </Button>
+                  </>
+                )}
+                {zoomControls}
+              </div>
+            </div>
+
+            <div className="pl-screen-tools-stage-viewport">
+              {loading ? (
+                <EmptyState surface="borderless" fill detail={t("devices.tools.loadingCrop")} />
+              ) : imgEl ? (
+                <div ref={mediaWrapRef} className="pl-screen-tools-media-wrap">
+                  <canvas
+                    ref={stageCanvasRef}
+                    className="pl-screen-tools-media pl-screen-tools-media--crop"
+                    data-live-match-frame={isLiveMatchFrame ? "true" : undefined}
+                    style={{ ...zoomedMediaStyle, cursor: cropCursor }}
+                    onPointerDown={(e) => {
+                      if (e.pointerType === "mouse" && e.button !== 0) return;
+                      e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      const pt = mapPointer(e);
+                      const hit = hitTestSelection(pt, normalizedSelection, pt.hitRadius);
+                      setMatchResult(null);
+                      setDragging(true);
+                      if (hit === "move" && normalizedSelection) {
+                        dragOpRef.current = {
+                          kind: "move",
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: normalizedSelection,
+                        };
+                        setCropCursor("grabbing");
+                      } else if (hit && hit !== "move" && normalizedSelection) {
+                        dragOpRef.current = {
+                          kind: "resize",
+                          handle: hit,
+                          orig: normalizedSelection,
+                        };
+                        setCropCursor(cursorForCropHit(hit));
+                      } else {
+                        dragOpRef.current = { kind: "new", startX: pt.x, startY: pt.y };
+                        setCropCursor("crosshair");
+                        setSelection({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+                      }
+                      setLoupeState({
+                        x: Math.round(pt.x),
+                        y: Math.round(pt.y),
+                        side: computeLoupeSide(e.clientX, e.clientY),
+                      });
+                    }}
+                    onPointerMove={(e) => {
+                      const pt = mapPointer(e);
+                      const op = dragOpRef.current;
+                      if (!dragging || !op) {
+                        const hit = hitTestSelection(pt, normalizedSelection, pt.hitRadius);
+                        setCropCursor(cursorForCropHit(hit));
+                        return;
+                      }
+                      setLoupeState({
+                        x: Math.round(pt.x),
+                        y: Math.round(pt.y),
+                        side: computeLoupeSide(e.clientX, e.clientY),
+                      });
+                      if (op.kind === "new") {
+                        setSelection({
+                          x1: op.startX,
+                          y1: op.startY,
+                          x2: pt.x,
+                          y2: pt.y,
+                        });
+                      } else if (op.kind === "move") {
+                        const dx = pt.x - op.startX;
+                        const dy = pt.y - op.startY;
+                        const nx = clamp(op.orig.x + dx, 0, naturalSize.width - op.orig.w);
+                        const ny = clamp(op.orig.y + dy, 0, naturalSize.height - op.orig.h);
+                        setSelection({
+                          x1: nx,
+                          y1: ny,
+                          x2: nx + op.orig.w,
+                          y2: ny + op.orig.h,
+                        });
+                      } else {
+                        setSelection(
+                          computeResizedSelection(
+                            op.orig,
+                            op.handle,
+                            pt,
+                            naturalSize.width,
+                            naturalSize.height,
+                          ),
+                        );
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      setDragging(false);
+                      dragOpRef.current = null;
+                      setLoupeState(null);
+                      const pt = mapPointer(e);
+                      setCropCursor(
+                        cursorForCropHit(hitTestSelection(pt, normalizedSelection, pt.hitRadius)),
+                      );
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        try {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      setDragging(false);
+                      dragOpRef.current = null;
+                      setLoupeState(null);
+                      setCropCursor("crosshair");
+                    }}
+                  />
+                  {matchResult && matchResult.hits.length > 0 && (
+                    <svg
+                      className="pl-studio-match-overlay"
+                      viewBox={`0 0 ${matchResult.width} ${matchResult.height}`}
+                      aria-hidden="true"
+                    >
+                      {matchResult.hits.map((hit, idx) => {
+                        const [l, top, r, b] = hit.bounds;
+                        const w = Math.max(4, r - l);
+                        const h = Math.max(4, b - top);
+                        const unit = Math.max(1, matchResult.width / 360);
+                        const labelText = `#${idx + 1} ${(hit.score * 100).toFixed(1)}%`;
+                        const badgeH = 16 * unit;
+                        const badgeW = Math.max(54 * unit, labelText.length * 7.2 * unit);
+                        const badgeY =
+                          top > badgeH + 4 * unit ? top - badgeH - 2 * unit : b + 2 * unit;
+                        return (
+                          <g key={`${l}-${top}-${r}-${b}-${hit.score.toFixed(4)}`}>
                             <rect
-                              key={`${key}-${l}-${top}`}
                               x={l}
                               y={top}
                               width={w}
                               height={h}
-                              fill={
-                                isSelected
-                                  ? "rgba(16, 185, 129, 0.24)"
-                                  : isSelectorHit
-                                    ? "rgba(245, 158, 11, 0.22)"
-                                    : isHovered
-                                      ? "rgba(59, 130, 246, 0.18)"
-                                      : "transparent"
-                              }
-                              stroke={stroke}
-                              strokeWidth={isSelected ? 5 : isSelectorHit ? 4 : isHovered ? 3.5 : 2}
-                              strokeDasharray={isSelectorHit ? "8 5" : undefined}
-                              style={{ cursor: "pointer" }}
-                              role="button"
-                              tabIndex={0}
-                              onMouseEnter={() => setHoveredKey(key)}
-                              onMouseLeave={() =>
-                                setHoveredKey((cur) => (cur === key ? null : cur))
-                              }
-                              onClick={() => setPickedTarget({ kind: "node", index, node })}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setPickedTarget({ kind: "node", index, node });
-                                }
-                              }}
+                              fill="rgba(16, 185, 129, 0.18)"
+                              stroke="#10b981"
+                              strokeWidth={2.4 * unit}
+                              strokeDasharray={`${5 * unit} ${3 * unit}`}
                             />
-                          );
-                        })}
-
-                      {mode === "coords" && (
-                        <>
-                          {coordDraft && (
-                            <g>
-                              <line
-                                x1={coordDraft.x1}
-                                y1={coordDraft.y1}
-                                x2={coordDraft.x2}
-                                y2={coordDraft.y2}
-                                stroke="#38bdf8"
-                                strokeWidth={3 * svgUnit}
-                                strokeDasharray={`${6 * svgUnit} ${4 * svgUnit}`}
-                                strokeLinecap="round"
-                              />
-                              <circle
-                                cx={coordDraft.x1}
-                                cy={coordDraft.y1}
-                                r={6 * svgUnit}
-                                fill="#38bdf8"
-                                stroke="#ffffff"
-                                strokeWidth={1.8 * svgUnit}
-                              />
-                            </g>
-                          )}
-                          {!coordDraft && coordPick?.kind === "tap" && (
-                            <g>
-                              <circle
-                                cx={coordPick.x}
-                                cy={coordPick.y}
-                                r={14 * svgUnit}
-                                fill="rgba(16, 185, 129, 0.22)"
-                                stroke="#10b981"
-                                strokeWidth={2.6 * svgUnit}
-                              />
-                              <line
-                                x1={coordPick.x - 20 * svgUnit}
-                                y1={coordPick.y}
-                                x2={coordPick.x + 20 * svgUnit}
-                                y2={coordPick.y}
-                                stroke="#10b981"
-                                strokeWidth={1.6 * svgUnit}
-                              />
-                              <line
-                                x1={coordPick.x}
-                                y1={coordPick.y - 20 * svgUnit}
-                                x2={coordPick.x}
-                                y2={coordPick.y + 20 * svgUnit}
-                                stroke="#10b981"
-                                strokeWidth={1.6 * svgUnit}
-                              />
-                              <circle
-                                cx={coordPick.x}
-                                cy={coordPick.y}
-                                r={3.5 * svgUnit}
-                                fill="#ffffff"
-                              />
-                            </g>
-                          )}
-                          {!coordDraft && coordPick?.kind === "swipe" && (
-                            <g>
-                              <line
-                                x1={coordPick.x1}
-                                y1={coordPick.y1}
-                                x2={coordPick.x2}
-                                y2={coordPick.y2}
-                                stroke="#10b981"
-                                strokeWidth={3.4 * svgUnit}
-                                strokeLinecap="round"
-                              />
-                              <path
-                                d={buildSwipeArrow(
-                                  coordPick.x1,
-                                  coordPick.y1,
-                                  coordPick.x2,
-                                  coordPick.y2,
-                                  12 * svgUnit,
-                                )}
-                                fill="none"
-                                stroke="#ffffff"
-                                strokeWidth={2.8 * svgUnit}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                              <circle
-                                cx={coordPick.x1}
-                                cy={coordPick.y1}
-                                r={6 * svgUnit}
-                                fill="#10b981"
-                                stroke="#ffffff"
-                                strokeWidth={1.8 * svgUnit}
-                              />
-                            </g>
-                          )}
-                        </>
-                      )}
+                            <circle
+                              cx={hit.center.x}
+                              cy={hit.center.y}
+                              r={3.5 * unit}
+                              fill="#10b981"
+                              stroke="#ffffff"
+                              strokeWidth={1.2 * unit}
+                            />
+                            <rect
+                              x={l}
+                              y={badgeY}
+                              width={badgeW}
+                              height={badgeH}
+                              rx={3 * unit}
+                              fill="rgba(15, 23, 42, 0.88)"
+                              stroke="#10b981"
+                              strokeWidth={1 * unit}
+                            />
+                            <text
+                              x={l + 5 * unit}
+                              y={badgeY + badgeH * 0.72}
+                              fill="#34d399"
+                              fontSize={10 * unit}
+                              fontWeight={700}
+                              fontFamily="monospace"
+                            >
+                              {labelText}
+                            </text>
+                          </g>
+                        );
+                      })}
                     </svg>
-                  </div>
-                ) : (
-                  <div className="pl-screen-tools-stage-empty">{t("devices.tools.noFrame")}</div>
-                )}
-              </div>
+                  )}
+                </div>
+              ) : (
+                <EmptyState surface="borderless" fill detail={t("devices.tools.noCropFrame")} />
+              )}
             </div>
 
-            {/* 右侧面板：节点详情列表 或 坐标滑动代码生成器 */}
-            <div className="pl-screen-tools-panel">
-              <div
-                className={
-                  mode === "elements"
-                    ? "pl-screen-tools-panel-body pl-screen-tools-panel-body--elements"
-                    : "pl-screen-tools-panel-body"
-                }
-              >
-                {mode === "coords" && data ? (
-                  <div className="pl-studio-card">
-                    <div className="pl-between">
-                      <strong>{t("devices.tools.coordsPanelTitle")}</strong>
-                      <Badge tone="info">
-                        {data.width}×{data.height}
+            {/* 实时 4× 像素放大镜 */}
+            {dragging && loupeState && imgEl && (
+              <div className="pl-screen-tools-loupe" data-side={loupeState.side}>
+                <div className="pl-screen-tools-loupe-view">
+                  <canvas ref={loupeCanvasRef} className="pl-screen-tools-loupe-canvas" />
+                  <div className="pl-screen-tools-loupe-crosshair" aria-hidden="true" />
+                </div>
+                <div className="pl-screen-tools-loupe-coords mono tabular">
+                  ({loupeState.x}, {loupeState.y})
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="pl-screen-tools-panel">
+            <div className="pl-screen-tools-panel-body">
+              {/* 区块 1：裁剪结果预览 + 前景透明 Mask */}
+              <div className="pl-studio-card">
+                <div className="pl-between">
+                  <strong className="pl-text-sm">{t("devices.tools.cropPreviewTitle")}</strong>
+                  <div className="pl-row pl-gap-1-5">
+                    {normalizedSelection && (
+                      <Badge tone="amber">
+                        <span className="mono tabular">
+                          {normalizedSelection.w}×{normalizedSelection.h}px
+                        </span>
                       </Badge>
-                    </div>
-                    {!coordPick ? (
-                      <div
-                        className="muted"
-                        style={{ fontSize: "var(--text-sm)", lineHeight: 1.6 }}
+                    )}
+                    {normalizedSelection && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setSelection(null);
+                          setMatchResult(null);
+                        }}
                       >
-                        {t("devices.tools.coordsEmptyPrefix")}
-                        <strong>{t("devices.tools.coordsEmptyClick")}</strong>
-                        {t("devices.tools.coordsEmptyMid")}
-                        <strong>{t("devices.tools.coordsEmptyDrag")}</strong>
-                        {t("devices.tools.coordsEmptySuffix")}
-                      </div>
-                    ) : coordPick.kind === "tap" ? (
-                      <>
-                        <div className="mono pl-text-xs">
-                          {t("devices.tools.pixelCoords", { x: coordPick.x, y: coordPick.y })}
-                          <br />
-                          {t("devices.tools.normCoords", {
-                            nx: (coordPick.x / Math.max(1, data.width)).toFixed(3),
-                            ny: (coordPick.y / Math.max(1, data.height)).toFixed(3),
-                          })}
-                        </div>
-                        <pre
-                          className="pl-log-box mono"
-                          style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
-                        >
-                          {`await ctx.device.click(${coordPick.x}, ${coordPick.y});`}
-                        </pre>
-                        <div className="pl-row pl-gap-1-5">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              deliverCode(
-                                "coord-click",
-                                `await ctx.device.click(${coordPick.x}, ${coordPick.y});`,
-                                { toast: t("devices.tools.copiedClick") },
-                              )
-                            }
-                          >
-                            {copiedKey === "coord-click" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyClickBtn")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              deliverCode(
-                                "coord-ratio",
-                                `const { width, height } = await ctx.device.size();\nawait ctx.device.click(Math.round(width * ${(coordPick.x / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y / Math.max(1, data.height)).toFixed(3)}));`,
-                                { toast: t("devices.tools.copiedRatioClick") },
-                              )
-                            }
-                          >
-                            {copiedKey === "coord-ratio" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyRatioBtn")}
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="mono pl-text-xs">
-                          {t("devices.tools.swipeEndpoints", {
-                            x1: coordPick.x1,
-                            y1: coordPick.y1,
-                            x2: coordPick.x2,
-                            y2: coordPick.y2,
-                          })}
-                          <br />
-                          {t("devices.tools.swipeDistance", {
-                            dist: Math.round(
-                              Math.hypot(coordPick.x2 - coordPick.x1, coordPick.y2 - coordPick.y1),
-                            ),
-                          })}
-                        </div>
-                        <pre
-                          className="pl-log-box mono"
-                          style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
-                        >
-                          {`await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`}
-                        </pre>
-                        <div className="pl-row pl-gap-1-5">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              deliverCode(
-                                "coord-swipe",
-                                `await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`,
-                                { toast: t("devices.tools.copiedSwipe") },
-                              )
-                            }
-                          >
-                            {copiedKey === "coord-swipe" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copySwipeBtn")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              deliverCode(
-                                "coord-swipe-ratio",
-                                `const { width, height } = await ctx.device.size();\nawait ctx.device.swipe(Math.round(width * ${(coordPick.x1 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y1 / Math.max(1, data.height)).toFixed(3)}), Math.round(width * ${(coordPick.x2 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y2 / Math.max(1, data.height)).toFixed(3)}), 0.4);`,
-                                { toast: t("devices.tools.copiedRatioSwipe") },
-                              )
-                            }
-                          >
-                            {copiedKey === "coord-swipe-ratio" ? (
-                              <Check size={12} />
-                            ) : (
-                              <Copy size={12} />
-                            )}{" "}
-                            {t("devices.tools.copyRatioSwipeBtn")}
-                          </Button>
-                        </div>
-                      </>
+                        {t("devices.template.reselect")}
+                      </Button>
                     )}
                   </div>
-                ) : (
-                  <>
-                    <div className="pl-relative pl-shrink-0">
-                      <Search
-                        size={14}
-                        className="muted"
-                        style={{
-                          position: "absolute",
-                          left: 10,
-                          top: "50%",
-                          transform: "translateY(-50%)",
-                          pointerEvents: "none",
-                        }}
-                      />
-                      <Input
-                        style={{ paddingLeft: 32 }}
-                        placeholder={t("devices.tools.filterPlaceholder")}
-                        value={filterText}
-                        onChange={(e) => setFilterText(e.target.value)}
-                      />
-                    </div>
+                </div>
+                <div className="pl-studio-preview-box">
+                  {normalizedSelection ? (
+                    <canvas
+                      ref={previewCanvasRef}
+                      style={{
+                        maxWidth: "100%",
+                        maxHeight: 120,
+                        imageRendering: "pixelated",
+                        transform:
+                          normalizedSelection.w < 56 && normalizedSelection.h < 56
+                            ? "scale(1.6)"
+                            : undefined,
+                      }}
+                    />
+                  ) : (
+                    <span className="muted pl-text-xs">{t("devices.tools.cropEmptyHint")}</span>
+                  )}
+                </div>
 
-                    {pickedTarget && data ? (
-                      <div className="pl-studio-card pl-shrink-0">
-                        <div className="pl-between">
-                          <strong className="pl-text-sm">
-                            {t("devices.tools.selectedNode", { index: pickedTarget.index })}
-                          </strong>
-                          <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
-                            {pickedTarget.node.source}
-                            {pickedTarget.node.score !== undefined
-                              ? ` · ${pickedTarget.node.score.toFixed(2)}`
-                              : ""}
-                          </Badge>
-                        </div>
-                        <div className="pl-text-sm">
-                          <span className="muted">{t("devices.tools.textLabel")}</span>
-                          <span className="mono">
-                            {pickedTarget.node.text || t("devices.tools.emptyText")}
-                          </span>
-                        </div>
-                        <div className="mono muted pl-text-xs">
-                          center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
-                          bounds: [{pickedTarget.node.bounds.join(", ")}]
-                        </div>
-                        {pickedTarget.node.resourceId && (
-                          <div className="mono pl-text-xs pl-break-all">
-                            resourceId: {pickedTarget.node.resourceId}
-                          </div>
-                        )}
-                        {pickedTarget.node.contentDesc && (
-                          <div className="mono pl-text-xs pl-break-all">
-                            contentDesc: {pickedTarget.node.contentDesc}
-                          </div>
-                        )}
-                        {pickedCandidates.length > 0 && (
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 6,
-                              paddingTop: 4,
-                              borderTop: "1px dashed var(--border-subtle)",
-                            }}
-                          >
-                            <div className="pl-between pl-gap-1-5">
-                              <span className="pl-row muted pl-gap-1 pl-text-xs pl-font-semibold">
-                                <Sparkles size={11} /> {t("devices.tools.selectorStrategies")}
+                <div className="pl-studio-toggle-row">
+                  <div className="pl-studio-toggle-info">
+                    <span className="pl-studio-toggle-title">
+                      <Sparkles size={13} style={{ color: "var(--accent-primary)" }} />
+                      {t("devices.tools.maskTitle")}
+                    </span>
+                    <span className="pl-studio-toggle-sub">{t("devices.tools.maskSubtitle")}</span>
+                  </div>
+                  <ToggleSwitch
+                    checked={maskEnabled}
+                    ariaLabel={t("devices.tools.maskTitle")}
+                    onChange={(next) => {
+                      setMaskEnabled(next);
+                      if (next && matchMode === "auto") {
+                        setMatchMode("mask");
+                      } else if (!next && matchMode === "mask") {
+                        setMatchMode("auto");
+                      }
+                    }}
+                  />
+                </div>
+
+                {maskEnabled && (
+                  <div className="pl-studio-subpanel">
+                    <SegmentedControl<"bright" | "dark">
+                      compact
+                      value={maskPolarity}
+                      onChange={setMaskPolarity}
+                      ariaLabel={t("devices.tools.maskTitle")}
+                      options={[
+                        { value: "bright", label: t("devices.tools.maskBright") },
+                        { value: "dark", label: t("devices.tools.maskDark") },
+                      ]}
+                    />
+                    <label className="pl-field pl-gap-1">
+                      <div className="pl-between">
+                        <span className="pl-label">{t("devices.tools.maskThreshold")}</span>
+                        <span className="mono tabular pl-text-xs pl-font-semibold">
+                          {maskThreshold}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        className="pl-range"
+                        min={100}
+                        max={248}
+                        value={maskThreshold}
+                        onChange={(e) => setMaskThreshold(Number(e.target.value))}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* 区块 2：保存与匹配配置 */}
+              <div className="pl-studio-card">
+                <strong className="pl-text-sm">{t("devices.tools.sectionMatching")}</strong>
+
+                <label className="pl-field">
+                  <span className="pl-label">{t("devices.template.targetScript")}</span>
+                  <Select
+                    value={selectedScriptId}
+                    disabled={deviceScripts.length === 0}
+                    onChange={(e) => setSelectedScriptId(e.target.value)}
+                  >
+                    {deviceScripts.length === 0 ? (
+                      <option value="">{t("devices.tools.noDeviceScripts")}</option>
+                    ) : (
+                      deviceScripts.map((s) => (
+                        <option key={s.scriptId} value={s.scriptId}>
+                          {s.name} ({s.scriptId})
+                        </option>
+                      ))
+                    )}
+                  </Select>
+                  {deviceScripts.length === 0 && (
+                    <span className="pl-help-text">{t("devices.tools.noDeviceScriptsHint")}</span>
+                  )}
+                </label>
+
+                <label className="pl-field">
+                  <span className="pl-label">{t("devices.tools.assetPathLabel")}</span>
+                  <div className="pl-input-prefix-group">
+                    <span className="pl-input-prefix">assets/</span>
+                    <Input
+                      mono
+                      value={displayFilename}
+                      onChange={(e) => setAssetName(e.target.value)}
+                      placeholder={t("devices.template.filenamePlaceholder")}
+                      aria-label={t("devices.template.filenameAria")}
+                    />
+                  </div>
+                </label>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(0, 1fr) auto",
+                    gap: 10,
+                    alignItems: "end",
+                  }}
+                >
+                  <label className="pl-field">
+                    <span className="pl-label">{t("devices.template.modeTitle")}</span>
+                    <Select
+                      value={matchMode}
+                      onChange={(e) =>
+                        setMatchMode(e.target.value as "auto" | "pixel" | "edge" | "mask")
+                      }
+                      title={t("devices.template.modeTitle")}
+                    >
+                      <option value="auto">{t("devices.template.modeAuto")}</option>
+                      <option value="pixel">{t("devices.template.modePixel")}</option>
+                      <option value="edge">{t("devices.template.modeEdge")}</option>
+                      <option value="mask">{t("devices.template.modeMask")}</option>
+                    </Select>
+                  </label>
+
+                  <div
+                    className="pl-row"
+                    style={{
+                      gap: 7,
+                      height: 30,
+                      padding: "0 2px",
+                      flexWrap: "nowrap",
+                    }}
+                  >
+                    <span className="pl-label pl-nowrap">{t("devices.template.useRoi")}</span>
+                    <ToggleSwitch
+                      checked={useRoi}
+                      ariaLabel={t("devices.template.useRoi")}
+                      onChange={setUseRoi}
+                    />
+                  </div>
+                </div>
+
+                <label className="pl-field pl-gap-1-5">
+                  <div className="pl-between">
+                    <span className="pl-label">{t("devices.template.threshold")}</span>
+                    <span className="mono tabular pl-text-sm pl-font-bold pl-text-accent">
+                      {threshold.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    className="pl-range"
+                    min={0.5}
+                    max={0.98}
+                    step={0.01}
+                    value={threshold}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+
+              {/* 区块 3：找图代码预览（有选区时展开） */}
+              {normalizedSelection && (
+                <div className="pl-studio-card">
+                  <div className="pl-between">
+                    <strong className="pl-text-sm">{t("devices.tools.codeSnippetTitle")}</strong>
+                    <span className="muted mono pl-text-2xs">{normalizedAssetPath}</span>
+                  </div>
+                  <pre
+                    className="pl-log-box mono"
+                    style={{
+                      margin: 0,
+                      whiteSpace: "pre-wrap",
+                      fontSize: "var(--text-2xs)",
+                      maxHeight: 116,
+                    }}
+                  >
+                    {cropCodeSnippet}
+                  </pre>
+                </div>
+              )}
+
+              {/* 区块 4：已有脚本图片资产列表 */}
+              {selectedScriptId && (
+                <div className="pl-studio-card">
+                  <div className="pl-between pl-gap-1-5">
+                    <strong className="pl-text-sm">
+                      {t("devices.template.assetsHeader", { count: assets.length })}
+                    </strong>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={loadingAssets}
+                      onClick={() => {
+                        setAssetNonce((n) => n + 1);
+                        void refreshAssets(selectedScriptId);
+                      }}
+                    >
+                      <RefreshCw size={11} />
+                    </Button>
+                  </div>
+                  {assets.length === 0 ? (
+                    <div className="muted pl-text-xs">{t("devices.template.noAssets")}</div>
+                  ) : (
+                    <div className="pl-template-asset-grid pl-studio-asset-grid">
+                      {assets.map((asset) => {
+                        const isImage = /\.(?:png|jpe?g|webp)$/i.test(asset.path);
+                        const imgUrl = `${api.getScriptAssetUrl(selectedScriptId, asset.path)}&v=${assetNonce}`;
+                        return (
+                          <div key={asset.path} className="pl-template-asset-item">
+                            {isImage ? (
+                              <AssetThumbPreview
+                                className="pl-template-asset-thumb"
+                                src={imgUrl}
+                                alt={asset.path}
+                                label={asset.path}
+                                sizeText={formatBytes(asset.sizeBytes)}
+                              />
+                            ) : (
+                              <div
+                                className="pl-template-asset-thumb"
+                                style={{ cursor: "default" }}
+                              >
+                                <ImageIcon size={14} className="muted" />
+                              </div>
+                            )}
+                            <div className="pl-template-asset-meta">
+                              <span className="pl-template-asset-name mono" title={asset.path}>
+                                {asset.path}
                               </span>
-                              {activeCandidate && (
-                                <Badge tone={activeCandidate.unique ? "success" : "warn"}>
-                                  {activeCandidate.unique
-                                    ? t("devices.tools.selectorUniqueHit")
-                                    : t("devices.tools.selectorMultiHit", {
-                                        count: activeCandidate.matchIndices.length,
-                                      })}
-                                </Badge>
+                              <span className="pl-template-asset-size muted">
+                                {formatBytes(asset.sizeBytes)}
+                              </span>
+                            </div>
+                            <div className="pl-template-asset-actions">
+                              {isImage && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  iconOnly
+                                  title={t("devices.template.testAssetTitle")}
+                                  aria-label={t("devices.template.testAssetAria", {
+                                    path: asset.path,
+                                  })}
+                                  disabled={testing}
+                                  onClick={() => void handleTestAsset(asset.path)}
+                                >
+                                  <CheckCircle2 size={13} />
+                                </Button>
                               )}
-                            </div>
-                            <div className="pl-row pl-gap-1 pl-flex-wrap">
-                              {pickedCandidates.map((cand) => {
-                                const kindLabel =
-                                  cand.kind === "resourceId"
-                                    ? "resourceId"
-                                    : cand.kind === "contentDesc"
-                                      ? "contentDesc"
-                                      : cand.kind === "ocr"
-                                        ? "OCR"
-                                        : "text";
-                                return (
-                                  <FilterChip
-                                    key={cand.id}
-                                    active={activeCandidate?.id === cand.id}
-                                    onClick={() => setSelectedCandidateId(cand.id)}
-                                  >
-                                    <span>
-                                      {kindLabel}
-                                      {cand.withRegion
-                                        ? ` + ${t("devices.tools.selectorRegionTag")}`
-                                        : ""}
-                                    </span>
-                                    <span style={{ opacity: 0.75, marginLeft: 4 }}>
-                                      {cand.unique ? "✓" : `×${cand.matchIndices.length}`}
-                                    </span>
-                                  </FilterChip>
-                                );
-                              })}
-                            </div>
-                            {activeCandidate && (
-                              <code
-                                className="mono"
-                                style={{
-                                  fontSize: "var(--text-2xs)",
-                                  padding: "4px 6px",
-                                  borderRadius: 6,
-                                  background: "var(--bg-sunken)",
-                                  border: "1px solid var(--border-subtle)",
-                                  overflowX: "auto",
-                                  whiteSpace: "nowrap",
-                                  display: "block",
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                iconOnly
+                                title={t("devices.template.copyCodeTitle")}
+                                aria-label={t("devices.template.copyCodeAria", {
+                                  path: asset.path,
+                                })}
+                                onClick={() => {
+                                  const code = buildTemplateSnippet(asset.path);
+                                  deliverCode(`asset-${asset.path}`, code, {
+                                    label: asset.path,
+                                    toast: t("devices.template.copiedCodeToast", {
+                                      path: asset.path,
+                                    }),
+                                  });
                                 }}
                               >
-                                {formatSelectorSnippet(activeCandidate.matcher, "click")}
-                              </code>
-                            )}
+                                {copiedKey === `asset-${asset.path}` ? (
+                                  <Check size={13} />
+                                ) : (
+                                  <Copy size={13} />
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                iconOnly
+                                title={t("devices.template.deleteAssetTitle")}
+                                aria-label={t("devices.template.deleteAssetAria", {
+                                  path: asset.path,
+                                })}
+                                onClick={() => void handleDeleteAsset(asset.path)}
+                              >
+                                <Trash2 size={13} />
+                              </Button>
+                            </div>
                           </div>
-                        )}
-                        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              deliverCode(
-                                "click",
-                                activeCandidate
-                                  ? formatSelectorSnippet(activeCandidate.matcher, "click")
-                                  : buildMatcherSnippet(
-                                      pickedTarget.node,
-                                      data.width,
-                                      data.height,
-                                      "click",
-                                    ),
-                                {
-                                  label:
-                                    pickedTarget.node.text ||
-                                    pickedTarget.node.contentDesc ||
-                                    pickedTarget.node.resourceId,
-                                },
-                              )
-                            }
-                          >
-                            {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyClick")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              deliverCode(
-                                "waitAndClick",
-                                activeCandidate
-                                  ? formatSelectorSnippet(activeCandidate.matcher, "waitAndClick")
-                                  : buildMatcherSnippet(
-                                      pickedTarget.node,
-                                      data.width,
-                                      data.height,
-                                      "click",
-                                    ).replace("ctx.screen.click(", "ctx.screen.waitAndClick("),
-                                {
-                                  label:
-                                    pickedTarget.node.text ||
-                                    pickedTarget.node.contentDesc ||
-                                    pickedTarget.node.resourceId,
-                                },
-                              )
-                            }
-                          >
-                            {copiedKey === "waitAndClick" ? (
-                              <Check size={12} />
-                            ) : (
-                              <Copy size={12} />
-                            )}{" "}
-                            {t("devices.tools.copyWaitAndClick")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              deliverCode(
-                                "find",
-                                activeCandidate
-                                  ? formatSelectorSnippet(activeCandidate.matcher, "find")
-                                  : buildMatcherSnippet(
-                                      pickedTarget.node,
-                                      data.width,
-                                      data.height,
-                                      "find",
-                                    ),
-                                {
-                                  label:
-                                    pickedTarget.node.text ||
-                                    pickedTarget.node.contentDesc ||
-                                    pickedTarget.node.resourceId,
-                                },
-                              )
-                            }
-                          >
-                            {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyFind")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              deliverCode(
-                                "xy",
-                                `await ctx.device.click(${pickedTarget.node.center.x}, ${pickedTarget.node.center.y});`,
-                              )
-                            }
-                          >
-                            {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyXY")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              handleCutTemplateFromBounds(
-                                pickedTarget.node.bounds,
-                                pickedTarget.node.text ||
-                                  pickedTarget.node.contentDesc ||
-                                  pickedTarget.node.resourceId?.split("/").pop(),
-                              )
-                            }
-                          >
-                            <Crop size={12} /> {t("devices.tools.cutTemplateFromSelection")}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="pl-studio-card muted pl-text-sm pl-shrink-0">
-                        {t("devices.tools.pickHint")}
-                      </div>
-                    )}
-
-                    <div className="pl-inspect-node-list">
-                      {filteredNodes.slice(0, 120).map(({ node, index }) => {
-                        const key = `node-${index}`;
-                        const isSelected =
-                          pickedTarget?.kind === "node" && pickedTarget.index === index;
-                        return (
-                          <button
-                            key={`${key}-${node.text}`}
-                            type="button"
-                            className="pl-inspect-node-row"
-                            data-selected={isSelected || undefined}
-                            onClick={() => setPickedTarget({ kind: "node", index, node })}
-                            onMouseEnter={() => setHoveredKey(key)}
-                            onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
-                          >
-                            <span className="truncate">
-                              {node.text ||
-                                node.contentDesc ||
-                                node.resourceId ||
-                                t("devices.tools.noTextNode")}
-                            </span>
-                            <span className="muted mono tabular pl-text-2xs pl-shrink-0">
-                              ({node.center.x},{node.center.y})
-                            </span>
-                          </button>
                         );
                       })}
                     </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* 模板切图与脚本资产模式（暗色工作室画布 + 缩放/拖拽/8手柄/放大镜 + 结构化右侧栏 + 吸底操作栏） */
-          <div className="pl-screen-tools-grid pl-screen-tools-grid--crop">
-            <div ref={stageRef} className="pl-screen-tools-stage">
-              <div className="pl-screen-tools-stage-bar">
-                <span className="muted">{t("devices.tools.cropGuidePro")}</span>
-                <div className="pl-row pl-gap-1-5">
-                  {matchResult && (
-                    <>
-                      <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
-                        {matchResult.source === "live"
-                          ? t("devices.template.matchBadgeLive", {
-                              count: matchResult.hits.length,
-                              ms: matchResult.elapsedMs,
-                            })
-                          : t("devices.template.matchBadgeSnapshot", {
-                              count: matchResult.hits.length,
-                              ms: matchResult.elapsedMs,
-                            })}
-                      </Badge>
-                      <Button size="sm" variant="ghost" onClick={() => setMatchResult(null)}>
-                        {isLiveMatchFrame
-                          ? t("devices.template.backToCropFrame")
-                          : t("devices.template.clearOverlay")}
-                      </Button>
-                    </>
                   )}
-                  {zoomControls}
-                </div>
-              </div>
-
-              <div className="pl-screen-tools-stage-viewport">
-                {loading ? (
-                  <div className="pl-screen-tools-stage-empty">
-                    {t("devices.tools.loadingCrop")}
-                  </div>
-                ) : imgEl ? (
-                  <div ref={mediaWrapRef} className="pl-screen-tools-media-wrap">
-                    <canvas
-                      ref={stageCanvasRef}
-                      className="pl-screen-tools-media pl-screen-tools-media--crop"
-                      data-live-match-frame={isLiveMatchFrame ? "true" : undefined}
-                      style={{ ...zoomedMediaStyle, cursor: cropCursor }}
-                      onPointerDown={(e) => {
-                        if (e.pointerType === "mouse" && e.button !== 0) return;
-                        e.preventDefault();
-                        try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        } catch {
-                          // ignore
-                        }
-                        const pt = mapPointer(e);
-                        const hit = hitTestSelection(pt, normalizedSelection, pt.hitRadius);
-                        setMatchResult(null);
-                        setDragging(true);
-                        if (hit === "move" && normalizedSelection) {
-                          dragOpRef.current = {
-                            kind: "move",
-                            startX: pt.x,
-                            startY: pt.y,
-                            orig: normalizedSelection,
-                          };
-                          setCropCursor("grabbing");
-                        } else if (hit && hit !== "move" && normalizedSelection) {
-                          dragOpRef.current = {
-                            kind: "resize",
-                            handle: hit,
-                            orig: normalizedSelection,
-                          };
-                          setCropCursor(cursorForCropHit(hit));
-                        } else {
-                          dragOpRef.current = { kind: "new", startX: pt.x, startY: pt.y };
-                          setCropCursor("crosshair");
-                          setSelection({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
-                        }
-                        setLoupeState({
-                          x: Math.round(pt.x),
-                          y: Math.round(pt.y),
-                          side: computeLoupeSide(e.clientX, e.clientY),
-                        });
-                      }}
-                      onPointerMove={(e) => {
-                        const pt = mapPointer(e);
-                        const op = dragOpRef.current;
-                        if (!dragging || !op) {
-                          const hit = hitTestSelection(pt, normalizedSelection, pt.hitRadius);
-                          setCropCursor(cursorForCropHit(hit));
-                          return;
-                        }
-                        setLoupeState({
-                          x: Math.round(pt.x),
-                          y: Math.round(pt.y),
-                          side: computeLoupeSide(e.clientX, e.clientY),
-                        });
-                        if (op.kind === "new") {
-                          setSelection({
-                            x1: op.startX,
-                            y1: op.startY,
-                            x2: pt.x,
-                            y2: pt.y,
-                          });
-                        } else if (op.kind === "move") {
-                          const dx = pt.x - op.startX;
-                          const dy = pt.y - op.startY;
-                          const nx = clamp(op.orig.x + dx, 0, naturalSize.width - op.orig.w);
-                          const ny = clamp(op.orig.y + dy, 0, naturalSize.height - op.orig.h);
-                          setSelection({
-                            x1: nx,
-                            y1: ny,
-                            x2: nx + op.orig.w,
-                            y2: ny + op.orig.h,
-                          });
-                        } else {
-                          setSelection(
-                            computeResizedSelection(
-                              op.orig,
-                              op.handle,
-                              pt,
-                              naturalSize.width,
-                              naturalSize.height,
-                            ),
-                          );
-                        }
-                      }}
-                      onPointerUp={(e) => {
-                        setDragging(false);
-                        dragOpRef.current = null;
-                        setLoupeState(null);
-                        const pt = mapPointer(e);
-                        setCropCursor(
-                          cursorForCropHit(hitTestSelection(pt, normalizedSelection, pt.hitRadius)),
-                        );
-                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                          try {
-                            e.currentTarget.releasePointerCapture(e.pointerId);
-                          } catch {
-                            // ignore
-                          }
-                        }
-                      }}
-                      onPointerCancel={() => {
-                        setDragging(false);
-                        dragOpRef.current = null;
-                        setLoupeState(null);
-                        setCropCursor("crosshair");
-                      }}
-                    />
-                    {matchResult && matchResult.hits.length > 0 && (
-                      <svg
-                        className="pl-studio-match-overlay"
-                        viewBox={`0 0 ${matchResult.width} ${matchResult.height}`}
-                        aria-hidden="true"
-                      >
-                        {matchResult.hits.map((hit, idx) => {
-                          const [l, top, r, b] = hit.bounds;
-                          const w = Math.max(4, r - l);
-                          const h = Math.max(4, b - top);
-                          const unit = Math.max(1, matchResult.width / 360);
-                          const labelText = `#${idx + 1} ${(hit.score * 100).toFixed(1)}%`;
-                          const badgeH = 16 * unit;
-                          const badgeW = Math.max(54 * unit, labelText.length * 7.2 * unit);
-                          const badgeY =
-                            top > badgeH + 4 * unit ? top - badgeH - 2 * unit : b + 2 * unit;
-                          return (
-                            <g key={`${l}-${top}-${r}-${b}-${hit.score.toFixed(4)}`}>
-                              <rect
-                                x={l}
-                                y={top}
-                                width={w}
-                                height={h}
-                                fill="rgba(16, 185, 129, 0.18)"
-                                stroke="#10b981"
-                                strokeWidth={2.4 * unit}
-                                strokeDasharray={`${5 * unit} ${3 * unit}`}
-                              />
-                              <circle
-                                cx={hit.center.x}
-                                cy={hit.center.y}
-                                r={3.5 * unit}
-                                fill="#10b981"
-                                stroke="#ffffff"
-                                strokeWidth={1.2 * unit}
-                              />
-                              <rect
-                                x={l}
-                                y={badgeY}
-                                width={badgeW}
-                                height={badgeH}
-                                rx={3 * unit}
-                                fill="rgba(15, 23, 42, 0.88)"
-                                stroke="#10b981"
-                                strokeWidth={1 * unit}
-                              />
-                              <text
-                                x={l + 5 * unit}
-                                y={badgeY + badgeH * 0.72}
-                                fill="#34d399"
-                                fontSize={10 * unit}
-                                fontWeight={700}
-                                fontFamily="monospace"
-                              >
-                                {labelText}
-                              </text>
-                            </g>
-                          );
-                        })}
-                      </svg>
-                    )}
-                  </div>
-                ) : (
-                  <div className="pl-screen-tools-stage-empty">
-                    {t("devices.tools.noCropFrame")}
-                  </div>
-                )}
-              </div>
-
-              {/* 实时 4× 像素放大镜 */}
-              {dragging && loupeState && imgEl && (
-                <div className="pl-screen-tools-loupe" data-side={loupeState.side}>
-                  <div className="pl-screen-tools-loupe-view">
-                    <canvas ref={loupeCanvasRef} className="pl-screen-tools-loupe-canvas" />
-                    <div className="pl-screen-tools-loupe-crosshair" aria-hidden="true" />
-                  </div>
-                  <div className="pl-screen-tools-loupe-coords mono tabular">
-                    ({loupeState.x}, {loupeState.y})
-                  </div>
                 </div>
               )}
             </div>
 
-            <div className="pl-screen-tools-panel">
-              <div className="pl-screen-tools-panel-body">
-                {/* 区块 1：裁剪结果预览 + 前景透明 Mask */}
-                <div className="pl-studio-card">
-                  <div className="pl-between">
-                    <strong className="pl-text-sm">{t("devices.tools.cropPreviewTitle")}</strong>
-                    <div className="pl-row pl-gap-1-5">
-                      {normalizedSelection && (
-                        <Badge tone="amber">
-                          <span className="mono tabular">
-                            {normalizedSelection.w}×{normalizedSelection.h}px
-                          </span>
-                        </Badge>
-                      )}
-                      {normalizedSelection && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setSelection(null);
-                            setMatchResult(null);
-                          }}
-                        >
-                          {t("devices.template.reselect")}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="pl-studio-preview-box">
-                    {normalizedSelection ? (
-                      <canvas
-                        ref={previewCanvasRef}
-                        style={{
-                          maxWidth: "100%",
-                          maxHeight: 120,
-                          imageRendering: "pixelated",
-                          transform:
-                            normalizedSelection.w < 56 && normalizedSelection.h < 56
-                              ? "scale(1.6)"
-                              : undefined,
-                        }}
-                      />
-                    ) : (
-                      <span className="muted pl-text-xs">{t("devices.tools.cropEmptyHint")}</span>
-                    )}
-                  </div>
-
-                  <div className="pl-studio-toggle-row">
-                    <div className="pl-studio-toggle-info">
-                      <span className="pl-studio-toggle-title">
-                        <Sparkles size={13} style={{ color: "var(--accent-primary)" }} />
-                        {t("devices.tools.maskTitle")}
-                      </span>
-                      <span className="pl-studio-toggle-sub">
-                        {t("devices.tools.maskSubtitle")}
-                      </span>
-                    </div>
-                    <ToggleSwitch
-                      checked={maskEnabled}
-                      ariaLabel={t("devices.tools.maskTitle")}
-                      onChange={(next) => {
-                        setMaskEnabled(next);
-                        if (next && matchMode === "auto") {
-                          setMatchMode("mask");
-                        } else if (!next && matchMode === "mask") {
-                          setMatchMode("auto");
-                        }
-                      }}
-                    />
-                  </div>
-
-                  {maskEnabled && (
-                    <div className="pl-studio-subpanel">
-                      <div className="pl-row pl-gap-1-5">
-                        <Button
-                          size="sm"
-                          variant={maskPolarity === "bright" ? "primary" : "default"}
-                          onClick={() => setMaskPolarity("bright")}
-                        >
-                          {t("devices.tools.maskBright")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={maskPolarity === "dark" ? "primary" : "default"}
-                          onClick={() => setMaskPolarity("dark")}
-                        >
-                          {t("devices.tools.maskDark")}
-                        </Button>
-                      </div>
-                      <label className="pl-field pl-gap-1">
-                        <div className="pl-between">
-                          <span className="pl-label">{t("devices.tools.maskThreshold")}</span>
-                          <span className="mono tabular pl-text-xs pl-font-semibold">
-                            {maskThreshold}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          className="pl-range"
-                          min={100}
-                          max={248}
-                          value={maskThreshold}
-                          onChange={(e) => setMaskThreshold(Number(e.target.value))}
-                        />
-                      </label>
-                    </div>
-                  )}
-                </div>
-
-                {/* 区块 2：保存与匹配配置 */}
-                <div className="pl-studio-card">
-                  <strong className="pl-text-sm">{t("devices.tools.sectionMatching")}</strong>
-
-                  <label className="pl-field">
-                    <span className="pl-label">{t("devices.template.targetScript")}</span>
-                    <Select
-                      value={selectedScriptId}
-                      disabled={deviceScripts.length === 0}
-                      onChange={(e) => setSelectedScriptId(e.target.value)}
-                    >
-                      {deviceScripts.length === 0 ? (
-                        <option value="">{t("devices.tools.noDeviceScripts")}</option>
-                      ) : (
-                        deviceScripts.map((s) => (
-                          <option key={s.scriptId} value={s.scriptId}>
-                            {s.name} ({s.scriptId})
-                          </option>
-                        ))
-                      )}
-                    </Select>
-                    {deviceScripts.length === 0 && (
-                      <span className="pl-help-text">{t("devices.tools.noDeviceScriptsHint")}</span>
-                    )}
-                  </label>
-
-                  <label className="pl-field">
-                    <span className="pl-label">{t("devices.tools.assetPathLabel")}</span>
-                    <div className="pl-input-prefix-group">
-                      <span className="pl-input-prefix">assets/</span>
-                      <Input
-                        mono
-                        value={displayFilename}
-                        onChange={(e) => setAssetName(e.target.value)}
-                        placeholder={t("devices.template.filenamePlaceholder")}
-                        aria-label={t("devices.template.filenameAria")}
-                      />
-                    </div>
-                  </label>
-
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0, 1fr) auto",
-                      gap: 10,
-                      alignItems: "end",
-                    }}
-                  >
-                    <label className="pl-field">
-                      <span className="pl-label">{t("devices.template.modeTitle")}</span>
-                      <Select
-                        value={matchMode}
-                        onChange={(e) =>
-                          setMatchMode(e.target.value as "auto" | "pixel" | "edge" | "mask")
-                        }
-                        title={t("devices.template.modeTitle")}
-                      >
-                        <option value="auto">{t("devices.template.modeAuto")}</option>
-                        <option value="pixel">{t("devices.template.modePixel")}</option>
-                        <option value="edge">{t("devices.template.modeEdge")}</option>
-                        <option value="mask">{t("devices.template.modeMask")}</option>
-                      </Select>
-                    </label>
-
-                    <div
-                      className="pl-row"
-                      style={{
-                        gap: 7,
-                        height: 30,
-                        padding: "0 2px",
-                        flexWrap: "nowrap",
-                      }}
-                    >
-                      <span className="pl-label pl-nowrap">{t("devices.template.useRoi")}</span>
-                      <ToggleSwitch
-                        checked={useRoi}
-                        ariaLabel={t("devices.template.useRoi")}
-                        onChange={setUseRoi}
-                      />
-                    </div>
-                  </div>
-
-                  <label className="pl-field pl-gap-1-5">
-                    <div className="pl-between">
-                      <span className="pl-label">{t("devices.template.threshold")}</span>
-                      <span className="mono tabular pl-text-sm pl-font-bold pl-text-accent">
-                        {threshold.toFixed(2)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      className="pl-range"
-                      min={0.5}
-                      max={0.98}
-                      step={0.01}
-                      value={threshold}
-                      onChange={(e) => setThreshold(Number(e.target.value))}
-                    />
-                  </label>
-                </div>
-
-                {/* 区块 3：找图代码预览（有选区时展开） */}
-                {normalizedSelection && (
-                  <div className="pl-studio-card">
-                    <div className="pl-between">
-                      <strong className="pl-text-sm">{t("devices.tools.codeSnippetTitle")}</strong>
-                      <span className="muted mono pl-text-2xs">{normalizedAssetPath}</span>
-                    </div>
-                    <pre
-                      className="pl-log-box mono"
-                      style={{
-                        margin: 0,
-                        whiteSpace: "pre-wrap",
-                        fontSize: "var(--text-2xs)",
-                        maxHeight: 116,
-                      }}
-                    >
-                      {cropCodeSnippet}
-                    </pre>
-                  </div>
-                )}
-
-                {/* 区块 4：已有脚本图片资产列表 */}
-                {selectedScriptId && (
-                  <div className="pl-studio-card">
-                    <div className="pl-between pl-gap-1-5">
-                      <strong className="pl-text-sm">
-                        {t("devices.template.assetsHeader", { count: assets.length })}
-                      </strong>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={loadingAssets}
-                        onClick={() => {
-                          setAssetNonce((n) => n + 1);
-                          void refreshAssets(selectedScriptId);
-                        }}
-                      >
-                        <RefreshCw size={11} />
-                      </Button>
-                    </div>
-                    {assets.length === 0 ? (
-                      <div className="muted pl-text-xs">{t("devices.template.noAssets")}</div>
-                    ) : (
-                      <div className="pl-template-asset-grid pl-studio-asset-grid">
-                        {assets.map((asset) => {
-                          const isImage = /\.(?:png|jpe?g|webp)$/i.test(asset.path);
-                          const imgUrl = `${api.getScriptAssetUrl(selectedScriptId, asset.path)}&v=${assetNonce}`;
-                          return (
-                            <div key={asset.path} className="pl-template-asset-item">
-                              {isImage ? (
-                                <AssetThumbPreview
-                                  className="pl-template-asset-thumb"
-                                  src={imgUrl}
-                                  alt={asset.path}
-                                  label={asset.path}
-                                  sizeText={formatBytes(asset.sizeBytes)}
-                                />
-                              ) : (
-                                <div
-                                  className="pl-template-asset-thumb"
-                                  style={{ cursor: "default" }}
-                                >
-                                  <ImageIcon size={14} className="muted" />
-                                </div>
-                              )}
-                              <div className="pl-template-asset-meta">
-                                <span className="pl-template-asset-name mono" title={asset.path}>
-                                  {asset.path}
-                                </span>
-                                <span className="pl-template-asset-size muted">
-                                  {formatBytes(asset.sizeBytes)}
-                                </span>
-                              </div>
-                              <div className="pl-template-asset-actions">
-                                {isImage && (
-                                  <button
-                                    type="button"
-                                    className="pl-console-mini-icon"
-                                    title={t("devices.template.testAssetTitle")}
-                                    aria-label={t("devices.template.testAssetAria", {
-                                      path: asset.path,
-                                    })}
-                                    disabled={testing}
-                                    onClick={() => void handleTestAsset(asset.path)}
-                                  >
-                                    <CheckCircle2 size={13} />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="pl-console-mini-icon"
-                                  title={t("devices.template.copyCodeTitle")}
-                                  aria-label={t("devices.template.copyCodeAria", {
-                                    path: asset.path,
-                                  })}
-                                  onClick={() => {
-                                    const code = buildTemplateSnippet(asset.path);
-                                    deliverCode(`asset-${asset.path}`, code, {
-                                      label: asset.path,
-                                      toast: t("devices.template.copiedCodeToast", {
-                                        path: asset.path,
-                                      }),
-                                    });
-                                  }}
-                                >
-                                  {copiedKey === `asset-${asset.path}` ? (
-                                    <Check size={13} />
-                                  ) : (
-                                    <Copy size={13} />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="pl-console-mini-icon"
-                                  title={t("devices.template.deleteAssetTitle")}
-                                  aria-label={t("devices.template.deleteAssetAria", {
-                                    path: asset.path,
-                                  })}
-                                  onClick={() => void handleDeleteAsset(asset.path)}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
+            {/* 吸底操作栏：按钮分组对齐、永不换行错位 */}
+            <div className="pl-screen-tools-panel-foot">
+              <div className="pl-screen-tools-match-target">
+                <span className="muted">{t("devices.template.matchTargetLabel")}</span>
+                <SegmentedControl
+                  ariaLabel={t("devices.template.matchTargetLabel")}
+                  value={matchTarget}
+                  onChange={setMatchTarget}
+                  options={[
+                    { value: "snapshot", label: t("devices.template.matchTargetSnapshot") },
+                    { value: "live", label: t("devices.template.matchTargetLive") },
+                  ]}
+                />
               </div>
-
-              {/* 吸底操作栏：按钮分组对齐、永不换行错位 */}
-              <div className="pl-screen-tools-panel-foot">
-                <div className="pl-screen-tools-match-target">
-                  <span className="muted">{t("devices.template.matchTargetLabel")}</span>
-                  <SegmentedControl
-                    ariaLabel={t("devices.template.matchTargetLabel")}
-                    value={matchTarget}
-                    onChange={setMatchTarget}
-                    options={[
-                      { value: "snapshot", label: t("devices.template.matchTargetSnapshot") },
-                      { value: "live", label: t("devices.template.matchTargetLive") },
-                    ]}
-                  />
-                </div>
-                <div className="pl-screen-tools-foot-row">
-                  <Button
-                    size="sm"
-                    disabled={!normalizedSelection || testing}
-                    onClick={() => void handleTestCrop()}
-                  >
-                    <Search size={12} />{" "}
-                    {testing
-                      ? t("devices.template.matching")
-                      : matchTarget === "snapshot"
-                        ? t("devices.template.testMatchSnapshot")
-                        : t("devices.template.testMatchLive")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    title={normalizedAssetPath}
-                    disabled={!normalizedSelection || !selectedScriptId || saving}
-                    onClick={() => void handleSaveAsset()}
-                  >
-                    <Save size={12} />{" "}
-                    {saving ? t("devices.template.saving") : t("devices.tools.saveAssetBtn")}
-                  </Button>
-                </div>
-                <div className="pl-screen-tools-foot-row">
-                  <Button
-                    size="sm"
-                    disabled={!normalizedSelection}
-                    onClick={() =>
-                      deliverCode("crop", cropCodeSnippet, {
-                        label: normalizedAssetPath,
-                        toast: t("devices.tools.copiedCropCode"),
-                      })
-                    }
-                  >
-                    {copiedKey === "crop" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                    {copiedKey === "crop"
-                      ? t("devices.tools.copied")
-                      : t("devices.tools.copyMatchCode")}
-                  </Button>
-                  <Button size="sm" disabled={!normalizedSelection} onClick={handleDownloadCropPng}>
-                    <Download size={12} /> {t("devices.tools.downloadPng")}
-                  </Button>
-                </div>
+              <div className="pl-screen-tools-foot-row">
+                <Button
+                  size="sm"
+                  disabled={!normalizedSelection || testing}
+                  onClick={() => void handleTestCrop()}
+                >
+                  <Search size={12} />{" "}
+                  {testing
+                    ? t("devices.template.matching")
+                    : matchTarget === "snapshot"
+                      ? t("devices.template.testMatchSnapshot")
+                      : t("devices.template.testMatchLive")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  title={normalizedAssetPath}
+                  disabled={!normalizedSelection || !selectedScriptId || saving}
+                  onClick={() => void handleSaveAsset()}
+                >
+                  <Save size={12} />{" "}
+                  {saving ? t("devices.template.saving") : t("devices.tools.saveAssetBtn")}
+                </Button>
+              </div>
+              <div className="pl-screen-tools-foot-row">
+                <Button
+                  size="sm"
+                  disabled={!normalizedSelection}
+                  onClick={() =>
+                    deliverCode("crop", cropCodeSnippet, {
+                      label: normalizedAssetPath,
+                      toast: t("devices.tools.copiedCropCode"),
+                    })
+                  }
+                >
+                  {copiedKey === "crop" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                  {copiedKey === "crop"
+                    ? t("devices.tools.copied")
+                    : t("devices.tools.copyMatchCode")}
+                </Button>
+                <Button size="sm" disabled={!normalizedSelection} onClick={handleDownloadCropPng}>
+                  <Download size={12} /> {t("devices.tools.downloadPng")}
+                </Button>
               </div>
             </div>
           </div>
-        )}
-      </div>
-    </dialog>
+        </div>
+      )}
+    </Modal>
   );
 }

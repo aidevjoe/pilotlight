@@ -3,17 +3,21 @@ import {
   isHeadlessTargetId,
   type PatrolEntryState,
 } from "@pilot/contracts";
-import { Play, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
-import { api } from "../../lib/api/client.js";
+import { Play, RotateCcw, Settings } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Badge, Button, Card, EmptyState, EntityActionBar } from "../../components/ui/index.js";
+import { api, type ScriptListItem } from "../../lib/api/client.js";
+import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPatrolState } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
-import { formatRemaining } from "./helpers.js";
+import { formatPatrolNextRun, resolvePatrolAutoStatus } from "./helpers.js";
 
 export interface PatrolTasksCardProps {
   patrols: PatrolEntryState[];
+  patrolEnabled: boolean;
+  scripts: ScriptListItem[];
+  deviceMap: ReadonlyMap<string, FleetDeviceItem>;
   deviceNameMap: ReadonlyMap<string, string>;
   targetLabelMap: ReadonlyMap<string, string>;
   busyActionKey: string | null;
@@ -25,6 +29,9 @@ export interface PatrolTasksCardProps {
 
 export function PatrolTasksCard({
   patrols,
+  patrolEnabled,
+  scripts,
+  deviceMap,
   deviceNameMap,
   targetLabelMap,
   busyActionKey,
@@ -34,8 +41,10 @@ export function PatrolTasksCard({
   onReload,
 }: PatrolTasksCardProps) {
   const { t, formatTime } = useI18n();
-  const { pushToast, notifyRunStarted, refreshStatus } = useAppStore();
+  const { pushToast, notifyRunStarted, refreshStatus, navigate } = useAppStore();
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const scriptMap = useMemo(() => new Map(scripts.map((s) => [s.scriptId, s])), [scripts]);
 
   useEffect(() => {
     if (patrols.length === 0) return;
@@ -114,16 +123,35 @@ export function PatrolTasksCard({
       .finally(() => setBusyActionKey(null));
   };
 
-  return (
-    <Card
-      title={t("schedules.patrolCardTitle")}
-      action={
-        patrols.length > 0 ? (
+  const cardAction =
+    !patrolEnabled || patrols.length > 0 ? (
+      <div className="pl-row pl-gap-2">
+        {!patrolEnabled && (
+          <Button size="sm" variant="ghost" onClick={() => navigate("settings", "runtime")}>
+            <Settings size={13} /> {t("schedules.patrolGoSettings")}
+          </Button>
+        )}
+        {patrols.length > 0 && (
           <Button size="sm" onClick={onRequestResetAll}>
             <RotateCcw size={13} /> {t("schedules.resetAllCooldowns")}
           </Button>
-        ) : undefined
+        )}
+      </div>
+    ) : undefined;
+
+  return (
+    <Card
+      title={
+        <span className="pl-row pl-gap-2">
+          <span>{t("schedules.patrolCardTitle")}</span>
+          {!patrolEnabled && (
+            <Badge tone="neutral" title={t("schedules.patrolGlobalOffHint")}>
+              {t("schedules.patrolGlobalOffBadge")}
+            </Badge>
+          )}
+        </span>
       }
+      action={cardAction}
     >
       {patrols.length === 0 ? (
         <EmptyState
@@ -136,12 +164,12 @@ export function PatrolTasksCard({
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th>{t("schedules.colDevice")}</th>
-                  <th>{t("schedules.colTaskName")}</th>
-                  <th>{t("schedules.colStatus")}</th>
+                  <th style={{ minWidth: 260, width: "30%" }}>{t("schedules.colTaskName")}</th>
+                  <th className="pl-nowrap">{t("schedules.colDevice")}</th>
+                  <th className="pl-nowrap">{t("schedules.colStatus")}</th>
                   <th>{t("schedules.colStatusNote")}</th>
-                  <th>{t("schedules.colNextRun")}</th>
-                  <th>{t("schedules.colActions")}</th>
+                  <th className="pl-nowrap">{t("schedules.colNextRun")}</th>
+                  <th className="pl-text-right pl-nowrap">{t("schedules.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -151,10 +179,26 @@ export function PatrolTasksCard({
                   const isHeadlessPatrol =
                     p.targetKind === "headless" || isHeadlessTargetId(p.targetId);
                   const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadlessPatrol);
+                  const autoStatus = resolvePatrolAutoStatus(p, {
+                    patrolEnabled,
+                    isHeadlessMode,
+                    scriptMap,
+                    deviceMap,
+                  });
+                  const nextRun = formatPatrolNextRun(
+                    p.nextRunAt,
+                    autoStatus,
+                    formatTime,
+                    t,
+                    nowMs,
+                  );
                   const runKey = `patrol:${p.targetId}:${p.activityId}`;
                   const resetKey = `reset:${p.targetId}:${p.activityId}`;
                   return (
                     <tr key={`${p.targetId}-${p.activityId}`}>
+                      <td>
+                        <div className="pl-font-semibold">{displayName ?? p.activityId}</div>
+                      </td>
                       <td>
                         {isHeadlessPatrol ? (
                           <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
@@ -169,19 +213,15 @@ export function PatrolTasksCard({
                           </span>
                         )}
                       </td>
-                      <td>
-                        <div className="pl-font-semibold">{displayName ?? p.activityId}</div>
-                        {displayName && <div className="mono muted pl-text-xs">{p.activityId}</div>}
-                      </td>
-                      <td>
+                      <td className="pl-nowrap">
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
                       <td className="pl-break-words">{p.reason}</td>
-                      <td className="tabular muted">
-                        {formatRemaining(p.nextRunAt, formatTime, t, nowMs)}
+                      <td className="tabular muted pl-nowrap" title={nextRun.title}>
+                        {nextRun.text}
                       </td>
-                      <td>
-                        <div className="pl-row">
+                      <td className="pl-text-right pl-nowrap pl-actions-cell">
+                        <EntityActionBar>
                           <Button
                             size="sm"
                             iconOnly
@@ -214,7 +254,7 @@ export function PatrolTasksCard({
                           >
                             <RotateCcw size={12} />
                           </Button>
-                        </div>
+                        </EntityActionBar>
                       </td>
                     </tr>
                   );
@@ -230,6 +270,13 @@ export function PatrolTasksCard({
               const isHeadlessPatrol =
                 p.targetKind === "headless" || isHeadlessTargetId(p.targetId);
               const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadlessPatrol);
+              const autoStatus = resolvePatrolAutoStatus(p, {
+                patrolEnabled,
+                isHeadlessMode,
+                scriptMap,
+                deviceMap,
+              });
+              const nextRun = formatPatrolNextRun(p.nextRunAt, autoStatus, formatTime, t, nowMs);
               const runKey = `patrol:${p.targetId}:${p.activityId}`;
               const resetKey = `reset:${p.targetId}:${p.activityId}`;
               return (
@@ -237,9 +284,6 @@ export function PatrolTasksCard({
                   <div className="pl-mobile-card-head">
                     <div className="pl-min-w-0 pl-flex-1">
                       <div className="pl-mobile-card-title">{displayName ?? p.activityId}</div>
-                      {displayName && (
-                        <div className="mono muted truncate pl-text-xs">{p.activityId}</div>
-                      )}
                     </div>
                     <Badge tone={st.tone}>{st.label}</Badge>
                   </div>
@@ -258,47 +302,45 @@ export function PatrolTasksCard({
                       </>
                     )}
                     <span>·</span>
-                    <span className="tabular">
-                      {formatRemaining(p.nextRunAt, formatTime, t, nowMs)}
+                    <span className="tabular" title={nextRun.title}>
+                      {nextRun.text}
                     </span>
                   </div>
 
                   {p.reason && <div className="muted pl-text-xs">{p.reason}</div>}
 
-                  <div className="pl-mobile-card-foot">
-                    <div className="pl-mobile-card-actions">
-                      <Button
-                        size="sm"
-                        iconOnly
-                        disabled={busyActionKey === runKey || deviceOnlyBlocked}
-                        title={
-                          deviceOnlyBlocked
-                            ? t("schedules.fullModeOnlyRunTitle")
-                            : busyActionKey === runKey
-                              ? t("common.processing")
-                              : t("schedules.runNow")
-                        }
-                        aria-label={t("schedules.runNow")}
-                        onClick={() => handleRunPatrol(p, isHeadlessPatrol, displayName, runKey)}
-                      >
-                        <Play size={12} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        iconOnly
-                        disabled={busyActionKey === resetKey}
-                        title={
-                          busyActionKey === resetKey
+                  <EntityActionBar footer>
+                    <Button
+                      size="sm"
+                      iconOnly
+                      disabled={busyActionKey === runKey || deviceOnlyBlocked}
+                      title={
+                        deviceOnlyBlocked
+                          ? t("schedules.fullModeOnlyRunTitle")
+                          : busyActionKey === runKey
                             ? t("common.processing")
-                            : t("schedules.resetBtn")
-                        }
-                        aria-label={t("schedules.resetBtn")}
-                        onClick={() => handleResetPatrol(p, displayName, resetKey)}
-                      >
-                        <RotateCcw size={12} />
-                      </Button>
-                    </div>
-                  </div>
+                            : t("schedules.runNow")
+                      }
+                      aria-label={t("schedules.runNow")}
+                      onClick={() => handleRunPatrol(p, isHeadlessPatrol, displayName, runKey)}
+                    >
+                      <Play size={12} />
+                    </Button>
+                    <Button
+                      size="sm"
+                      iconOnly
+                      disabled={busyActionKey === resetKey}
+                      title={
+                        busyActionKey === resetKey
+                          ? t("common.processing")
+                          : t("schedules.resetBtn")
+                      }
+                      aria-label={t("schedules.resetBtn")}
+                      onClick={() => handleResetPatrol(p, displayName, resetKey)}
+                    >
+                      <RotateCcw size={12} />
+                    </Button>
+                  </EntityActionBar>
                 </div>
               );
             })}

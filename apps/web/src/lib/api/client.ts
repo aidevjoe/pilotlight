@@ -988,7 +988,9 @@ export const api = {
       if (opts.targetId) q.set("targetId", opts.targetId);
     }
     const qs = q.toString();
-    return request<{ items: PatrolEntryState[] }>(`/api/patrols${qs ? `?${qs}` : ""}`);
+    return request<{ items: PatrolEntryState[]; patrolEnabled?: boolean }>(
+      `/api/patrols${qs ? `?${qs}` : ""}`,
+    );
   },
   resetPatrols: (targetId?: string, activityId?: string) =>
     request<{

@@ -152,7 +152,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
       saveCaret?.click();
     });
     const dryRunMenuItem = Array.from(
-      header?.querySelectorAll<HTMLButtonElement>(".pl-editor-run-menu-item") ?? [],
+      header?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
     ).find((b) => b.textContent?.includes("Save & Dry Run"));
     expect(dryRunMenuItem).toBeTruthy();
     await act(async () => {
@@ -383,7 +383,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
       caretBtn?.click();
     });
     const runFullItem = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".pl-editor-run-menu-item"),
+      container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((b) => b.textContent?.includes("Run full script"));
     expect(runFullItem).toBeTruthy();
     await act(async () => {
@@ -468,7 +468,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
 
     // Env quick-pick chip toggles API_TOKEN into envText
     const apiTokenChip = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".pl-editor-env-chip"),
+      container.querySelectorAll<HTMLButtonElement>("button.pl-filter-chip"),
     ).find((b) => b.textContent?.includes("API_TOKEN"));
     expect(apiTokenChip).toBeTruthy();
     await act(async () => {

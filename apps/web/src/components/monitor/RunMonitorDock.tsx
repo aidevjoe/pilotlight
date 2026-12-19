@@ -10,7 +10,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import type {
   ActiveRunItem,
@@ -35,8 +35,9 @@ import {
   ConfirmDialog,
   EmptyState,
   FilterChip,
-  useDialogLayer,
-  useSheetSwipeDismiss,
+  Modal,
+  SegmentedControl,
+  Tabs,
 } from "../ui/index.js";
 import { ExecutionQueuePanel } from "./ExecutionQueuePanel.js";
 
@@ -151,7 +152,6 @@ export function RunMonitorDock() {
   } = useAppStore();
 
   const activeRuns = status?.activeRuns ?? [];
-  const dockDialogRef = useRef<HTMLDialogElement | null>(null);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
   const [lastActiveRun, setLastActiveRun] = useState<ActiveRunItem | null>(null);
   const [finishedRun, setFinishedRun] = useState<RunSummaryItem | null>(null);
@@ -455,10 +455,6 @@ export function RunMonitorDock() {
     return () => window.clearInterval(id);
   }, [monitorOpen, selectedActiveRun]);
 
-  // 接入全局弹窗层级栈，统一管理 body 滚动锁、栈顶 Esc 关闭与焦点循环
-  useDialogLayer(monitorOpen, dockDialogRef, closeMonitor);
-  useSheetSwipeDismiss(dockDialogRef, closeMonitor, monitorOpen);
-
   // 打开监视舱时同步 iOS 投屏配置
   useEffect(() => {
     if (!monitorOpen) return;
@@ -558,491 +554,460 @@ export function RunMonitorDock() {
   return (
     <>
       {/* 宽屏同屏联动实时监视舱 */}
-      {monitorOpen && (
-        <div className="pl-backdrop">
-          <button
-            type="button"
-            aria-label={t("monitor.closeBackdropAria")}
-            onClick={closeMonitor}
-            style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
-          />
-          <dialog
-            ref={dockDialogRef}
-            open
-            tabIndex={-1}
-            aria-modal="true"
-            className="pl-modal pl-monitor-modal"
-            aria-label={t("monitor.liveMonitor")}
-            style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
-          >
-            <header className="pl-monitor-header">
-              <div className="pl-row pl-gap-2">
-                <Activity size={17} className={activeRuns.length > 0 ? "text-amber" : undefined} />
-                <h3 className="pl-card-title">{t("monitor.liveMonitor")}</h3>
-                <Badge
-                  tone={activeRuns.length > 0 ? "amber" : "neutral"}
-                  dot
-                  pulse={activeRuns.length > 0}
+      <Modal
+        open={monitorOpen}
+        bare
+        className="pl-modal pl-monitor-modal"
+        ariaLabel={t("monitor.liveMonitor")}
+        backdropAriaLabel={t("monitor.closeBackdropAria")}
+        onClose={closeMonitor}
+      >
+        <header className="pl-monitor-header">
+          <div className="pl-row pl-gap-2">
+            <Activity size={17} className={activeRuns.length > 0 ? "text-amber" : undefined} />
+            <h3 className="pl-card-title">{t("monitor.liveMonitor")}</h3>
+            <Badge
+              tone={activeRuns.length > 0 ? "amber" : "neutral"}
+              dot
+              pulse={activeRuns.length > 0}
+            >
+              {activeRuns.length > 0
+                ? t("monitor.runningShort", { count: activeRuns.length })
+                : t("monitor.recentRecord")}
+            </Badge>
+            {queuedRuns.length > 0 && (
+              <Badge tone="info" dot>
+                {t("monitor.queuedShort", { count: queuedRuns.length })}
+              </Badge>
+            )}
+          </div>
+          <div className="pl-row pl-gap-1-5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={closeMonitor}
+              aria-label={t("monitor.closeAria")}
+            >
+              <X size={16} />
+            </Button>
+          </div>
+        </header>
+
+        {!displayRun ? (
+          missingRunId ? (
+            <EmptyState
+              title={t("monitor.notFoundTitle")}
+              detail={t("monitor.notFoundDetail", { runId: missingRunId })}
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setPinnedRunId(null);
+                    setMissingRunId(null);
+                    openMonitor();
+                  }}
                 >
                   {activeRuns.length > 0
-                    ? t("monitor.runningShort", { count: activeRuns.length })
-                    : t("monitor.recentRecord")}
+                    ? t("monitor.switchToActiveRun")
+                    : t("monitor.viewLatestRun")}
+                </Button>
+              }
+            />
+          ) : idleSelectedDevice ? (
+            <div className="pl-monitor-grid">
+              <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
+                <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
+              </section>
+              <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
+                <header className="pl-stage-header">
+                  <div className="pl-stage-identity">
+                    <strong className="pl-stage-title">{idleSelectedDevice.name}</strong>
+                    {battery?.level !== null && battery?.level !== undefined && (
+                      <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+                    )}
+                    <Badge tone={isStreamConnected ? "success" : "amber"}>
+                      {activePlatform === "ios" && iosCastMode === "off"
+                        ? t("monitor.iosCastOff")
+                        : resolvedStreamStatus}
+                    </Badge>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      closeMonitor();
+                      navigate("devices", idleSelectedDevice.deviceId);
+                    }}
+                  >
+                    <Smartphone size={12} /> {t("monitor.openWorkbench")}
+                  </Button>
+                </header>
+                <DeviceScreenConsole
+                  deviceId={idleSelectedDevice.deviceId}
+                  platform={activePlatform}
+                  active={monitorOpen}
+                  variant="dock"
+                  iosCastMode={iosCastMode}
+                  iosAutoUnlock={iosAutoUnlock}
+                  hasActiveRun={false}
+                  stageClassName="pl-screen-stage pl-monitor-screen-stage"
+                  onStatusChange={setStreamStatus}
+                  onIosPowerChange={setIosPowerState}
+                  onOpenSettings={() => {
+                    closeMonitor();
+                    navigate("settings", "casting");
+                  }}
+                  onNotify={pushToast}
+                />
+              </section>
+            </div>
+          ) : (
+            <EmptyState
+              title={t("monitor.emptyTitle")}
+              detail={isHeadlessMode ? t("monitor.emptyDetailHeadless") : t("monitor.emptyDetail")}
+            />
+          )
+        ) : (
+          <>
+            {activeRuns.length > 1 && (
+              <Tabs
+                variant="pills"
+                value={displayRun.runId}
+                onChange={(runId) => openMonitor(runId)}
+                ariaLabel={t("monitor.liveMonitor")}
+                items={activeRuns.map((run) => {
+                  const isHeadlessTab = run.targetKind === "headless" || !run.targetId;
+                  const targetLabel = isHeadlessTab
+                    ? t("schedules.headlessBadge")
+                    : (devices.find((d) => d.deviceId === run.targetId)?.name ?? run.targetId);
+                  return {
+                    id: run.runId,
+                    title: `${targetLabel} · ${run.label}`,
+                    label: (
+                      <>
+                        <span className="pl-monitor-run-tab-dot" aria-hidden="true" />
+                        <span className="pl-monitor-run-tab-target">{targetLabel}</span>
+                        {isHeadlessTab && (
+                          <>
+                            <span className="pl-monitor-run-tab-sep" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="pl-monitor-run-tab-label">{run.label}</span>
+                          </>
+                        )}
+                      </>
+                    ),
+                  };
+                })}
+              />
+            )}
+
+            <div className="pl-monitor-runbar">
+              <div className="pl-monitor-runbar-main">
+                <Badge tone={runOutcomeMeta(displayRun.status, t).tone}>
+                  {runOutcomeMeta(displayRun.status, t).label}
                 </Badge>
-                {queuedRuns.length > 0 && (
-                  <Badge tone="info" dot>
-                    {t("monitor.queuedShort", { count: queuedRuns.length })}
-                  </Badge>
+                <Badge tone="info">{formatRunKind(displayRun.runKind, t)}</Badge>
+                {isHeadlessDisplay && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
+                {displayRun.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
+                <strong className="pl-monitor-runbar-label" title={displayRun.label}>
+                  {displayRun.label}
+                </strong>
+              </div>
+              <div className="pl-monitor-runbar-meta">
+                {hideDeviceStage && (
+                  <>
+                    <span className="mono">
+                      {isHeadlessDisplay
+                        ? t("schedules.headlessBadge")
+                        : (selectedDevice?.name ?? displayRun.targetId)}
+                    </span>
+                    <span>·</span>
+                  </>
+                )}
+                <span className="tabular">
+                  {displayRun.kind === "active"
+                    ? t("monitor.elapsedRunning", {
+                        time: formatElapsed(displayRun.startedAt, nowMs),
+                      })
+                    : t("monitor.elapsedFinished", {
+                        time: formatElapsed(
+                          displayRun.startedAt,
+                          displayRun.finishedAt ?? displayRun.startedAt,
+                        ),
+                      })}
+                </span>
+                {displayRun.kind === "active" ? (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={stoppingRunId === displayRun.runId}
+                    onClick={() =>
+                      setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
+                    }
+                  >
+                    <Square size={12} /> {t("monitor.stopRunBtn")}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      closeMonitor();
+                      navigate("history");
+                    }}
+                  >
+                    <History size={12} /> {t("monitor.viewFullHistory")}
+                  </Button>
                 )}
               </div>
-              <div className="pl-row pl-gap-1-5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={closeMonitor}
-                  aria-label={t("monitor.closeAria")}
-                >
-                  <X size={16} />
-                </Button>
-              </div>
-            </header>
+            </div>
 
-            {!displayRun ? (
-              missingRunId ? (
-                <EmptyState
-                  title={t("monitor.notFoundTitle")}
-                  detail={t("monitor.notFoundDetail", { runId: missingRunId })}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        setPinnedRunId(null);
-                        setMissingRunId(null);
-                        openMonitor();
-                      }}
-                    >
-                      {activeRuns.length > 0
-                        ? t("monitor.switchToActiveRun")
-                        : t("monitor.viewLatestRun")}
-                    </Button>
-                  }
-                />
-              ) : idleSelectedDevice ? (
-                <div className="pl-monitor-grid">
-                  <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
-                    <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
-                  </section>
-                  <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
-                    <header className="pl-stage-header">
-                      <div className="pl-stage-identity">
-                        <strong className="pl-stage-title">{idleSelectedDevice.name}</strong>
-                        {battery?.level !== null && battery?.level !== undefined && (
-                          <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
-                        )}
-                        <Badge tone={isStreamConnected ? "success" : "amber"}>
-                          {activePlatform === "ios" && iosCastMode === "off"
-                            ? t("monitor.iosCastOff")
-                            : resolvedStreamStatus}
+            <div
+              className="pl-monitor-grid"
+              style={hideDeviceStage ? { gridTemplateColumns: "1fr" } : undefined}
+            >
+              {/* 左栏：人工接管（无设备或当前任务等待干预）+ 步骤进度 + 等高自适应决策日志 */}
+              <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
+                {displayIntervention && hideDeviceStage && (
+                  <div className="pl-human-banner" role="alert">
+                    <div className="pl-between pl-gap-2 pl-flex-wrap">
+                      <div className="pl-row pl-gap-1-5">
+                        <Hand size={14} />
+                        <strong>
+                          {displayIntervention.title || t("devices.console.humanTitleFallback")}
+                        </strong>
+                        <Badge tone="warn" dot pulse>
+                          {t("devices.console.humanRemaining", {
+                            time: formatElapsed(nowMs, displayIntervention.expiresAt),
+                          })}
                         </Badge>
                       </div>
+                    </div>
+                    <div className="pl-human-banner-msg">{displayIntervention.message}</div>
+                    <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={interventionBusy}
+                        onClick={() => void handleResolveIntervention("continue")}
+                      >
+                        <CheckCircle2 size={13} /> {t("devices.console.humanContinue")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={interventionBusy}
+                        onClick={() => void handleResolveIntervention("abort")}
+                      >
+                        <XCircle size={13} /> {t("devices.console.humanAbort")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {displayRun.steps && displayRun.steps.length > 1 ? (
+                  <div>
+                    <div className="pl-between pl-mb-1-5">
+                      <strong className="pl-text-sm">
+                        {displayRun.kind === "active"
+                          ? t("monitor.liveStepsTitle")
+                          : t("monitor.finishedStepsTitle")}
+                      </strong>
+                      <span className="text-muted pl-text-xs">
+                        {summarizeRunStep(displayRun, t)}
+                      </span>
+                    </div>
+                    <div className="pl-step-timeline">
+                      {displayRun.steps.map((step) => {
+                        const meta = stepStatusMeta(step.status, t);
+                        return (
+                          <div
+                            key={`${step.index}:${step.activityId}`}
+                            className="pl-step-row"
+                            data-status={step.status}
+                          >
+                            <div className="pl-min-w-0">
+                              <div className="pl-row pl-gap-1-5">
+                                <span className="text-muted mono pl-text-2xs">
+                                  #{step.index + 1}
+                                </span>
+                                <strong className="pl-text-sm">{step.label}</strong>
+                              </div>
+                              {(step.reason || step.error) && (
+                                <div className="text-muted pl-text-2xs">
+                                  {step.error ?? step.reason}
+                                </div>
+                              )}
+                            </div>
+                            <div className="pl-row pl-shrink-0">
+                              {step.durationMs !== undefined && (
+                                <span className="text-muted mono pl-text-2xs">
+                                  {(step.durationMs / 1000).toFixed(1)}s
+                                </span>
+                              )}
+                              <Badge tone={meta.tone}>{meta.label}</Badge>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  displayRun.steps?.[0] &&
+                  (displayRun.steps[0].error || displayRun.steps[0].reason) && (
+                    <div className="pl-monitor-step-chip">
+                      <span className="pl-font-medium">{displayRun.steps[0].label}</span>
+                      <span className="text-muted pl-min-w-0 pl-flex-1">
+                        {displayRun.steps[0].error ?? displayRun.steps[0].reason}
+                      </span>
+                      <Badge tone={stepStatusMeta(displayRun.steps[0].status, t).tone}>
+                        {stepStatusMeta(displayRun.steps[0].status, t).label}
+                      </Badge>
+                    </div>
+                  )
+                )}
+
+                {isHeadlessDisplay ? (
+                  <ExecutionQueuePanel
+                    targetKind="headless"
+                    targetId={displayRun.targetId || DEFAULT_HEADLESS_POOL_ID}
+                    targetName={t("schedules.headlessBadge")}
+                    compact
+                    collapsible
+                  />
+                ) : (
+                  !isHeadlessMode &&
+                  activeDeviceId && (
+                    <ExecutionQueuePanel
+                      targetKind="device"
+                      targetId={activeDeviceId}
+                      targetName={selectedDevice?.name}
+                      compact
+                      collapsible
+                    />
+                  )
+                )}
+
+                <div className="pl-monitor-logs-wrap">
+                  <div className="pl-monitor-log-bar">
+                    <div className="pl-row pl-flex-wrap pl-gap-1-5">
+                      <strong className="pl-text-sm">
+                        {displayRun.kind === "active"
+                          ? t("monitor.liveLogsTitle")
+                          : t("monitor.runLogsTitle")}
+                      </strong>
+                      <FilterChip
+                        active={onlyCurrentRunLogs}
+                        onClick={() => setOnlyCurrentRunLogs((v) => !v)}
+                      >
+                        {t("monitor.onlyCurrentRun")}
+                      </FilterChip>
+                      <SegmentedControl
+                        compact
+                        value={logLevelFilter}
+                        onChange={setLogLevelFilter}
+                        ariaLabel={t("monitor.logFilterAria")}
+                        options={LOG_LEVEL_FILTER_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label:
+                            hideDeviceStage && opt.value === "debug"
+                              ? t("logs.filter.debugHeadless")
+                              : t(opt.labelKey),
+                        }))}
+                      />
+                    </div>
+                    <Button size="sm" onClick={() => void handleCopyDiagnosticLogs()}>
+                      <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
+                    </Button>
+                  </div>
+                  <LiveLogViewer
+                    logs={filteredLogs}
+                    steps={displayRun?.steps}
+                    fillHeight
+                    minHeight={280}
+                    maxHeight="none"
+                    ariaLabel={t("monitor.dockLogsAria")}
+                    emptyText={
+                      displayRun.kind === "active"
+                        ? t("monitor.waitingLogs")
+                        : t("monitor.noRunLogs")
+                    }
+                  />
+                </div>
+              </section>
+
+              {/* 右栏：设备实时投屏与共享操控台（headless 模式或无设备任务不渲染物理投屏） */}
+              {!hideDeviceStage && (
+                <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
+                  <header className="pl-stage-header">
+                    <div className="pl-stage-identity">
+                      <strong className="pl-stage-title">
+                        {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
+                      </strong>
+                      {battery?.level !== null && battery?.level !== undefined && (
+                        <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+                      )}
+                      <Badge tone={isStreamConnected ? "success" : "amber"}>
+                        {activePlatform === "ios" && iosCastMode === "off"
+                          ? t("monitor.iosCastOff")
+                          : resolvedStreamStatus}
+                      </Badge>
+                      {activePlatform === "ios" && iosPowerState && (
+                        <Badge
+                          tone={
+                            !iosPowerState.isAwake ||
+                            iosPowerState.locked ||
+                            iosPowerState.manualLocked
+                              ? "warn"
+                              : "success"
+                          }
+                        >
+                          {!iosPowerState.isAwake ||
+                          iosPowerState.locked ||
+                          iosPowerState.manualLocked
+                            ? iosPowerState.manualLocked
+                              ? t("monitor.iosManualLocked")
+                              : t("monitor.iosLocked")
+                            : t("monitor.iosUnlocked")}
+                        </Badge>
+                      )}
+                    </div>
+                    {activeDeviceId && (
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => {
                           closeMonitor();
-                          navigate("devices", idleSelectedDevice.deviceId);
+                          navigate("devices", activeDeviceId);
                         }}
                       >
                         <Smartphone size={12} /> {t("monitor.openWorkbench")}
                       </Button>
-                    </header>
-                    <DeviceScreenConsole
-                      deviceId={idleSelectedDevice.deviceId}
-                      platform={activePlatform}
-                      active={monitorOpen}
-                      variant="dock"
-                      iosCastMode={iosCastMode}
-                      iosAutoUnlock={iosAutoUnlock}
-                      hasActiveRun={false}
-                      stageClassName="pl-screen-stage pl-monitor-screen-stage"
-                      onStatusChange={setStreamStatus}
-                      onIosPowerChange={setIosPowerState}
-                      onOpenSettings={() => {
-                        closeMonitor();
-                        navigate("settings", "casting");
-                      }}
-                      onNotify={pushToast}
-                    />
-                  </section>
-                </div>
-              ) : (
-                <EmptyState
-                  title={t("monitor.emptyTitle")}
-                  detail={
-                    isHeadlessMode ? t("monitor.emptyDetailHeadless") : t("monitor.emptyDetail")
-                  }
-                />
-              )
-            ) : (
-              <>
-                {activeRuns.length > 1 && (
-                  <div
-                    className="pl-monitor-run-tabs"
-                    role="tablist"
-                    aria-label={t("monitor.liveMonitor")}
-                  >
-                    {activeRuns.map((run) => {
-                      const isHeadlessTab = run.targetKind === "headless" || !run.targetId;
-                      const targetLabel = isHeadlessTab
-                        ? t("schedules.headlessBadge")
-                        : (devices.find((d) => d.deviceId === run.targetId)?.name ?? run.targetId);
-                      const fullTabLabel = `${targetLabel} · ${run.label}`;
-                      const isSelected = run.runId === displayRun.runId;
-                      return (
-                        <button
-                          key={run.runId}
-                          type="button"
-                          role="tab"
-                          aria-selected={isSelected}
-                          className="pl-monitor-run-tab"
-                          data-active={isSelected || undefined}
-                          title={fullTabLabel}
-                          onClick={() => openMonitor(run.runId)}
-                        >
-                          <span className="pl-monitor-run-tab-dot" aria-hidden="true" />
-                          <span className="pl-monitor-run-tab-target">{targetLabel}</span>
-                          {isHeadlessTab && (
-                            <>
-                              <span className="pl-monitor-run-tab-sep" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="pl-monitor-run-tab-label">{run.label}</span>
-                            </>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="pl-monitor-runbar">
-                  <div className="pl-monitor-runbar-main">
-                    <Badge tone={runOutcomeMeta(displayRun.status, t).tone}>
-                      {runOutcomeMeta(displayRun.status, t).label}
-                    </Badge>
-                    <Badge tone="info">{formatRunKind(displayRun.runKind, t)}</Badge>
-                    {isHeadlessDisplay && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
-                    {displayRun.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
-                    <strong className="pl-monitor-runbar-label" title={displayRun.label}>
-                      {displayRun.label}
-                    </strong>
-                  </div>
-                  <div className="pl-monitor-runbar-meta">
-                    {hideDeviceStage && (
-                      <>
-                        <span className="mono">
-                          {isHeadlessDisplay
-                            ? t("schedules.headlessBadge")
-                            : (selectedDevice?.name ?? displayRun.targetId)}
-                        </span>
-                        <span>·</span>
-                      </>
                     )}
-                    <span className="tabular">
-                      {displayRun.kind === "active"
-                        ? t("monitor.elapsedRunning", {
-                            time: formatElapsed(displayRun.startedAt, nowMs),
-                          })
-                        : t("monitor.elapsedFinished", {
-                            time: formatElapsed(
-                              displayRun.startedAt,
-                              displayRun.finishedAt ?? displayRun.startedAt,
-                            ),
-                          })}
-                    </span>
-                    {displayRun.kind === "active" ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={stoppingRunId === displayRun.runId}
-                        onClick={() =>
-                          setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
-                        }
-                      >
-                        <Square size={12} /> {t("monitor.stopRunBtn")}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          closeMonitor();
-                          navigate("history");
-                        }}
-                      >
-                        <History size={12} /> {t("monitor.viewFullHistory")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  className="pl-monitor-grid"
-                  style={hideDeviceStage ? { gridTemplateColumns: "1fr" } : undefined}
-                >
-                  {/* 左栏：人工接管（无设备或当前任务等待干预）+ 步骤进度 + 等高自适应决策日志 */}
-                  <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
-                    {displayIntervention && hideDeviceStage && (
-                      <div className="pl-human-banner" role="alert">
-                        <div className="pl-between pl-gap-2 pl-flex-wrap">
-                          <div className="pl-row pl-gap-1-5">
-                            <Hand size={14} />
-                            <strong>
-                              {displayIntervention.title || t("devices.console.humanTitleFallback")}
-                            </strong>
-                            <Badge tone="warn" dot pulse>
-                              {t("devices.console.humanRemaining", {
-                                time: formatElapsed(nowMs, displayIntervention.expiresAt),
-                              })}
-                            </Badge>
-                          </div>
-                        </div>
-                        <div className="pl-human-banner-msg">{displayIntervention.message}</div>
-                        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            disabled={interventionBusy}
-                            onClick={() => void handleResolveIntervention("continue")}
-                          >
-                            <CheckCircle2 size={13} /> {t("devices.console.humanContinue")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={interventionBusy}
-                            onClick={() => void handleResolveIntervention("abort")}
-                          >
-                            <XCircle size={13} /> {t("devices.console.humanAbort")}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                    {displayRun.steps && displayRun.steps.length > 1 ? (
-                      <div>
-                        <div className="pl-between pl-mb-1-5">
-                          <strong className="pl-text-sm">
-                            {displayRun.kind === "active"
-                              ? t("monitor.liveStepsTitle")
-                              : t("monitor.finishedStepsTitle")}
-                          </strong>
-                          <span className="text-muted pl-text-xs">
-                            {summarizeRunStep(displayRun, t)}
-                          </span>
-                        </div>
-                        <div className="pl-step-timeline">
-                          {displayRun.steps.map((step) => {
-                            const meta = stepStatusMeta(step.status, t);
-                            return (
-                              <div
-                                key={`${step.index}:${step.activityId}`}
-                                className="pl-step-row"
-                                data-status={step.status}
-                              >
-                                <div className="pl-min-w-0">
-                                  <div className="pl-row pl-gap-1-5">
-                                    <span className="text-muted mono pl-text-2xs">
-                                      #{step.index + 1}
-                                    </span>
-                                    <strong className="pl-text-sm">{step.label}</strong>
-                                  </div>
-                                  {(step.reason || step.error) && (
-                                    <div className="text-muted pl-text-2xs">
-                                      {step.error ?? step.reason}
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="pl-row pl-shrink-0">
-                                  {step.durationMs !== undefined && (
-                                    <span className="text-muted mono pl-text-2xs">
-                                      {(step.durationMs / 1000).toFixed(1)}s
-                                    </span>
-                                  )}
-                                  <Badge tone={meta.tone}>{meta.label}</Badge>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : (
-                      displayRun.steps?.[0] &&
-                      (displayRun.steps[0].error || displayRun.steps[0].reason) && (
-                        <div className="pl-monitor-step-chip">
-                          <span className="pl-font-medium">{displayRun.steps[0].label}</span>
-                          <span className="text-muted pl-min-w-0 pl-flex-1">
-                            {displayRun.steps[0].error ?? displayRun.steps[0].reason}
-                          </span>
-                          <Badge tone={stepStatusMeta(displayRun.steps[0].status, t).tone}>
-                            {stepStatusMeta(displayRun.steps[0].status, t).label}
-                          </Badge>
-                        </div>
-                      )
-                    )}
-
-                    {isHeadlessDisplay ? (
-                      <ExecutionQueuePanel
-                        targetKind="headless"
-                        targetId={displayRun.targetId || DEFAULT_HEADLESS_POOL_ID}
-                        targetName={t("schedules.headlessBadge")}
-                        compact
-                        collapsible
-                      />
-                    ) : (
-                      !isHeadlessMode &&
-                      activeDeviceId && (
-                        <ExecutionQueuePanel
-                          targetKind="device"
-                          targetId={activeDeviceId}
-                          targetName={selectedDevice?.name}
-                          compact
-                          collapsible
-                        />
-                      )
-                    )}
-
-                    <div className="pl-monitor-logs-wrap">
-                      <div className="pl-monitor-log-bar">
-                        <div className="pl-row pl-flex-wrap pl-gap-1-5">
-                          <strong className="pl-text-sm">
-                            {displayRun.kind === "active"
-                              ? t("monitor.liveLogsTitle")
-                              : t("monitor.runLogsTitle")}
-                          </strong>
-                          <FilterChip
-                            active={onlyCurrentRunLogs}
-                            onClick={() => setOnlyCurrentRunLogs((v) => !v)}
-                          >
-                            {t("monitor.onlyCurrentRun")}
-                          </FilterChip>
-                          <fieldset
-                            className="pl-log-level-seg"
-                            aria-label={t("monitor.logFilterAria")}
-                          >
-                            {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
-                              const active = logLevelFilter === opt.value;
-                              const label =
-                                hideDeviceStage && opt.value === "debug"
-                                  ? t("logs.filter.debugHeadless")
-                                  : t(opt.labelKey);
-                              return (
-                                <button
-                                  key={opt.value}
-                                  type="button"
-                                  className="pl-log-level-seg-btn"
-                                  aria-pressed={active}
-                                  data-active={active || undefined}
-                                  onClick={() => setLogLevelFilter(opt.value)}
-                                >
-                                  {label}
-                                </button>
-                              );
-                            })}
-                          </fieldset>
-                        </div>
-                        <Button size="sm" onClick={() => void handleCopyDiagnosticLogs()}>
-                          <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
-                        </Button>
-                      </div>
-                      <LiveLogViewer
-                        logs={filteredLogs}
-                        steps={displayRun?.steps}
-                        fillHeight
-                        minHeight={280}
-                        maxHeight="none"
-                        ariaLabel={t("monitor.dockLogsAria")}
-                        emptyText={
-                          displayRun.kind === "active"
-                            ? t("monitor.waitingLogs")
-                            : t("monitor.noRunLogs")
-                        }
-                      />
-                    </div>
-                  </section>
-
-                  {/* 右栏：设备实时投屏与共享操控台（headless 模式或无设备任务不渲染物理投屏） */}
-                  {!hideDeviceStage && (
-                    <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
-                      <header className="pl-stage-header">
-                        <div className="pl-stage-identity">
-                          <strong className="pl-stage-title">
-                            {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
-                          </strong>
-                          {battery?.level !== null && battery?.level !== undefined && (
-                            <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
-                          )}
-                          <Badge tone={isStreamConnected ? "success" : "amber"}>
-                            {activePlatform === "ios" && iosCastMode === "off"
-                              ? t("monitor.iosCastOff")
-                              : resolvedStreamStatus}
-                          </Badge>
-                          {activePlatform === "ios" && iosPowerState && (
-                            <Badge
-                              tone={
-                                !iosPowerState.isAwake ||
-                                iosPowerState.locked ||
-                                iosPowerState.manualLocked
-                                  ? "warn"
-                                  : "success"
-                              }
-                            >
-                              {!iosPowerState.isAwake ||
-                              iosPowerState.locked ||
-                              iosPowerState.manualLocked
-                                ? iosPowerState.manualLocked
-                                  ? t("monitor.iosManualLocked")
-                                  : t("monitor.iosLocked")
-                                : t("monitor.iosUnlocked")}
-                            </Badge>
-                          )}
-                        </div>
-                        {activeDeviceId && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              closeMonitor();
-                              navigate("devices", activeDeviceId);
-                            }}
-                          >
-                            <Smartphone size={12} /> {t("monitor.openWorkbench")}
-                          </Button>
-                        )}
-                      </header>
-                      <DeviceScreenConsole
-                        deviceId={activeDeviceId ?? ""}
-                        platform={activePlatform}
-                        active={monitorOpen && Boolean(activeDeviceId)}
-                        variant="dock"
-                        iosCastMode={iosCastMode}
-                        iosAutoUnlock={iosAutoUnlock}
-                        hasActiveRun={displayRun.kind === "active"}
-                        stageClassName="pl-screen-stage pl-monitor-screen-stage"
-                        onStatusChange={setStreamStatus}
-                        onIosPowerChange={setIosPowerState}
-                        onOpenSettings={() => {
-                          closeMonitor();
-                          navigate("settings", "casting");
-                        }}
-                        onNotify={pushToast}
-                      />
-                    </section>
-                  )}
-                </div>
-              </>
-            )}
-          </dialog>
-        </div>
-      )}
+                  </header>
+                  <DeviceScreenConsole
+                    deviceId={activeDeviceId ?? ""}
+                    platform={activePlatform}
+                    active={monitorOpen && Boolean(activeDeviceId)}
+                    variant="dock"
+                    iosCastMode={iosCastMode}
+                    iosAutoUnlock={iosAutoUnlock}
+                    hasActiveRun={displayRun.kind === "active"}
+                    stageClassName="pl-screen-stage pl-monitor-screen-stage"
+                    onStatusChange={setStreamStatus}
+                    onIosPowerChange={setIosPowerState}
+                    onOpenSettings={() => {
+                      closeMonitor();
+                      navigate("settings", "casting");
+                    }}
+                    onNotify={pushToast}
+                  />
+                </section>
+              )}
+            </div>
+          </>
+        )}
+      </Modal>
       <ConfirmDialog
         open={Boolean(confirmStopRun)}
         title={t("common.confirmStopRunTitle")}

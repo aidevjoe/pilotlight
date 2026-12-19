@@ -841,6 +841,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               alt={t("devices.player.screenAlt")}
               className="pl-screen-img"
               data-ready={hasFrame ? "true" : "false"}
+              data-interactive={interactive ? "true" : "false"}
               aria-hidden={!hasFrame || undefined}
               draggable={false}
               onContextMenu={(e) => e.preventDefault()}
@@ -913,6 +914,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 ref={canvasRef}
                 className="pl-screen-canvas"
                 data-ready={hasFrame ? "true" : "false"}
+                data-interactive={interactive ? "true" : "false"}
                 aria-hidden={!hasFrame || undefined}
                 width={360}
                 height={760}

@@ -30,6 +30,7 @@ import {
   EmptyState,
   EntityActionBar,
   ErrorState,
+  FieldError,
   FilterChip,
   Input,
   Modal,
@@ -999,26 +1000,29 @@ export function EnvVarsPage() {
                   ? item.value || "—"
                   : maskSecretValue(item.value)}
             </button>
-            <button
-              type="button"
-              className="pl-env-icon-btn"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               disabled={Boolean(revealingIds[item.id])}
               title={revealed ? t("env.row.hideAria") : t("env.row.revealAria")}
               aria-label={revealed ? t("env.row.hideAria") : t("env.row.revealAria")}
               onClick={() => void handleToggleReveal(item)}
             >
               {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-            </button>
-            <button
-              type="button"
-              className="pl-env-icon-btn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              className="pl-copy-btn"
               data-copied={copiedId === item.id ? "true" : undefined}
               title={t("env.row.copyAria")}
               aria-label={t("env.row.copyAria")}
               onClick={() => void handleCopy(item)}
             >
               {copiedId === item.id ? <Check size={13} /> : <Copy size={13} />}
-            </button>
+            </Button>
           </div>
         </td>
         <td className="pl-env-actions-cell pl-actions-cell">
@@ -1196,26 +1200,29 @@ export function EnvVarsPage() {
                 ? item.value || "—"
                 : maskSecretValue(item.value)}
           </button>
-          <button
-            type="button"
-            className="pl-env-icon-btn"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             disabled={Boolean(revealingIds[item.id])}
             title={revealed ? t("env.row.hideAria") : t("env.row.revealAria")}
             aria-label={revealed ? t("env.row.hideAria") : t("env.row.revealAria")}
             onClick={() => void handleToggleReveal(item)}
           >
             {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
-          </button>
-          <button
-            type="button"
-            className="pl-env-icon-btn"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            className="pl-copy-btn"
             data-copied={copiedId === item.id ? "true" : undefined}
             title={t("env.row.copyAria")}
             aria-label={t("env.row.copyAria")}
             onClick={() => void handleCopy(item)}
           >
             {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
-          </button>
+          </Button>
         </div>
 
         <EntityActionBar
@@ -1331,6 +1338,7 @@ export function EnvVarsPage() {
           <div className="pl-env-toolbar">
             <SearchInput
               size="sm"
+              width="toolbar"
               className="pl-env-search-input"
               ariaLabel={t("env.page.searchPlaceholder")}
               placeholder={t("env.page.searchPlaceholder")}
@@ -1742,11 +1750,15 @@ export function EnvVarsPage() {
                 if (formNameError) setFormNameError(null);
               }}
             />
-            {(formNameError || (formName.trim() && !VALID_NAME_RE.test(formName.trim()))) && (
-              <span role="alert" className="pl-text-xs pl-text-danger">
-                {formNameError ?? t("env.toast.nameRequired")}
-              </span>
-            )}
+            <FieldError
+              message={
+                formNameError ||
+                (formName.trim() && !VALID_NAME_RE.test(formName.trim())
+                  ? t("env.toast.nameRequired")
+                  : null)
+              }
+              scrollIntoView={false}
+            />
             <datalist id="pl-env-existing-names">
               {existingNames.map((n) => (
                 <option key={n} value={n} />
@@ -1788,11 +1800,11 @@ export function EnvVarsPage() {
             {editingItem?.value && (
               <span className="pl-help-text">{t("env.modal.keepExistingHint")}</span>
             )}
-            {confirmEmptyValue && (
-              <span role="alert" className="pl-text-xs pl-text-warn">
-                {t("env.modal.emptyValueWarn")}
-              </span>
-            )}
+            <FieldError
+              tone="warn"
+              message={confirmEmptyValue ? t("env.modal.emptyValueWarn") : null}
+              scrollIntoView={false}
+            />
           </div>
 
           <label className="pl-field">

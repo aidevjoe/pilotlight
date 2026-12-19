@@ -21,63 +21,8 @@
 }
 
 .pl-schedule-trigger-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 4px;
   padding: 0 10px;
-  border-bottom: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-surface) 55%, var(--bg-sunken));
-}
-
-.pl-schedule-trigger-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 10px;
-  border: none;
-  background: transparent;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--transition-fast);
-}
-
-.pl-schedule-trigger-tab:hover {
-  color: var(--text-primary);
-}
-
-.pl-schedule-trigger-tab[data-active="true"] {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.pl-schedule-trigger-tab[data-active="true"]::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent-primary);
-}
-
-.pl-schedule-target-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.pl-schedule-target-tabs .pl-schedule-trigger-tab {
-  padding: 6px 4px 8px;
-}
-
-.pl-schedule-target-tabs .pl-schedule-trigger-tab[data-active="true"]::after {
-  left: 0;
-  right: 0;
 }
 
 .pl-schedule-recovery-box {
@@ -103,9 +48,8 @@
 
 .pl-schedule-trigger-bottom {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px 24px;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .pl-schedule-weekday-row {
@@ -113,10 +57,10 @@
   align-items: center;
 }
 
-.pl-schedule-offset-input {
+.pl-input.pl-schedule-offset-input {
   width: 78px;
-  min-height: 32px;
-  height: 32px;
+  min-height: 34px;
+  height: 34px;
   padding: 0 8px;
   text-align: center;
 }
@@ -485,8 +429,6 @@
 .pl-history-log-search {
   flex: 1;
   min-width: 140px;
-  height: 32px;
-  font-size: var(--text-sm);
 }
 
 .pl-history-log-select {

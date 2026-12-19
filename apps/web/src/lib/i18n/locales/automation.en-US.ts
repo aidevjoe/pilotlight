@@ -3,6 +3,8 @@ export const automationEnUS = {
   "schedules.defaultLabel": "Scheduled Task",
   "schedules.remaining.ready": "Ready",
   "schedules.remaining.due": "Due (awaiting schedule)",
+  "schedules.remaining.dueGlobalOff": "Due (auto patrol off)",
+  "schedules.remaining.dueManualOnly": "Due (manual only)",
   "schedules.remaining.sec": "{sec}s left ({time})",
   "schedules.remaining.min": "{mins} min left ({time})",
   "schedules.remaining.hour": "{hours} hr left ({time})",
@@ -61,7 +63,13 @@ export const automationEnUS = {
   "schedules.allEnabledDevices": "All enabled devices",
   "schedules.jitterOffTag": "Exact time",
   "schedules.nextFirePrefix": "Next run: ",
-  "schedules.patrolCardTitle": "Auto-Cooldown & Patrol Tasks",
+  "schedules.patrolCardTitle": "Cooldown Patrol Tasks",
+  "schedules.patrolGlobalOffBadge": "Auto Patrol Off",
+  "schedules.patrolGlobalOffHint":
+    "Global auto patrol is disabled in Settings → Runtime & Network. Tasks will only run manually or via schedules.",
+  "schedules.patrolManualOnlyHint":
+    "This script or target is not enrolled in auto patrol. It will only run manually or via schedules.",
+  "schedules.patrolGoSettings": "Settings",
   "schedules.resetAllCooldowns": "Reset All Cooldowns",
   "schedules.patrolEmptyTitle": "No tasks in cooldown",
   "schedules.patrolEmptyDetail":
@@ -267,6 +275,7 @@ export const automationEnUS = {
   "market.riskAll": "All risks",
   "market.riskLowOnly": "Risk: Low Only",
   "market.riskLowMedium": "Risk: Low / Medium",
+  "market.filterUpgradable": "Upgradable ({count})",
   "market.hitsEmptyTitle": "No matching scripts found",
   "market.hitsEmptyDetail": "Add a valid market source or adjust your filters.",
   "market.resetFilters": "Clear filters",

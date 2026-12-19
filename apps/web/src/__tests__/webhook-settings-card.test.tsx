@@ -588,7 +588,10 @@ describe("WebhookSettingsCard refactored UX", () => {
     const firstRowChildren = Array.from(ruleRows[0]?.children ?? []);
     expect(firstRowChildren[0]?.classList.contains("pl-webhook-source-combo")).toBe(true);
     expect(firstRowChildren[1]?.classList.contains("pl-webhook-rule-arrow")).toBe(true);
-    expect(firstRowChildren[2]?.tagName).toBe("INPUT");
+    expect(
+      firstRowChildren[2]?.tagName === "INPUT" ||
+        Boolean(firstRowChildren[2]?.querySelector('input[aria-label="Script Param"]')),
+    ).toBe(true);
 
     const sourcePathInputs = ruleRows.map((row) =>
       row.querySelector<HTMLInputElement>(".pl-webhook-source-path"),

@@ -361,10 +361,11 @@ export const scriptsZhCN = {
   // ScriptsPage — Cards, Entries & Batch bar
   "scripts.card.selectAria": "选择 {name}",
   "scripts.card.autoPatrolTitle": "点击调整后台自动巡检目标",
-  "scripts.card.autoPatrolPrefix": "自动巡检：",
+  "scripts.card.autoPatrolPrefix": "冷却巡检 · ",
+  "scripts.card.autoPatrolEnabled": "冷却巡检 · 已启用",
   "scripts.card.deviceCount": "{count} 个目标",
   "scripts.card.autoPatrolDisabledTitle": "未勾选巡检目标时不会自动巡检，点击去勾选设备或 Headless",
-  "scripts.card.autoPatrolDisabled": "未启用自动巡检",
+  "scripts.card.autoPatrolDisabled": "冷却巡检 · 未启用",
   "scripts.card.queuedMulti": "排队 ({count})",
   "scripts.card.queuedPos": "队列 #{pos}",
   "scripts.card.fullModeOnlyBadge": "仅完整模式",
@@ -450,7 +451,7 @@ export const scriptsZhCN = {
   "scripts.toast.envBindingsSaveFailed": "保存环境变量绑定失败",
   "scripts.detail.patrolDevices": "后台自动巡检目标",
   "scripts.detail.patrolHint":
-    "仅对勾选的设备或 Headless 目标自动触发后台冷却巡检；全部不选时不会后台自动运行（仍可手动运行或由定时计划触发）。",
+    "仅对勾选的设备或 Headless 目标自动触发后台冷却巡检；未勾选时不会后台自动运行（仍可手动运行或由定时计划触发）。",
   "scripts.detail.patrolNoCompatibleDevices": "暂无兼容该脚本平台的已登记设备",
   "scripts.detail.versionsHeader": "版本 (自动保留最近 3 个)",
   "scripts.detail.pruneOldVersions": "清理全部旧版本",

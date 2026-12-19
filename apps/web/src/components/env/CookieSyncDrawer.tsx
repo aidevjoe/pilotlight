@@ -41,6 +41,7 @@ import {
   FormErrorBanner,
   Input,
   Modal,
+  SearchInput,
   SegmentedControl,
   Select,
   Skeleton,
@@ -1272,24 +1273,27 @@ export function CookieSyncDrawer({
                       return (
                         <div className="pl-cs-rules-section">
                           {src.rules.length > 5 && (
-                            <Input
-                              type="search"
+                            <SearchInput
+                              size="sm"
                               className="pl-cs-rule-search"
+                              ariaLabel={t("env.cookieSync.ruleSearchPlaceholder")}
                               placeholder={t("env.cookieSync.ruleSearchPlaceholder")}
                               value={ruleSearchBySource[src.sourceId] ?? ""}
-                              onChange={(e) =>
+                              onChange={(next) =>
                                 setRuleSearchBySource((prev) => ({
                                   ...prev,
-                                  [src.sourceId]: e.target.value,
+                                  [src.sourceId]: next,
                                 }))
                               }
                             />
                           )}
 
                           {sorted.length === 0 ? (
-                            <div className="pl-cs-rule-empty muted">
-                              {t("env.cookieSync.ruleSearchEmpty")}
-                            </div>
+                            <EmptyState
+                              surface="dashed"
+                              compact
+                              detail={t("env.cookieSync.ruleSearchEmpty")}
+                            />
                           ) : (
                             <div className="pl-cs-rule-list">
                               {sorted.map(({ rule: r, envItem }) => {
@@ -1340,15 +1344,17 @@ export function CookieSyncDrawer({
                                                 : t("env.status.active")}
                                           </Badge>
                                         )}
-                                        <button
-                                          type="button"
-                                          className="pl-env-icon-btn pl-cs-rule-edit-btn"
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          iconOnly
+                                          className="pl-cs-rule-edit-btn"
                                           title={t("common.edit")}
                                           aria-label={t("common.edit")}
                                           onClick={() => openEditModal(src)}
                                         >
                                           <Pencil size={12} />
-                                        </button>
+                                        </Button>
                                       </div>
                                     </div>
 
@@ -1641,7 +1647,7 @@ export function CookieSyncDrawer({
             </div>
 
             {formRules.length === 0 ? (
-              <div className="pl-cs-rule-empty muted">{t("env.cookieSync.noRulesHint")}</div>
+              <EmptyState surface="dashed" compact detail={t("env.cookieSync.noRulesHint")} />
             ) : (
               formRules.map((rule, index) => {
                 const remarkOptions = remarksByEnvName.get(rule.envName.trim()) ?? [];

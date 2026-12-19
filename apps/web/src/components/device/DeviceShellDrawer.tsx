@@ -1,9 +1,9 @@
-import { Check, Copy, Eraser, Play, Terminal } from "lucide-react";
+import { Eraser, Play, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { StaticMessageKey } from "../../lib/i18n/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, Drawer, Input } from "../ui/index.js";
+import { Badge, Button, CopyButton, Drawer, EmptyState, Input } from "../ui/index.js";
 
 interface ShellEntry {
   id: number;
@@ -45,11 +45,9 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
   const [entries, setEntries] = useState<ShellEntry[]>([]);
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
-  const [copiedId, setCopiedId] = useState<number | null>(null);
   const seqRef = useRef(0);
   const deviceEpochRef = useRef(0);
   const focusTimerRef = useRef<number | null>(null);
-  const copiedTimerRef = useRef<number | null>(null);
   const outputRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -59,11 +57,6 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
     setRunning(false);
     setEntries([]);
     setHistoryIdx(-1);
-    setCopiedId(null);
-    if (copiedTimerRef.current !== null) {
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = null;
-    }
   }, [deviceId]);
 
   useEffect(() => {
@@ -79,10 +72,6 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
         focusTimerRef.current = null;
-      }
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
       }
     };
   }, []);
@@ -180,24 +169,6 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
     }
   };
 
-  const handleCopy = (entry: ShellEntry) => {
-    const text = [entry.stdout, entry.stderr, entry.error].filter(Boolean).join("\n").trim();
-    if (!text) return;
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setCopiedId(entry.id);
-        if (copiedTimerRef.current !== null) {
-          window.clearTimeout(copiedTimerRef.current);
-        }
-        copiedTimerRef.current = window.setTimeout(() => {
-          copiedTimerRef.current = null;
-          setCopiedId((prev) => (prev === entry.id ? null : prev));
-        }, 1400);
-      })
-      .catch(() => {});
-  };
-
   return (
     <Drawer
       open={open}
@@ -277,10 +248,12 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
         aria-label={t("devices.shell.outputAria")}
       >
         {entries.length === 0 ? (
-          <div className="pl-shell-empty">
-            <Terminal size={20} aria-hidden="true" />
-            <span>{t("devices.shell.empty")}</span>
-          </div>
+          <EmptyState
+            surface="borderless"
+            fill
+            icon={<Terminal size={20} />}
+            detail={t("devices.shell.empty")}
+          />
         ) : (
           entries.map((entry) => {
             const hasText = Boolean(entry.stdout || entry.stderr || entry.error);
@@ -301,15 +274,16 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
                     )}
                     {entry.truncated && <Badge tone="warn">{t("devices.shell.truncated")}</Badge>}
                     {hasText && (
-                      <button
-                        type="button"
-                        className="pl-diag-copy-btn"
-                        title={t("common.copy")}
-                        aria-label={t("common.copy")}
-                        onClick={() => handleCopy(entry)}
-                      >
-                        {copiedId === entry.id ? <Check size={12} /> : <Copy size={12} />}
-                      </button>
+                      <CopyButton
+                        variant="ghost"
+                        size="sm"
+                        iconSize={12}
+                        value={[entry.stdout, entry.stderr, entry.error]
+                          .filter(Boolean)
+                          .join("\n")
+                          .trim()}
+                        label={t("common.copy")}
+                      />
                     )}
                   </div>
                 </div>

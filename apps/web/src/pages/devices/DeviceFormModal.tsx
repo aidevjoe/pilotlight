@@ -13,6 +13,7 @@ import {
   Badge,
   Button,
   CollapsibleSection,
+  FieldError,
   Input,
   InternalIdMeta,
   Modal,
@@ -464,11 +465,7 @@ export function DeviceFormModal({
             <PlugZap size={13} /> {probing ? t("devices.form.probing") : t("devices.form.testConn")}
           </Button>
         </div>
-        {addrError && (
-          <div className="pl-field-error" role="alert">
-            {addrError}
-          </div>
-        )}
+        <FieldError message={addrError} />
       </div>
       <label className="pl-field">
         <span className="pl-label">{t("devices.form.nameLabel")}</span>

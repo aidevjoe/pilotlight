@@ -112,7 +112,7 @@ function ArtifactImageThumb({
           <a
             href={`${artifact.url}?download=1`}
             download={artifact.name}
-            className="pl-console-mini-icon"
+            className="pl-btn pl-btn-ghost pl-btn-sm pl-btn-icon"
             title={artifact.name}
             aria-label={`Download ${artifact.name}`}
           >

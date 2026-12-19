@@ -1,10 +1,16 @@
-import type {
-  DevicePlatform,
-  ScheduleDefinition,
-  TargetKind,
-  TimeWindowRange,
+import {
+  type DevicePlatform,
+  isHeadlessTargetId,
+  type PatrolEntryState,
+  type ScheduleDefinition,
+  type TargetKind,
+  type TimeWindowRange,
 } from "@pilot/contracts";
-import type { ScriptPlatformItem, ScriptTaskKindItem } from "../../lib/api/client.js";
+import type {
+  ScriptListItem,
+  ScriptPlatformItem,
+  ScriptTaskKindItem,
+} from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import type { TranslateFn } from "../../lib/i18n/index.js";
 
@@ -215,6 +221,77 @@ export function formatRemaining(
   if (mins < 60) return t("schedules.remaining.min", { mins, time: timeStr });
   const hours = (mins / 60).toFixed(1);
   return t("schedules.remaining.hour", { hours, time: timeStr });
+}
+
+export type PatrolAutoStatus = "auto" | "global-off" | "manual-only";
+
+export function resolvePatrolAutoStatus(
+  patrol: Pick<PatrolEntryState, "targetKind" | "targetId" | "activityId">,
+  opts: {
+    patrolEnabled: boolean;
+    isHeadlessMode?: boolean;
+    scriptMap: ReadonlyMap<string, ScriptListItem>;
+    deviceMap: ReadonlyMap<string, FleetDeviceItem>;
+  },
+): PatrolAutoStatus {
+  if (!opts.patrolEnabled) return "global-off";
+  const isHeadlessPatrol = patrol.targetKind === "headless" || isHeadlessTargetId(patrol.targetId);
+  if (opts.isHeadlessMode && !isHeadlessPatrol) return "manual-only";
+  if (!patrol.activityId.startsWith("script:")) return "manual-only";
+
+  const rest = patrol.activityId.slice("script:".length);
+  const sepIdx = rest.indexOf(":");
+  const scriptId = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+  const entryId = sepIdx >= 0 ? rest.slice(sepIdx + 1) : undefined;
+  const script = opts.scriptMap.get(scriptId);
+  if (!script?.enabled) return "manual-only";
+
+  if (entryId) {
+    const entry = script.entries?.find((e) => e.id === entryId);
+    if (!entry?.enabled) return "manual-only";
+    if ((entry.triggerMode ?? script.triggerMode) !== "cooldown") return "manual-only";
+  } else if (script.triggerMode !== "cooldown") {
+    return "manual-only";
+  }
+
+  const boundTargets = script.targetDevices ?? [];
+  if (isHeadlessPatrol) {
+    const explicitlyBound =
+      boundTargets.includes(patrol.targetId) || boundTargets.some((id) => isHeadlessTargetId(id));
+    return explicitlyBound ? "auto" : "manual-only";
+  }
+  const device = opts.deviceMap.get(patrol.targetId);
+  if (!device?.enabled) return "manual-only";
+  return boundTargets.includes(patrol.targetId) ? "auto" : "manual-only";
+}
+
+export function formatPatrolNextRun(
+  nextRunAt: number | undefined,
+  autoStatus: PatrolAutoStatus,
+  formatTime: (value?: string | number | Date | null) => string,
+  t: TranslateFn,
+  nowMs = Date.now(),
+): { text: string; title?: string } {
+  if (autoStatus === "auto") {
+    return { text: formatRemaining(nextRunAt, formatTime, t, nowMs) };
+  }
+  const hint =
+    autoStatus === "global-off"
+      ? t("schedules.patrolGlobalOffHint")
+      : t("schedules.patrolManualOnlyHint");
+  if (!nextRunAt || nextRunAt <= 0 || Math.round((nextRunAt - nowMs) / 1000) <= 0) {
+    return {
+      text:
+        autoStatus === "global-off"
+          ? t("schedules.remaining.dueGlobalOff")
+          : t("schedules.remaining.dueManualOnly"),
+      title: hint,
+    };
+  }
+  return {
+    text: formatRemaining(nextRunAt, formatTime, t, nowMs),
+    title: hint,
+  };
 }
 
 export type ScheduleStepSegment =

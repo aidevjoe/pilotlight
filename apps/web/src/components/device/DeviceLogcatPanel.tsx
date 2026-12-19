@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { LogcatEntryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, FilterChip, Input } from "../ui/index.js";
+import { Badge, Button, EmptyState, FilterChip, Input, SegmentedControl } from "../ui/index.js";
 
 const LEVELS = ["V", "D", "I", "W", "E"] as const;
 const MAX_LINES = 1200;
@@ -309,27 +309,19 @@ export function DeviceLogcatPanel({
       </div>
 
       <div className="pl-row pl-gap-1-5 pl-flex-wrap">
-        <div
-          role="toolbar"
-          className="pl-logcat-levels"
-          aria-label={t("devices.logcat.levelsAria")}
-        >
-          {LEVELS.map((lv) => (
-            <button
-              key={lv}
-              type="button"
-              className="pl-logcat-lv-btn"
-              data-level={lv}
-              data-active={level === lv ? "true" : undefined}
-              onClick={() => {
-                setEntries([]);
-                setLevel(lv);
-              }}
-            >
-              {lv}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl<(typeof LEVELS)[number]>
+          compact
+          value={level}
+          onChange={(lv) => {
+            setEntries([]);
+            setLevel(lv);
+          }}
+          ariaLabel={t("devices.logcat.levelsAria")}
+          options={LEVELS.map((lv) => ({
+            value: lv,
+            label: <span className="mono">{lv}</span>,
+          }))}
+        />
 
         <FilterChip
           active={foregroundOnly}
@@ -389,27 +381,36 @@ export function DeviceLogcatPanel({
 
       <div ref={listRef} className="pl-logcat-stream mono">
         {filtered.length === 0 ? (
-          <div className="pl-logcat-empty">
-            {status === "connecting" ? (
-              <>
-                <RefreshCw size={16} className="pl-spin muted" aria-hidden="true" />
-                <span>{t("devices.logcat.connectingMsg")}</span>
-              </>
-            ) : entries.length > 0 && keyword.trim() ? (
-              <>
-                <Terminal size={16} className="muted" aria-hidden="true" />
-                <span>{t("devices.logcat.noMatchMsg", { keyword: keyword.trim() })}</span>
+          status === "connecting" ? (
+            <EmptyState
+              surface="borderless"
+              fill
+              compact
+              icon={<RefreshCw size={16} className="pl-spin" />}
+              detail={t("devices.logcat.connectingMsg")}
+            />
+          ) : entries.length > 0 && keyword.trim() ? (
+            <EmptyState
+              surface="borderless"
+              fill
+              compact
+              icon={<Terminal size={16} />}
+              detail={t("devices.logcat.noMatchMsg", { keyword: keyword.trim() })}
+              action={
                 <Button size="sm" variant="ghost" onClick={() => setKeyword("")}>
                   {t("devices.logcat.clearFilterBtn")}
                 </Button>
-              </>
-            ) : (
-              <>
-                <Terminal size={16} className="muted" aria-hidden="true" />
-                <span>{t("devices.logcat.emptyMsg")}</span>
-              </>
-            )}
-          </div>
+              }
+            />
+          ) : (
+            <EmptyState
+              surface="borderless"
+              fill
+              compact
+              icon={<Terminal size={16} />}
+              detail={t("devices.logcat.emptyMsg")}
+            />
+          )
         ) : (
           filtered.map((item) => (
             <div key={item.id} className="pl-logcat-line" data-level={item.level}>

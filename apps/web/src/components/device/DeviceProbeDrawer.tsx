@@ -1,6 +1,5 @@
 import type { DevicePlatform } from "@pilot/contracts";
 import {
-  AlertTriangle,
   AppWindow,
   Check,
   Clock,
@@ -16,7 +15,16 @@ import { api } from "../../lib/api/client.js";
 import type { DeviceForegroundPayload } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
-import { Badge, Button, Drawer, Input, Skeleton } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  Drawer,
+  EmptyState,
+  FormErrorBanner,
+  Input,
+  Skeleton,
+} from "../ui/index.js";
 
 const RECENT_URLS_STORAGE_KEY = "pilotlight.probe.recentUrls";
 const MAX_RECENT_URLS = 6;
@@ -112,16 +120,6 @@ export function DeviceProbeDrawer({
       setCopiedField((cur) => (cur === field ? null : cur));
     }, 1600);
   }, []);
-
-  const copyValue = useCallback(
-    (field: string, text: string, toastTitle: string) => {
-      void navigator.clipboard?.writeText(text).then(() => {
-        markCopied(field);
-        onNotify?.(toastTitle, { tone: "success", detail: text });
-      });
-    },
-    [markCopied, onNotify],
-  );
 
   const startAppSnippet = foregroundInfo?.packageName
     ? `await ctx.device.app.start(${JSON.stringify(foregroundInfo.packageName)});`
@@ -270,18 +268,19 @@ export function DeviceProbeDrawer({
           {loading && !foregroundInfo && !probeError ? (
             <Skeleton rows={3} />
           ) : probeError ? (
-            <div className="pl-diag-alert" data-tone="danger">
-              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-              <div className="pl-flex-1 pl-min-w-0">
-                <div style={{ fontWeight: 600, marginBottom: 2 }}>
-                  {t("devices.probe.errorTitle")}
-                </div>
-                <div className="mono pl-text-xs pl-break-words">{probeError}</div>
+            <FormErrorBanner
+              scrollIntoView={false}
+              action={
+                <Button size="sm" onClick={() => void fetchForeground()}>
+                  <RefreshCw size={12} /> {t("devices.probe.retryBtn")}
+                </Button>
+              }
+            >
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                {t("devices.probe.errorTitle")}
               </div>
-              <Button size="sm" onClick={() => void fetchForeground()}>
-                <RefreshCw size={12} /> {t("devices.probe.retryBtn")}
-              </Button>
-            </div>
+              <div className="mono pl-text-xs pl-break-words">{probeError}</div>
+            </FormErrorBanner>
           ) : hasForegroundData && foregroundInfo ? (
             <div className="pl-probe-fields">
               <div className="pl-probe-kv-item">
@@ -294,22 +293,19 @@ export function DeviceProbeDrawer({
                     {foregroundInfo.packageName || t("devices.console.probeUnknown")}
                   </code>
                   {foregroundInfo.packageName && (
-                    <Button
+                    <CopyButton
                       size="sm"
                       variant="ghost"
-                      iconOnly
-                      title={t("devices.console.copyPkgTitle")}
-                      aria-label={t("devices.console.copyPkgTitle")}
-                      onClick={() =>
-                        copyValue(
-                          "pkg",
-                          foregroundInfo.packageName,
-                          t("devices.console.copiedPkgToast"),
-                        )
+                      iconSize={12}
+                      value={foregroundInfo.packageName}
+                      label={t("devices.console.copyPkgTitle")}
+                      onCopied={(val) =>
+                        onNotify?.(t("devices.console.copiedPkgToast"), {
+                          tone: "success",
+                          detail: val,
+                        })
                       }
-                    >
-                      {copiedField === "pkg" ? <Check size={12} /> : <Copy size={12} />}
-                    </Button>
+                    />
                   )}
                 </div>
               </div>
@@ -321,22 +317,19 @@ export function DeviceProbeDrawer({
                     <code className="mono pl-probe-val" title={foregroundInfo.activity}>
                       {foregroundInfo.activity}
                     </code>
-                    <Button
+                    <CopyButton
                       size="sm"
                       variant="ghost"
-                      iconOnly
-                      title={t("devices.console.copyComponentTitle")}
-                      aria-label={t("devices.console.copyComponentTitle")}
-                      onClick={() =>
-                        copyValue(
-                          "activity",
-                          foregroundInfo.activity,
-                          t("devices.console.copiedActivityToast"),
-                        )
+                      iconSize={12}
+                      value={foregroundInfo.activity}
+                      label={t("devices.console.copyComponentTitle")}
+                      onCopied={(val) =>
+                        onNotify?.(t("devices.console.copiedActivityToast"), {
+                          tone: "success",
+                          detail: val,
+                        })
                       }
-                    >
-                      {copiedField === "activity" ? <Check size={12} /> : <Copy size={12} />}
-                    </Button>
+                    />
                   </div>
                 </div>
               )}
@@ -348,22 +341,19 @@ export function DeviceProbeDrawer({
                     <code className="mono pl-probe-val" title={foregroundInfo.component}>
                       {foregroundInfo.component}
                     </code>
-                    <Button
+                    <CopyButton
                       size="sm"
                       variant="ghost"
-                      iconOnly
-                      title={t("devices.console.copyComponentTitle")}
-                      aria-label={t("devices.console.copyComponentTitle")}
-                      onClick={() =>
-                        copyValue(
-                          "component",
-                          foregroundInfo.component,
-                          t("devices.console.copiedActivityToast"),
-                        )
+                      iconSize={12}
+                      value={foregroundInfo.component}
+                      label={t("devices.console.copyComponentTitle")}
+                      onCopied={(val) =>
+                        onNotify?.(t("devices.console.copiedActivityToast"), {
+                          tone: "success",
+                          detail: val,
+                        })
                       }
-                    >
-                      {copiedField === "component" ? <Check size={12} /> : <Copy size={12} />}
-                    </Button>
+                    />
                   </div>
                 </div>
               )}
@@ -372,9 +362,10 @@ export function DeviceProbeDrawer({
                 <div className="pl-probe-snippet">
                   <div className="pl-between pl-gap-1-5">
                     <span className="muted pl-text-2xs">{t("devices.probe.snippetTitle")}</span>
-                    <button
-                      type="button"
-                      className="pl-diag-copy-btn"
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      iconOnly
                       title={
                         copiedField === "startApp"
                           ? t("devices.probe.copiedBtn")
@@ -384,17 +375,19 @@ export function DeviceProbeDrawer({
                       onClick={handleCopyStartApp}
                     >
                       {copiedField === "startApp" ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
+                    </Button>
                   </div>
                   <code className="mono pl-probe-snippet-code">{startAppSnippet}</code>
                 </div>
               )}
             </div>
           ) : (
-            <div className="pl-diag-ocr-empty">
-              <div className="pl-font-semibold pl-text-sm">{t("devices.probe.emptyTitle")}</div>
-              <div className="muted pl-text-xs">{t("devices.probe.emptyDetail")}</div>
-            </div>
+            <EmptyState
+              surface="dashed"
+              compact
+              title={t("devices.probe.emptyTitle")}
+              detail={t("devices.probe.emptyDetail")}
+            />
           )}
         </article>
 
@@ -455,10 +448,10 @@ export function DeviceProbeDrawer({
                 <span className="muted pl-text-xs pl-font-semibold">
                   {t("devices.probe.recentUrlsTitle")}
                 </span>
-                <button type="button" className="pl-inline-action-btn" onClick={clearRecentUrls}>
+                <Button size="sm" variant="ghost" onClick={clearRecentUrls}>
                   <Trash2 size={11} />
                   <span>{t("devices.probe.clearRecentBtn")}</span>
-                </button>
+                </Button>
               </div>
               <div className="pl-probe-recent-list">
                 {recentUrls.map((url) => (

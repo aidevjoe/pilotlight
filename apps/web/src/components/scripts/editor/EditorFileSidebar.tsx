@@ -186,8 +186,10 @@ export function EditorFileSidebar({
                   )}
                 </button>
                 {!isEntry && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     className="pl-editor-file-delete"
                     aria-label={t("scripts.editor.deleteFileAria", {
                       path: file.path,
@@ -196,7 +198,7 @@ export function EditorFileSidebar({
                     onClick={() => setPendingDelete({ kind: "file", path: file.path })}
                   >
                     <Trash2 size={12} />
-                  </button>
+                  </Button>
                 )}
               </div>
             );
@@ -252,9 +254,10 @@ export function EditorFileSidebar({
                   <div className="muted pl-text-2xs">{formatFileSize(asset.sizeBytes)}</div>
                 </div>
                 {isImage && !isHeadless && (
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     title={t("scripts.editor.insertFindImageTitle")}
                     aria-label={t("scripts.editor.insertFindImageAria", {
                       path: asset.path,
@@ -276,12 +279,13 @@ export function EditorFileSidebar({
                     }}
                   >
                     <Code2 size={11} />
-                  </button>
+                  </Button>
                 )}
                 {editingExisting && scriptId && (
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     title={t("scripts.editor.deleteAssetTitle", {
                       path: asset.path,
                     })}
@@ -292,7 +296,7 @@ export function EditorFileSidebar({
                     onClick={() => setPendingDelete({ kind: "asset", path: asset.path })}
                   >
                     <Trash2 size={11} />
-                  </button>
+                  </Button>
                 )}
               </div>
             );

@@ -1,5 +1,14 @@
 import type { AppConfig } from "@pilot/contracts";
-import { LayoutGrid, Monitor, Plus, Scan } from "lucide-react";
+import {
+  Activity,
+  ChevronDown,
+  LayoutGrid,
+  Monitor,
+  Play,
+  Plus,
+  Scan,
+  Smartphone,
+} from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -19,17 +28,21 @@ import {
   resolveScriptParams,
 } from "../components/scripts/ScriptParamsForm.js";
 import {
+  Badge,
   Button,
   Card,
   ConfirmDialog,
+  Drawer,
   EmptyState,
   ErrorState,
   PageHeader,
   SegmentedControl,
+  Tabs,
 } from "../components/ui/index.js";
 import { api, type ScriptListItem } from "../lib/api/client.js";
 import type { FleetDeviceItem, ScannedDeviceItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
+import { formatActiveRunLabel, formatPlatform } from "../lib/labels.js";
 import {
   cancelQueueButtonLabel,
   findScopeQueuedRuns,
@@ -40,7 +53,7 @@ import {
   useAppStore,
 } from "../lib/store.js";
 import { DeviceFormModal, type DeviceFormTarget } from "./devices/DeviceFormModal.js";
-import { DeviceListRail } from "./devices/DeviceListRail.js";
+import { DeviceListItems, DeviceListRail } from "./devices/DeviceListRail.js";
 import { DeviceLogsColumn, type DeviceLogsTab } from "./devices/DeviceLogsColumn.js";
 import { DeviceParamRunModal } from "./devices/DeviceParamRunModal.js";
 import { DeviceScanModal } from "./devices/DeviceScanModal.js";
@@ -59,6 +72,7 @@ const STAGE_LOGS_ORDER_STORAGE_KEY = "pilot.devices.stageLogsOrder";
 
 type StageLayoutPref = "auto" | "wide" | "split";
 type StageLogsOrder = "stage-first" | "logs-first";
+type MobileWorkbenchTab = "stage" | "quickrun" | "logs";
 type WorkbenchColWidths = { rail: number; middle: number; wideTopPct: number };
 type ResizeAxis = "rail" | "middle" | "wideTop";
 
@@ -118,7 +132,6 @@ export function DevicesPage() {
     setActiveDeviceId,
     syncTargetIds,
     toggleSyncTarget,
-    clearSyncTargets,
     status,
     statusError,
     updateInfo,
@@ -153,6 +166,22 @@ export function DevicesPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [streamPaused, setStreamPaused] = useState(false);
   const [logsTab, setLogsTab] = useState<DeviceLogsTab>("run");
+  const [mobileTab, setMobileTab] = useState<MobileWorkbenchTab>("stage");
+  const [mobileDeviceDrawerOpen, setMobileDeviceDrawerOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 1023px)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(max-width: 1023px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+  const stageHiddenOnMobile = isMobileViewport && mobileTab !== "stage";
   const [stageScreenSize, setStageScreenSize] = useState<{ width: number; height: number } | null>(
     null,
   );
@@ -991,148 +1020,271 @@ export function DevicesPage() {
           syncTargetIds={syncTargetIds}
           appConfig={appConfig}
           onToggleSyncTarget={toggleSyncTarget}
-          onClearSyncTargets={clearSyncTargets}
           onOpenDevice={selectDevice}
           onOpenCastingSettings={() => navigate("settings", "casting")}
           onNotify={pushToast}
         />
       ) : (
-        <div
-          ref={workbenchRef}
-          className="pl-split-workbench"
-          data-resizable="true"
-          data-layout={isWideStageLayout ? "wide" : "split"}
-          data-rail={railCollapsed ? "collapsed" : "expanded"}
-          data-order={stageLogsOrder}
-          style={
-            {
-              "--pl-rail-w": `${colWidths.rail}px`,
-              "--pl-mid-w": `${colWidths.middle}px`,
-              "--pl-wide-top-h": `${colWidths.wideTopPct}%`,
-            } as CSSProperties
-          }
-        >
-          <DeviceListRail
-            devices={devices}
-            selectedDev={selectedDev}
-            activeRuns={activeRuns}
-            queuedRuns={queuedRuns}
-            activeInterventions={activeInterventions}
-            quickRunGroups={quickRunGroups}
-            stoppingKey={stoppingKey}
-            getQuickRunState={quickRunState}
-            onAddDevice={() => void handleScan()}
-            onSelectDevice={selectDevice}
-            onEditDevice={openEdit}
-            onNavigateAutomation={(deviceId) => {
-              if (deviceId) setActiveDeviceId(deviceId);
-              navigate("automation", "installed");
-            }}
-            onQuickRun={handleQuickRun}
-            onStopQuickRuns={(key, runIds, name, isQueued) =>
-              void stopQuickRuns(key, runIds, name, isQueued)
-            }
-          />
-
+        <>
           {selectedDev && (
-            <hr
-              className="pl-workbench-resizer pl-workbench-resizer-rail"
-              tabIndex={0}
-              aria-orientation="vertical"
-              aria-valuemin={240}
-              aria-valuemax={480}
-              aria-valuenow={colWidths.rail}
-              aria-label={t("devices.stage.resizeRailAria")}
-              data-resizing={resizingAxis === "rail" ? "true" : undefined}
-              onPointerDown={(e) => handleResizerPointerDown("rail", e)}
-              onPointerMove={handleResizerPointerMove}
-              onPointerUp={handleResizerPointerEnd}
-              onPointerCancel={handleResizerPointerEnd}
-              onDoubleClick={() => handleResizerReset("rail")}
-              onKeyDown={(e) => handleResizerKeyDown("rail", e)}
-            />
+            <div className="pl-mobile-workbench-bar">
+              <div className="pl-mobile-device-bar">
+                <Button
+                  variant="ghost"
+                  className="pl-mobile-device-trigger"
+                  aria-label={t("devices.mobile.switchDeviceAria")}
+                  onClick={() => setMobileDeviceDrawerOpen(true)}
+                >
+                  <span
+                    className="pl-status-dot"
+                    data-state={
+                      deviceActiveRun
+                        ? "running"
+                        : selectedDev.connectionStatus === "error"
+                          ? "offline"
+                          : "online"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="pl-mobile-device-info">
+                    <strong className="pl-mobile-device-name">{selectedDev.name}</strong>
+                    <span className="pl-mobile-device-sub">
+                      {formatActiveRunLabel(deviceActiveRun, selectedDev.lease?.ownerLabel) ??
+                        formatPlatform(selectedDev.platform)}
+                    </span>
+                  </span>
+                  {activeInterventions.some(
+                    (item) => item.deviceId === selectedDev.deviceId && item.status === "waiting",
+                  ) && (
+                    <Badge tone="warn" dot pulse>
+                      {t("devices.wall.pendingHuman")}
+                    </Badge>
+                  )}
+                  <ChevronDown size={15} className="pl-mobile-device-chevron" aria-hidden="true" />
+                </Button>
+              </div>
+              <Tabs<MobileWorkbenchTab>
+                variant="underline"
+                className="pl-mobile-workbench-tabs"
+                ariaLabel={t("devices.mobile.tabAria")}
+                value={mobileTab}
+                onChange={setMobileTab}
+                items={[
+                  {
+                    id: "stage",
+                    label: (
+                      <>
+                        <Smartphone size={13} style={{ flexShrink: 0 }} />
+                        <span>{t("devices.mobile.tabStage")}</span>
+                      </>
+                    ),
+                  },
+                  {
+                    id: "quickrun",
+                    label: (
+                      <>
+                        <Play size={13} style={{ flexShrink: 0 }} />
+                        <span>{t("devices.mobile.tabQuickRun")}</span>
+                      </>
+                    ),
+                  },
+                  {
+                    id: "logs",
+                    label: (
+                      <>
+                        <Activity size={13} style={{ flexShrink: 0 }} />
+                        <span>{t("devices.mobile.tabLogs")}</span>
+                        {deviceActiveRun && (
+                          <span className="pl-mobile-tab-dot" aria-hidden="true" />
+                        )}
+                      </>
+                    ),
+                  },
+                ]}
+              />
+            </div>
           )}
 
-          {selectedDev &&
-            (() => {
-              const stageNode = (
-                <DeviceStageColumn
-                  key="stage"
-                  selectedDev={selectedDev}
-                  appConfig={appConfig}
-                  monitorOpen={monitorOpen}
-                  hasActiveRun={Boolean(deviceActiveRun)}
-                  streamPaused={streamPaused}
-                  logcatActive={logsTab === "logcat"}
-                  onToggleLogcat={() =>
-                    setLogsTab((prev) => (prev === "logcat" ? "run" : "logcat"))
-                  }
-                  isWideLayout={isWideStageLayout}
-                  autoLandscape={stageLayoutPref === "auto" && isStageLandscape}
-                  onToggleWideLayout={handleToggleWideLayout}
-                  railCollapsed={railCollapsed}
-                  onToggleRailCollapsed={handleToggleRailCollapsed}
-                  isDragging={draggingCol === "stage"}
-                  isDropTarget={dropTargetCol === "stage"}
-                  dragOffset={draggingCol === "stage" ? dragOffset : null}
-                  onColRef={(el) => {
-                    stageColRef.current = el;
-                  }}
-                  onCardPointerDown={(e) => handleCardPointerDown("stage", e)}
-                  onScreenSizeChange={setStageScreenSize}
-                  screenConsoleRef={screenConsoleRef}
-                  onPausedChange={setStreamPaused}
-                  onOpenCastingSettings={() => navigate("settings", "casting")}
-                  onScriptCreated={() => void loadAux()}
-                />
-              );
-              const logsNode = (
-                <DeviceLogsColumn
-                  key="logs"
-                  selectedDev={selectedDev}
-                  deviceActiveRun={deviceActiveRun}
-                  activeTab={logsTab}
-                  isDragging={draggingCol === "logs"}
-                  isDropTarget={dropTargetCol === "logs"}
-                  dragOffset={draggingCol === "logs" ? dragOffset : null}
-                  onColRef={(el) => {
-                    logsColRef.current = el;
-                  }}
-                  onTabChange={setLogsTab}
-                  onCardPointerDown={(e) => handleCardPointerDown("logs", e)}
-                />
-              );
-              const middleAxis: ResizeAxis = isWideStageLayout ? "wideTop" : "middle";
-              return (
-                <>
-                  {stageLogsOrder === "stage-first" ? stageNode : logsNode}
-                  <hr
-                    className="pl-workbench-resizer pl-workbench-resizer-middle"
-                    tabIndex={0}
-                    data-axis={isWideStageLayout ? "y" : undefined}
-                    aria-orientation={isWideStageLayout ? "horizontal" : "vertical"}
-                    aria-valuemin={isWideStageLayout ? 35 : 300}
-                    aria-valuemax={isWideStageLayout ? 80 : 900}
-                    aria-valuenow={isWideStageLayout ? colWidths.wideTopPct : colWidths.middle}
-                    aria-label={
-                      isWideStageLayout
-                        ? t("devices.stage.resizeWideSplitAria")
-                        : t("devices.stage.resizeMiddleAria")
-                    }
-                    data-resizing={resizingAxis === middleAxis ? "true" : undefined}
-                    onPointerDown={(e) => handleResizerPointerDown(middleAxis, e)}
-                    onPointerMove={handleResizerPointerMove}
-                    onPointerUp={handleResizerPointerEnd}
-                    onPointerCancel={handleResizerPointerEnd}
-                    onDoubleClick={() => handleResizerReset(middleAxis)}
-                    onKeyDown={(e) => handleResizerKeyDown(middleAxis, e)}
+          <div
+            ref={workbenchRef}
+            className="pl-split-workbench"
+            data-resizable="true"
+            data-layout={isWideStageLayout ? "wide" : "split"}
+            data-rail={railCollapsed ? "collapsed" : "expanded"}
+            data-order={stageLogsOrder}
+            data-mobile-tab={mobileTab}
+            style={
+              {
+                "--pl-rail-w": `${colWidths.rail}px`,
+                "--pl-mid-w": `${colWidths.middle}px`,
+                "--pl-wide-top-h": `${colWidths.wideTopPct}%`,
+              } as CSSProperties
+            }
+          >
+            <DeviceListRail
+              devices={devices}
+              selectedDev={selectedDev}
+              activeRuns={activeRuns}
+              queuedRuns={queuedRuns}
+              activeInterventions={activeInterventions}
+              quickRunGroups={quickRunGroups}
+              stoppingKey={stoppingKey}
+              getQuickRunState={quickRunState}
+              onAddDevice={() => void handleScan()}
+              onSelectDevice={selectDevice}
+              onEditDevice={openEdit}
+              onNavigateAutomation={(deviceId) => {
+                if (deviceId) setActiveDeviceId(deviceId);
+                navigate("automation", "installed");
+              }}
+              onQuickRun={handleQuickRun}
+              onStopQuickRuns={(key, runIds, name, isQueued) =>
+                void stopQuickRuns(key, runIds, name, isQueued)
+              }
+            />
+
+            {selectedDev && (
+              <hr
+                className="pl-workbench-resizer pl-workbench-resizer-rail"
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-valuemin={240}
+                aria-valuemax={480}
+                aria-valuenow={colWidths.rail}
+                aria-label={t("devices.stage.resizeRailAria")}
+                data-resizing={resizingAxis === "rail" ? "true" : undefined}
+                onPointerDown={(e) => handleResizerPointerDown("rail", e)}
+                onPointerMove={handleResizerPointerMove}
+                onPointerUp={handleResizerPointerEnd}
+                onPointerCancel={handleResizerPointerEnd}
+                onDoubleClick={() => handleResizerReset("rail")}
+                onKeyDown={(e) => handleResizerKeyDown("rail", e)}
+              />
+            )}
+
+            {selectedDev &&
+              (() => {
+                const stageNode = (
+                  <DeviceStageColumn
+                    key="stage"
+                    selectedDev={selectedDev}
+                    appConfig={appConfig}
+                    monitorOpen={monitorOpen}
+                    stageHiddenOnMobile={stageHiddenOnMobile}
+                    hasActiveRun={Boolean(deviceActiveRun)}
+                    streamPaused={streamPaused}
+                    logcatActive={logsTab === "logcat"}
+                    onToggleLogcat={() => {
+                      const nextTab = logsTab === "logcat" ? "run" : "logcat";
+                      setLogsTab(nextTab);
+                      if (nextTab === "logcat" && window.innerWidth < 1024) {
+                        setMobileTab("logs");
+                      }
+                    }}
+                    isWideLayout={isWideStageLayout}
+                    autoLandscape={stageLayoutPref === "auto" && isStageLandscape}
+                    onToggleWideLayout={handleToggleWideLayout}
+                    railCollapsed={railCollapsed}
+                    onToggleRailCollapsed={handleToggleRailCollapsed}
+                    isDragging={draggingCol === "stage"}
+                    isDropTarget={dropTargetCol === "stage"}
+                    dragOffset={draggingCol === "stage" ? dragOffset : null}
+                    onColRef={(el) => {
+                      stageColRef.current = el;
+                    }}
+                    onCardPointerDown={(e) => handleCardPointerDown("stage", e)}
+                    onScreenSizeChange={setStageScreenSize}
+                    screenConsoleRef={screenConsoleRef}
+                    onPausedChange={setStreamPaused}
+                    onOpenCastingSettings={() => navigate("settings", "casting")}
+                    onScriptCreated={() => void loadAux()}
                   />
-                  {stageLogsOrder === "stage-first" ? logsNode : stageNode}
-                </>
-              );
-            })()}
-        </div>
+                );
+                const logsNode = (
+                  <DeviceLogsColumn
+                    key="logs"
+                    selectedDev={selectedDev}
+                    deviceActiveRun={deviceActiveRun}
+                    activeTab={logsTab}
+                    isDragging={draggingCol === "logs"}
+                    isDropTarget={dropTargetCol === "logs"}
+                    dragOffset={draggingCol === "logs" ? dragOffset : null}
+                    onColRef={(el) => {
+                      logsColRef.current = el;
+                    }}
+                    onTabChange={setLogsTab}
+                    onCardPointerDown={(e) => handleCardPointerDown("logs", e)}
+                  />
+                );
+                const middleAxis: ResizeAxis = isWideStageLayout ? "wideTop" : "middle";
+                return (
+                  <>
+                    {stageLogsOrder === "stage-first" ? stageNode : logsNode}
+                    <hr
+                      className="pl-workbench-resizer pl-workbench-resizer-middle"
+                      tabIndex={0}
+                      data-axis={isWideStageLayout ? "y" : undefined}
+                      aria-orientation={isWideStageLayout ? "horizontal" : "vertical"}
+                      aria-valuemin={isWideStageLayout ? 35 : 300}
+                      aria-valuemax={isWideStageLayout ? 80 : 900}
+                      aria-valuenow={isWideStageLayout ? colWidths.wideTopPct : colWidths.middle}
+                      aria-label={
+                        isWideStageLayout
+                          ? t("devices.stage.resizeWideSplitAria")
+                          : t("devices.stage.resizeMiddleAria")
+                      }
+                      data-resizing={resizingAxis === middleAxis ? "true" : undefined}
+                      onPointerDown={(e) => handleResizerPointerDown(middleAxis, e)}
+                      onPointerMove={handleResizerPointerMove}
+                      onPointerUp={handleResizerPointerEnd}
+                      onPointerCancel={handleResizerPointerEnd}
+                      onDoubleClick={() => handleResizerReset(middleAxis)}
+                      onKeyDown={(e) => handleResizerKeyDown(middleAxis, e)}
+                    />
+                    {stageLogsOrder === "stage-first" ? logsNode : stageNode}
+                  </>
+                );
+              })()}
+          </div>
+        </>
       )}
+
+      <Drawer
+        open={mobileDeviceDrawerOpen}
+        title={t("devices.mobile.switcherTitle", { count: devices.length })}
+        headerActions={
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            title={t("devices.list.addTitle")}
+            aria-label={t("devices.list.addTitle")}
+            onClick={() => {
+              setMobileDeviceDrawerOpen(false);
+              void handleScan();
+            }}
+          >
+            <Plus size={16} />
+          </Button>
+        }
+        onClose={() => setMobileDeviceDrawerOpen(false)}
+      >
+        <DeviceListItems
+          devices={devices}
+          selectedDev={selectedDev}
+          activeRuns={activeRuns}
+          queuedRuns={queuedRuns}
+          activeInterventions={activeInterventions}
+          onSelectDevice={(dev) => {
+            selectDevice(dev);
+            setMobileDeviceDrawerOpen(false);
+          }}
+          onEditDevice={(dev) => {
+            setMobileDeviceDrawerOpen(false);
+            openEdit(dev);
+          }}
+        />
+      </Drawer>
 
       <DeviceScanModal
         open={scanModalOpen}

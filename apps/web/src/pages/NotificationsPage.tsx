@@ -329,13 +329,20 @@ export function NotificationsPage() {
     return t(CHANNEL_TYPE_LABEL_KEYS[type]);
   };
 
+  const hasWebPushChannel = useMemo(() => channels.some((c) => c.type === "web_push"), [channels]);
+  const hasOtherWebPushChannel = useMemo(
+    () => channels.some((c) => c.type === "web_push" && (!editingChannel || c.channelId !== chId)),
+    [channels, editingChannel, chId],
+  );
+
   const openCreateChannel = () => {
+    const initialType: NotificationChannelConfig["type"] = hasWebPushChannel ? "bark" : "web_push";
     setEditingChannel(false);
     setEditingSecretMasks({});
     setChFieldErrors({});
     setChId(`ch-${Date.now().toString(36)}`);
-    setChType("web_push");
-    setChName(t("notify.defaultWebPushName"));
+    setChType(initialType);
+    setChName(defaultChannelNameForType(initialType));
     setChEnabled(true);
     resetChannelFields();
     setChModal(true);
@@ -1059,7 +1066,7 @@ export function NotificationsPage() {
           </Card>
 
           <WebPushCard
-            hasWebPushChannel={channels.some((c) => c.type === "web_push")}
+            hasWebPushChannel={hasWebPushChannel}
             onChannelsChanged={load}
             onSubscriptionsChanged={setWebPushSubCount}
           />
@@ -1475,6 +1482,7 @@ export function NotificationsPage() {
                             variant="ghost"
                             iconOnly
                             disabled={deletingLogId === l.id || clearingLogs}
+                            title={t("notify.deleteLogAria")}
                             aria-label={t("notify.deleteLogAria")}
                             onClick={() => void deleteLog(l.id)}
                           >
@@ -1546,6 +1554,7 @@ export function NotificationsPage() {
                         variant="ghost"
                         iconOnly
                         disabled={deletingLogId === l.id || clearingLogs}
+                        title={t("notify.deleteLogAria")}
                         aria-label={t("notify.deleteLogAria")}
                         onClick={() => void deleteLog(l.id)}
                       >
@@ -1591,7 +1600,9 @@ export function NotificationsPage() {
                 setChType(nextType);
               }}
             >
-              <option value="web_push">{t("notify.channelOption.webPush")}</option>
+              {!hasOtherWebPushChannel && (
+                <option value="web_push">{t("notify.channelOption.webPush")}</option>
+              )}
               <option value="bark">Bark</option>
               <option value="feishu">{t("notify.channelOption.feishu")}</option>
               <option value="dingtalk">{t("notify.channelOption.dingtalk")}</option>

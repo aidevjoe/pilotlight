@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { ScriptListItem } from "../lib/api/client.js";
+import type { FleetDeviceItem } from "../lib/api/types.js";
 import type { TranslateFn } from "../lib/i18n/index.js";
 import {
   addMinutesHHMM,
   formatCompactNextFire,
+  formatPatrolNextRun,
   groupScheduleSteps,
   parseMinutesHHMM,
+  resolvePatrolAutoStatus,
   type ScriptTargetOption,
   suggestNextTime,
   suggestNextWindow,
@@ -120,5 +124,80 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
     expect(formatCompactNextFire(new Date(2027, 0, 2, 8, 30, 0).getTime(), t, now)).toBe(
       "2027/01/02 08:30",
     );
+  });
+
+  it("resolves auto-patrol status across global switch, script binding, and device state", () => {
+    const headlessScript = {
+      scriptId: "demo.checkin",
+      name: "Demo Checkin",
+      enabled: true,
+      triggerMode: "cooldown",
+      targetDevices: ["headless:default"],
+    } as unknown as ScriptListItem;
+    const unboundScript = {
+      scriptId: "demo.manual",
+      name: "Demo Manual",
+      enabled: true,
+      triggerMode: "cooldown",
+      targetDevices: [],
+    } as unknown as ScriptListItem;
+    const scriptMap = new Map<string, ScriptListItem>([
+      [headlessScript.scriptId, headlessScript],
+      [unboundScript.scriptId, unboundScript],
+    ]);
+    const deviceMap = new Map<string, FleetDeviceItem>([
+      ["dev-1", { deviceId: "dev-1", name: "Phone 1", enabled: true } as FleetDeviceItem],
+    ]);
+
+    expect(
+      resolvePatrolAutoStatus(
+        { targetKind: "headless", targetId: "headless:default", activityId: "script:demo.checkin" },
+        { patrolEnabled: false, scriptMap, deviceMap },
+      ),
+    ).toBe("global-off");
+
+    expect(
+      resolvePatrolAutoStatus(
+        { targetKind: "headless", targetId: "headless:default", activityId: "script:demo.checkin" },
+        { patrolEnabled: true, scriptMap, deviceMap },
+      ),
+    ).toBe("auto");
+
+    expect(
+      resolvePatrolAutoStatus(
+        { targetKind: "headless", targetId: "headless:default", activityId: "script:demo.manual" },
+        { patrolEnabled: true, scriptMap, deviceMap },
+      ),
+    ).toBe("manual-only");
+  });
+
+  it("formats patrol next run text differently when auto patrol is off or manual-only", () => {
+    const t = ((key: string, params?: Record<string, string | number>) => {
+      if (key === "schedules.remaining.due") return "Due (awaiting schedule)";
+      if (key === "schedules.remaining.dueGlobalOff") return "Due (auto patrol off)";
+      if (key === "schedules.remaining.dueManualOnly") return "Due (manual only)";
+      if (key === "schedules.remaining.min") return `${params?.mins} min left (${params?.time})`;
+      if (key === "schedules.patrolGlobalOffHint") return "GLOBAL_OFF_HINT";
+      if (key === "schedules.patrolManualOnlyHint") return "MANUAL_ONLY_HINT";
+      return key;
+    }) as TranslateFn;
+    const fmt = () => "10:30";
+    const now = 1_700_000_000_000;
+
+    expect(formatPatrolNextRun(now - 10_000, "auto", fmt, t, now)).toEqual({
+      text: "Due (awaiting schedule)",
+    });
+    expect(formatPatrolNextRun(now - 10_000, "global-off", fmt, t, now)).toEqual({
+      text: "Due (auto patrol off)",
+      title: "GLOBAL_OFF_HINT",
+    });
+    expect(formatPatrolNextRun(now - 10_000, "manual-only", fmt, t, now)).toEqual({
+      text: "Due (manual only)",
+      title: "MANUAL_ONLY_HINT",
+    });
+    expect(formatPatrolNextRun(now + 10 * 60_000, "global-off", fmt, t, now)).toEqual({
+      text: "10 min left (10:30)",
+      title: "GLOBAL_OFF_HINT",
+    });
   });
 });

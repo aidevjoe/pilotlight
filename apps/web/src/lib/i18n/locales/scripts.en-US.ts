@@ -375,11 +375,12 @@ export const scriptsEnUS = {
   // ScriptsPage — Cards, Entries & Batch bar
   "scripts.card.selectAria": "Select {name}",
   "scripts.card.autoPatrolTitle": "Configure background auto-patrol targets",
-  "scripts.card.autoPatrolPrefix": "Auto Patrol: ",
+  "scripts.card.autoPatrolPrefix": "Cooldown · ",
+  "scripts.card.autoPatrolEnabled": "Cooldown · On",
   "scripts.card.deviceCount": "{count} targets",
   "scripts.card.autoPatrolDisabledTitle":
     "No patrol targets selected — click to select devices or Headless",
-  "scripts.card.autoPatrolDisabled": "Auto Patrol Off",
+  "scripts.card.autoPatrolDisabled": "Cooldown · Off",
   "scripts.card.queuedMulti": "Queued ({count})",
   "scripts.card.queuedPos": "Queue #{pos}",
   "scripts.card.fullModeOnlyBadge": "Full Mode Only",

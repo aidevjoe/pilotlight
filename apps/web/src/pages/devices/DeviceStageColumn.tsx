@@ -31,7 +31,15 @@ import {
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
 import { DeviceShellDrawer } from "../../components/device/DeviceShellDrawer.js";
-import { Badge, Card } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  Popover,
+  PopoverMenuDivider,
+  PopoverMenuItem,
+  PopoverMenuLabel,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { FleetDeviceItem, IosSwiptStatePayload } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -42,6 +50,7 @@ interface DeviceStageColumnProps {
   selectedDev: FleetDeviceItem;
   appConfig: AppConfig | null;
   monitorOpen: boolean;
+  stageHiddenOnMobile?: boolean;
   hasActiveRun: boolean;
   streamPaused: boolean;
   logcatActive?: boolean;
@@ -67,6 +76,7 @@ export function DeviceStageColumn({
   selectedDev,
   appConfig,
   monitorOpen,
+  stageHiddenOnMobile = false,
   hasActiveRun,
   streamPaused,
   logcatActive,
@@ -121,27 +131,6 @@ export function DeviceStageColumn({
     diagOpen;
 
   useEffect(() => {
-    if (!toolboxOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (toolboxRef.current && !toolboxRef.current.contains(e.target as Node)) {
-        setToolboxOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setToolboxOpen(false);
-        toolboxBtnRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [toolboxOpen]);
-
-  useEffect(() => {
     if (!selectedDev.deviceId) return;
     setShellOpen(false);
     setIosPowerState(null);
@@ -151,10 +140,12 @@ export function DeviceStageColumn({
     }
   }, [selectedDev.deviceId, iosCastDisabled, onPausedChange, t]);
 
+  const stageActive = !monitorOpen && !stageHiddenOnMobile;
+
   const battery = useDeviceBattery(
     selectedDev.deviceId || null,
     selectedDev.platform === "android" &&
-      !monitorOpen &&
+      stageActive &&
       selectedDev.enabled &&
       selectedDev.connectionStatus !== "error",
   );
@@ -217,9 +208,11 @@ export function DeviceStageColumn({
           <div className="pl-stage-actions">
             <div className="pl-stage-icon-group">
               {onToggleRailCollapsed && (
-                <button
-                  type="button"
-                  className="pl-stage-icon-btn pl-stage-rail-toggle"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  className="pl-stage-rail-toggle"
                   data-active={railCollapsed ? "true" : undefined}
                   title={
                     railCollapsed ? t("devices.stage.railExpand") : t("devices.stage.railCollapse")
@@ -230,13 +223,14 @@ export function DeviceStageColumn({
                   onClick={onToggleRailCollapsed}
                 >
                   {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-                </button>
+                </Button>
               )}
               <div className="pl-toolbox-wrap" ref={toolboxRef}>
-                <button
+                <Button
                   ref={toolboxBtnRef}
-                  type="button"
-                  className="pl-stage-icon-btn"
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   data-active={toolboxOpen || hasActiveTool ? "true" : undefined}
                   aria-haspopup="menu"
                   aria-expanded={toolboxOpen}
@@ -246,218 +240,168 @@ export function DeviceStageColumn({
                 >
                   <Wrench size={14} />
                   {hasActiveTool && <span className="pl-toolbox-dot" aria-hidden="true" />}
-                </button>
-                {toolboxOpen && (
-                  <div className="pl-toolbox-menu" role="menu">
-                    <div className="pl-toolbox-group-label" role="presentation">
-                      {t("devices.toolbox.groupOps")}
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      disabled={capturingScreenshot}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        if (capturingScreenshot) return;
-                        setCapturingScreenshot(true);
-                        void api
-                          .fetchScreenshotBlob(selectedDev.deviceId)
-                          .then(({ blob, mime }) => {
-                            const ext = mime.includes("png") ? "png" : "jpg";
-                            const safeId = selectedDev.deviceId.replace(/[^a-zA-Z0-9._-]/g, "_");
-                            const stamp = new Date()
-                              .toISOString()
-                              .replace(/[:.]/g, "-")
-                              .slice(0, 19);
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement("a");
-                            a.href = url;
-                            a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
-                            a.click();
-                            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                            pushToast(t("devices.tools.savedFullToast"), {
-                              tone: "success",
-                              detail: a.download,
-                            });
-                          })
-                          .catch((err) =>
-                            pushToast(t("devices.toolbox.screenshotFailed"), {
-                              tone: "danger",
-                              detail: err instanceof Error ? err.message : String(err),
-                            }),
-                          )
-                          .finally(() => setCapturingScreenshot(false));
-                      }}
-                    >
-                      <Camera size={14} />
-                      <span>{t("devices.toolbox.screenshot")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      data-active={diagOpen ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        setDiagOpen((v) => !v);
-                      }}
-                    >
-                      <HeartPulse size={14} />
-                      <span>
-                        {diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")}
-                      </span>
-                      {diagOpen && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <div className="pl-toolbox-divider" aria-hidden="true" />
-                    <div className="pl-toolbox-group-label" role="presentation">
-                      {t("devices.toolbox.groupDev")}
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.openTools("elements");
-                      }}
-                    >
-                      <Crosshair size={14} />
-                      <span>{t("devices.toolbox.inspect")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.openTools("template");
-                      }}
-                    >
-                      <Crop size={14} />
-                      <span>{t("devices.toolbox.template")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      disabled={streamPaused}
-                      data-active={
-                        toolboxState.recording || toolboxState.recorderOpen ? "true" : undefined
-                      }
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.toggleRecorder();
-                      }}
-                    >
-                      <CircleDot
-                        size={14}
-                        className={toolboxState.recording ? "pl-text-danger" : undefined}
-                      />
-                      <span>
-                        {toolboxState.recording
-                          ? t("devices.toolbox.recordStop")
-                          : t("devices.toolbox.record")}
-                      </span>
-                      {(toolboxState.recording || toolboxState.recorderOpen) && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      disabled={streamPaused || toolboxState.xrayLoading}
-                      data-active={toolboxState.xrayActive ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.toggleXray();
-                      }}
-                    >
-                      <ScanSearch size={14} />
-                      <span>{t("devices.toolbox.xray")}</span>
-                      {toolboxState.xrayActive && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      disabled={streamPaused}
-                      data-active={toolboxState.probeOpen ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.toggleProbe();
-                      }}
-                    >
-                      <Compass size={14} />
-                      <span>{t("devices.toolbox.probe")}</span>
-                      {toolboxState.probeOpen && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    {selectedDev.platform === "android" && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="pl-toolbox-item"
-                          data-active={effectiveLogcatOpen ? "true" : undefined}
-                          onClick={() => {
-                            setToolboxOpen(false);
-                            if (onToggleLogcat) {
-                              onToggleLogcat();
-                            } else {
-                              screenConsoleRef.current?.toggleLogcat();
-                            }
-                          }}
-                        >
-                          <Terminal size={14} />
-                          <span>{t("devices.toolbox.logcat")}</span>
-                          {effectiveLogcatOpen && (
-                            <span className="pl-toolbox-item-badge">
-                              {t("devices.toolbox.activeTag")}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="pl-toolbox-item"
-                          data-active={shellOpen ? "true" : undefined}
-                          onClick={() => {
-                            setToolboxOpen(false);
-                            setShellOpen((v) => !v);
-                          }}
-                        >
-                          <SquareTerminal size={14} />
-                          <span>{t("devices.toolbox.shell")}</span>
-                          {shellOpen && (
-                            <span className="pl-toolbox-item-badge">
-                              {t("devices.toolbox.activeTag")}
-                            </span>
-                          )}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                </Button>
+                <Popover
+                  open={toolboxOpen}
+                  onClose={() => setToolboxOpen(false)}
+                  containerRef={toolboxRef}
+                  returnFocusRef={toolboxBtnRef}
+                  mobileSheetTitle={t("devices.toolbox.title")}
+                >
+                  <PopoverMenuLabel>{t("devices.toolbox.groupOps")}</PopoverMenuLabel>
+                  <PopoverMenuItem
+                    disabled={capturingScreenshot}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      if (capturingScreenshot) return;
+                      setCapturingScreenshot(true);
+                      void api
+                        .fetchScreenshotBlob(selectedDev.deviceId)
+                        .then(({ blob, mime }) => {
+                          const ext = mime.includes("png") ? "png" : "jpg";
+                          const safeId = selectedDev.deviceId.replace(/[^a-zA-Z0-9._-]/g, "_");
+                          const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = url;
+                          a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
+                          a.click();
+                          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                          pushToast(t("devices.tools.savedFullToast"), {
+                            tone: "success",
+                            detail: a.download,
+                          });
+                        })
+                        .catch((err) =>
+                          pushToast(t("devices.toolbox.screenshotFailed"), {
+                            tone: "danger",
+                            detail: err instanceof Error ? err.message : String(err),
+                          }),
+                        )
+                        .finally(() => setCapturingScreenshot(false));
+                    }}
+                  >
+                    <Camera size={14} />
+                    <span>{t("devices.toolbox.screenshot")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    active={diagOpen}
+                    badge={diagOpen ? t("devices.toolbox.activeTag") : undefined}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      setDiagOpen((v) => !v);
+                    }}
+                  >
+                    <HeartPulse size={14} />
+                    <span>
+                      {diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")}
+                    </span>
+                  </PopoverMenuItem>
+                  <PopoverMenuDivider />
+                  <PopoverMenuLabel>{t("devices.toolbox.groupDev")}</PopoverMenuLabel>
+                  <PopoverMenuItem
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      screenConsoleRef.current?.openTools("elements");
+                    }}
+                  >
+                    <Crosshair size={14} />
+                    <span>{t("devices.toolbox.inspect")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      screenConsoleRef.current?.openTools("template");
+                    }}
+                  >
+                    <Crop size={14} />
+                    <span>{t("devices.toolbox.template")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    disabled={streamPaused}
+                    active={toolboxState.recording || toolboxState.recorderOpen}
+                    badge={
+                      toolboxState.recording || toolboxState.recorderOpen
+                        ? t("devices.toolbox.activeTag")
+                        : undefined
+                    }
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      screenConsoleRef.current?.toggleRecorder();
+                    }}
+                  >
+                    <CircleDot
+                      size={14}
+                      className={toolboxState.recording ? "pl-text-danger" : undefined}
+                    />
+                    <span>
+                      {toolboxState.recording
+                        ? t("devices.toolbox.recordStop")
+                        : t("devices.toolbox.record")}
+                    </span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    disabled={streamPaused || toolboxState.xrayLoading}
+                    active={toolboxState.xrayActive}
+                    badge={toolboxState.xrayActive ? t("devices.toolbox.activeTag") : undefined}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      screenConsoleRef.current?.toggleXray();
+                    }}
+                  >
+                    <ScanSearch size={14} />
+                    <span>{t("devices.toolbox.xray")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    disabled={streamPaused}
+                    active={toolboxState.probeOpen}
+                    badge={toolboxState.probeOpen ? t("devices.toolbox.activeTag") : undefined}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      screenConsoleRef.current?.toggleProbe();
+                    }}
+                  >
+                    <Compass size={14} />
+                    <span>{t("devices.toolbox.probe")}</span>
+                  </PopoverMenuItem>
+                  {selectedDev.platform === "android" && (
+                    <>
+                      <PopoverMenuItem
+                        active={effectiveLogcatOpen}
+                        badge={effectiveLogcatOpen ? t("devices.toolbox.activeTag") : undefined}
+                        onClick={() => {
+                          setToolboxOpen(false);
+                          if (onToggleLogcat) {
+                            onToggleLogcat();
+                          } else {
+                            screenConsoleRef.current?.toggleLogcat();
+                          }
+                        }}
+                      >
+                        <Terminal size={14} />
+                        <span>{t("devices.toolbox.logcat")}</span>
+                      </PopoverMenuItem>
+                      <PopoverMenuItem
+                        active={shellOpen}
+                        badge={shellOpen ? t("devices.toolbox.activeTag") : undefined}
+                        onClick={() => {
+                          setToolboxOpen(false);
+                          setShellOpen((v) => !v);
+                        }}
+                      >
+                        <SquareTerminal size={14} />
+                        <span>{t("devices.toolbox.shell")}</span>
+                      </PopoverMenuItem>
+                    </>
+                  )}
+                </Popover>
               </div>
               {onToggleWideLayout && (
-                <button
-                  type="button"
-                  className="pl-stage-icon-btn pl-stage-wide-toggle"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  className="pl-stage-wide-toggle"
                   data-active={isWideLayout ? "true" : undefined}
                   title={
                     isWideLayout
@@ -474,17 +418,18 @@ export function DeviceStageColumn({
                   onClick={onToggleWideLayout}
                 >
                   {isWideLayout ? <Columns3 size={14} /> : <PanelTop size={14} />}
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                className="pl-stage-icon-btn"
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
                 title={t("devices.stage.fullscreenTitle")}
                 aria-label={t("devices.console.fullscreenTitle")}
                 onClick={() => screenConsoleRef.current?.enterFullscreen()}
               >
                 <Maximize2 size={14} />
-              </button>
+              </Button>
             </div>
           </div>
         </header>
@@ -497,7 +442,7 @@ export function DeviceStageColumn({
           ref={screenConsoleRef}
           deviceId={selectedDev.deviceId}
           platform={selectedDev.platform}
-          active={!monitorOpen}
+          active={stageActive}
           variant="workbench"
           iosCastMode={appConfig?.iosCast?.mode ?? "poll"}
           iosAutoUnlock={appConfig?.iosCast?.autoUnlock !== false}

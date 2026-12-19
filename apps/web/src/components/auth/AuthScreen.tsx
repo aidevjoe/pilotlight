@@ -1,22 +1,12 @@
-import {
-  AlertCircle,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Languages,
-  Moon,
-  ShieldCheck,
-  Sun,
-} from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { ExternalLink, KeyRound, Languages, Moon, ShieldCheck, Sun } from "lucide-react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import { formatApiError } from "../../lib/api/errors.js";
 import { useAuth } from "../../lib/auth-context.js";
 import { getResetPasswordDocUrl } from "../../lib/docs.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, Input } from "../ui/index.js";
+import { Button, FormErrorBanner, Input, SecretInput } from "../ui/index.js";
 
 function formatLockoutText(
   resetAt: number,
@@ -43,13 +33,14 @@ function formatLockoutText(
 export function AuthScreen() {
   const { locale, setPreference, t, formatTime } = useI18n();
   const { authState, refreshAuthState } = useAuth();
+  const passwordId = useId();
+  const confirmPasswordId = useId();
   const { refreshStatus, refreshDevices, pushToast, resolvedTheme, setTheme } = useAppStore();
   const isSetup = authState.needsSetup || !authState.hasAdmin;
 
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -188,54 +179,43 @@ export function AuthScreen() {
             />
           </label>
 
-          <label className="pl-field">
-            <span className="pl-label">
+          <div className="pl-field">
+            <label htmlFor={passwordId} className="pl-label">
               {isSetup ? t("auth.setupPasswordLabel") : t("auth.passwordLabel")}
-            </span>
-            <div className="pl-auth-pw-wrap">
-              <Input
-                style={{ paddingRight: 38 }}
-                type={showPassword ? "text" : "password"}
-                name="password"
-                autoComplete={isSetup ? "new-password" : "current-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t("auth.passwordPlaceholder")}
-                required
-              />
-              <button
-                type="button"
-                className="pl-auth-pw-toggle"
-                aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
-                title={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
-                onClick={() => setShowPassword((v) => !v)}
-              >
-                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </label>
+            </label>
+            <SecretInput
+              id={passwordId}
+              mono={false}
+              name="password"
+              autoComplete={isSetup ? "new-password" : "current-password"}
+              value={password}
+              onChange={setPassword}
+              placeholder={t("auth.passwordPlaceholder")}
+              ariaLabel={isSetup ? t("auth.setupPasswordLabel") : t("auth.passwordLabel")}
+              required
+            />
+          </div>
 
           {isSetup && (
-            <label className="pl-field">
-              <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
-              <Input
-                type={showPassword ? "text" : "password"}
+            <div className="pl-field">
+              <label htmlFor={confirmPasswordId} className="pl-label">
+                {t("auth.confirmPasswordLabel")}
+              </label>
+              <SecretInput
+                id={confirmPasswordId}
+                mono={false}
                 name="confirmPassword"
                 autoComplete="new-password"
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
+                onChange={setConfirmPassword}
                 placeholder={t("auth.confirmPasswordPlaceholder")}
+                ariaLabel={t("auth.confirmPasswordLabel")}
                 required
               />
-            </label>
-          )}
-
-          {displayError && (
-            <div role="alert" className="pl-diag-alert" data-tone="danger">
-              <AlertCircle size={15} className="pl-diag-alert-icon" aria-hidden="true" />
-              <span>{displayError}</span>
             </div>
           )}
+
+          <FormErrorBanner message={displayError} />
 
           <Button
             type="submit"

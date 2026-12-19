@@ -220,23 +220,31 @@
 /* ---------- LiveLogViewer Enhancements ---------- */
 .pl-log-content--empty {
   flex: 1;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
 }
 
-.pl-log-empty {
-  flex: 1;
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 20px 12px;
-  text-align: center;
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
+.pl-log-main {
+  display: block;
+  min-width: 0;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.pl-log-main > .pl-badge,
+.pl-log-main > .pl-log-step-tag {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.pl-log-main > .pl-log-msg:not(:last-child) {
+  margin-right: 6px;
+}
+
+.pl-log-main > .pl-log-ctx-btn,
+.pl-log-main > .pl-log-collapse-pill {
+  vertical-align: 1px;
 }
 
 .pl-log-ctx-btn {

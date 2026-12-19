@@ -11,10 +11,10 @@ import {
   X,
   ZoomIn,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Button } from "../ui/index.js";
+import { Button, Modal } from "../ui/index.js";
 
 export function buildApprovalAttachmentUrl(approvalId: string, attachmentId: string): string {
   return `/api/approvals/${encodeURIComponent(approvalId)}/attachments/${encodeURIComponent(attachmentId)}`;
@@ -64,8 +64,6 @@ export function ApprovalAttachments({
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Reset UI state when switching to a different approval; keep attachments expanded by default
   useEffect(() => {
@@ -100,25 +98,12 @@ export function ApprovalAttachments({
   const isLightboxOpen = Boolean(activeLightbox);
 
   useEffect(() => {
-    if (!isLightboxOpen) return;
-    closeBtnRef.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      lastTriggerRef.current?.focus();
-    };
-  }, [isLightboxOpen]);
-
-  useEffect(() => {
-    if (!isLightboxOpen) return;
+    if (!isLightboxOpen || viewable.length <= 1) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLightboxId(null);
-      } else if (e.key === "ArrowLeft" && viewable.length > 1) {
+      if (e.key === "ArrowLeft") {
         const prev = viewable[(lightboxIndex - 1 + viewable.length) % viewable.length];
         if (prev) setLightboxId(prev.attachmentId);
-      } else if (e.key === "ArrowRight" && viewable.length > 1) {
+      } else if (e.key === "ArrowRight") {
         const next = viewable[(lightboxIndex + 1) % viewable.length];
         if (next) setLightboxId(next.attachmentId);
       }
@@ -230,10 +215,7 @@ export function ApprovalAttachments({
                       : "pl-approval-att-trigger"
                   }
                   aria-label={att.caption || att.name}
-                  onClick={(e) => {
-                    lastTriggerRef.current = e.currentTarget;
-                    setLightboxId(att.attachmentId);
-                  }}
+                  onClick={() => setLightboxId(att.attachmentId)}
                 >
                   <img
                     src={src}
@@ -372,136 +354,142 @@ export function ApprovalAttachments({
         </div>
       )}
 
-      {activeLightbox && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={activeLightbox.caption || activeLightbox.name}
-          className="pl-approval-lightbox"
-        >
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            className="pl-approval-lightbox-backdrop"
-            onClick={() => setLightboxId(null)}
-          />
+      <Modal
+        open={isLightboxOpen}
+        bare
+        noBackdrop
+        swipeDismiss={false}
+        className="pl-approval-lightbox"
+        ariaLabel={activeLightbox?.caption || activeLightbox?.name}
+        onClose={() => setLightboxId(null)}
+      >
+        {activeLightbox && (
+          <>
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              className="pl-approval-lightbox-backdrop"
+              onClick={() => setLightboxId(null)}
+            />
 
-          <div className="pl-approval-lightbox-bar">
-            <div className="pl-approval-lightbox-meta">
-              {viewable.length > 1 && (
-                <span className="pl-text-xs pl-approval-lightbox-counter">
-                  {lightboxIndex + 1} / {viewable.length}
-                </span>
-              )}
-              <span className="pl-text-sm pl-approval-lightbox-title">
-                {activeLightbox.caption || activeLightbox.name}
-              </span>
-            </div>
-
-            <div className="pl-row pl-gap-2 pl-items-center pl-shrink-0">
-              {activeLightbox.url ? (
-                (() => {
-                  const externalUrl = activeLightbox.url;
-                  const isDownloading = downloadingId === activeLightbox.attachmentId;
-                  return (
-                    <button
-                      type="button"
-                      disabled={isDownloading}
-                      aria-busy={isDownloading || undefined}
-                      aria-label={t("approvals.attachments.download")}
-                      className="pl-approval-lightbox-action"
-                      onClick={() => {
-                        if (isDownloading) return;
-                        setDownloadingId(activeLightbox.attachmentId);
-                        void downloadExternalImage(externalUrl, activeLightbox.name).finally(() => {
-                          setDownloadingId((prev) =>
-                            prev === activeLightbox.attachmentId ? null : prev,
-                          );
-                        });
-                      }}
-                    >
-                      <Download size={14} />
-                      <span className="pl-approval-lightbox-action-label">
-                        {t("approvals.attachments.download")}
-                      </span>
-                    </button>
-                  );
-                })()
-              ) : (
-                <a
-                  href={lightboxSrc}
-                  download={activeLightbox.name}
-                  aria-label={t("approvals.attachments.download")}
-                  className="pl-approval-lightbox-action"
-                >
-                  <Download size={14} />
-                  <span className="pl-approval-lightbox-action-label">
-                    {t("approvals.attachments.download")}
+            <div className="pl-approval-lightbox-bar">
+              <div className="pl-approval-lightbox-meta">
+                {viewable.length > 1 && (
+                  <span className="pl-text-xs pl-approval-lightbox-counter">
+                    {lightboxIndex + 1} / {viewable.length}
                   </span>
-                </a>
-              )}
-              <button
-                ref={closeBtnRef}
-                type="button"
-                aria-label={t("common.close")}
-                className="pl-approval-lightbox-action pl-approval-lightbox-action--icon"
-                onClick={() => setLightboxId(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
+                )}
+                <span className="pl-text-sm pl-approval-lightbox-title">
+                  {activeLightbox.caption || activeLightbox.name}
+                </span>
+              </div>
 
-          <div
-            className={
-              activeLightbox.kind === "qrcode"
-                ? "pl-approval-lightbox-stage pl-approval-lightbox-stage--qr"
-                : "pl-approval-lightbox-stage"
-            }
-          >
-            <img
-              src={lightboxSrc}
-              alt={activeLightbox.caption || activeLightbox.name}
-              referrerPolicy={activeLightbox.url ? "no-referrer" : undefined}
+              <div className="pl-row pl-gap-2 pl-items-center pl-shrink-0">
+                {activeLightbox.url ? (
+                  (() => {
+                    const externalUrl = activeLightbox.url;
+                    const isDownloading = downloadingId === activeLightbox.attachmentId;
+                    return (
+                      <button
+                        type="button"
+                        disabled={isDownloading}
+                        aria-busy={isDownloading || undefined}
+                        aria-label={t("approvals.attachments.download")}
+                        className="pl-approval-lightbox-action"
+                        onClick={() => {
+                          if (isDownloading) return;
+                          setDownloadingId(activeLightbox.attachmentId);
+                          void downloadExternalImage(externalUrl, activeLightbox.name).finally(
+                            () => {
+                              setDownloadingId((prev) =>
+                                prev === activeLightbox.attachmentId ? null : prev,
+                              );
+                            },
+                          );
+                        }}
+                      >
+                        <Download size={14} />
+                        <span className="pl-approval-lightbox-action-label">
+                          {t("approvals.attachments.download")}
+                        </span>
+                      </button>
+                    );
+                  })()
+                ) : (
+                  <a
+                    href={lightboxSrc}
+                    download={activeLightbox.name}
+                    aria-label={t("approvals.attachments.download")}
+                    className="pl-approval-lightbox-action"
+                  >
+                    <Download size={14} />
+                    <span className="pl-approval-lightbox-action-label">
+                      {t("approvals.attachments.download")}
+                    </span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  aria-label={t("common.close")}
+                  className="pl-approval-lightbox-action pl-approval-lightbox-action--icon"
+                  onClick={() => setLightboxId(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div
               className={
                 activeLightbox.kind === "qrcode"
-                  ? "pl-approval-lightbox-img pl-approval-lightbox-img--qr"
-                  : "pl-approval-lightbox-img"
+                  ? "pl-approval-lightbox-stage pl-approval-lightbox-stage--qr"
+                  : "pl-approval-lightbox-stage"
               }
-            />
-          </div>
-
-          {viewable.length > 1 && (
-            <div className="pl-approval-lightbox-pager">
-              <button
-                type="button"
-                aria-label={t("approvals.attachments.prev")}
-                className="pl-approval-lightbox-nav pl-approval-lightbox-nav--prev"
-                onClick={() => {
-                  const prev = viewable[(lightboxIndex - 1 + viewable.length) % viewable.length];
-                  if (prev) setLightboxId(prev.attachmentId);
-                }}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <span className="pl-approval-lightbox-pager-count">
-                {lightboxIndex + 1} / {viewable.length}
-              </span>
-              <button
-                type="button"
-                aria-label={t("approvals.attachments.next")}
-                className="pl-approval-lightbox-nav pl-approval-lightbox-nav--next"
-                onClick={() => {
-                  const next = viewable[(lightboxIndex + 1) % viewable.length];
-                  if (next) setLightboxId(next.attachmentId);
-                }}
-              >
-                <ChevronRight size={18} />
-              </button>
+            >
+              <img
+                src={lightboxSrc}
+                alt={activeLightbox.caption || activeLightbox.name}
+                referrerPolicy={activeLightbox.url ? "no-referrer" : undefined}
+                className={
+                  activeLightbox.kind === "qrcode"
+                    ? "pl-approval-lightbox-img pl-approval-lightbox-img--qr"
+                    : "pl-approval-lightbox-img"
+                }
+              />
             </div>
-          )}
-        </div>
-      )}
+
+            {viewable.length > 1 && (
+              <div className="pl-approval-lightbox-pager">
+                <button
+                  type="button"
+                  aria-label={t("approvals.attachments.prev")}
+                  className="pl-approval-lightbox-nav pl-approval-lightbox-nav--prev"
+                  onClick={() => {
+                    const prev = viewable[(lightboxIndex - 1 + viewable.length) % viewable.length];
+                    if (prev) setLightboxId(prev.attachmentId);
+                  }}
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <span className="pl-approval-lightbox-pager-count">
+                  {lightboxIndex + 1} / {viewable.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("approvals.attachments.next")}
+                  className="pl-approval-lightbox-nav pl-approval-lightbox-nav--next"
+                  onClick={() => {
+                    const next = viewable[(lightboxIndex + 1) % viewable.length];
+                    if (next) setLightboxId(next.attachmentId);
+                  }}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

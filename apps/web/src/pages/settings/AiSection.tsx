@@ -28,11 +28,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
   EmptyState,
   EntityActionBar,
@@ -309,6 +310,7 @@ function ModelOrderPicker({
 export function AiSection() {
   const { pushToast } = useAppStore();
   const { t, formatDateTime } = useI18n();
+  const idPrefix = useId();
 
   const [providers, setProviders] = useState<AiProviderPublicView[]>([]);
   const [routing, setRouting] = useState<AiRoutingConfig>(DEFAULT_AI_ROUTING_CONFIG);
@@ -1138,7 +1140,15 @@ export function AiSection() {
                               }}
                             >
                               <div className="pl-row pl-gap-1-5 pl-min-w-0">
-                                {row.scriptName && row.scriptName !== row.scriptId ? (
+                                {row.scriptId === "__eval_snippet" ? (
+                                  <span className="pl-font-medium" title={row.scriptId}>
+                                    {t("settings.audit.actorLabel.snippetEval")}
+                                  </span>
+                                ) : row.scriptId === "__eval_draft" ? (
+                                  <span className="pl-font-medium" title={row.scriptId}>
+                                    {t("settings.audit.actorLabel.draftEval")}
+                                  </span>
+                                ) : row.scriptName && row.scriptName !== row.scriptId ? (
                                   <>
                                     <span className="pl-font-medium">{row.scriptName}</span>
                                     <code className="mono muted">{row.scriptId}</code>
@@ -1402,9 +1412,12 @@ export function AiSection() {
               onChange={(next) => setForm((prev) => ({ ...prev, apiKey: next }))}
             />
             {form.providerId && form.existingKeyMasked && (
-              <label className="pl-row pl-gap-1-5 pl-mt-1 pl-text-xs pl-text-muted">
-                <input
-                  type="checkbox"
+              <label
+                htmlFor={`${idPrefix}-clear-api-key`}
+                className="pl-row pl-gap-1-5 pl-mt-1 pl-text-xs pl-text-muted"
+              >
+                <Checkbox
+                  id={`${idPrefix}-clear-api-key`}
                   checked={form.clearApiKey}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -1520,9 +1533,11 @@ export function AiSection() {
                 >
                   {filteredFetchedModels.map((m) => {
                     const checked = selectedModelNames.has(m.id);
+                    const checkboxId = `${idPrefix}-fetched-${m.id}`;
                     return (
                       <label
                         key={m.id}
+                        htmlFor={checkboxId}
                         className="pl-row"
                         style={{
                           gap: 8,
@@ -1533,8 +1548,8 @@ export function AiSection() {
                           background: checked ? "var(--bg-surface)" : "transparent",
                         }}
                       >
-                        <input
-                          type="checkbox"
+                        <Checkbox
+                          id={checkboxId}
                           checked={checked}
                           onChange={() => toggleFetchedModel(m.id)}
                         />
@@ -1699,6 +1714,7 @@ export function AiSection() {
                         </label>
 
                         <label
+                          htmlFor={`${idPrefix}-vision-${m.model}`}
                           className="pl-row"
                           style={{
                             gap: 6,
@@ -1707,8 +1723,8 @@ export function AiSection() {
                             cursor: "pointer",
                           }}
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
+                            id={`${idPrefix}-vision-${m.model}`}
                             checked={m.supportsVision}
                             onChange={(e) =>
                               updateDraftModel(m.model, { supportsVision: e.target.checked })

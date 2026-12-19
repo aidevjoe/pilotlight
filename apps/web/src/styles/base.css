@@ -36,6 +36,10 @@ html.pl-dialog-open {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html.pl-dialog-open,
   html.pl-dialog-open body {
     overflow: hidden;
@@ -96,7 +100,6 @@ button {
 
 /* ---------- Accessibility: Keyboard Focus & Reduced Motion ---------- */
 .pl-btn:focus-visible,
-.pl-nav-item:focus-visible,
 .pl-bottom-item:focus-visible,
 .pl-bottom-more-item:focus-visible,
 .pl-tab:focus-visible,
@@ -104,8 +107,6 @@ button {
 .pl-segmented-btn:focus-visible,
 .pl-filter-chip:focus-visible,
 .pl-topbar-search:focus-visible,
-.pl-sidebar-footer-btn:focus-visible,
-.pl-sidebar-footer-link:focus-visible,
 .pl-device-list-item:focus-visible,
 .pl-popover-item:focus-visible,
 .pl-collapsible-trigger:focus-visible,

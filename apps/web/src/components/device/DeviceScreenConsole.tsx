@@ -62,7 +62,16 @@ import type {
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { pickBestNodeAtPoint } from "../../lib/smart-selector.js";
 import { useAppStore } from "../../lib/store.js";
-import { Badge, Button, Drawer, EmptyState } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  Drawer,
+  EmptyState,
+  Popover,
+  PopoverMenuDivider,
+  PopoverMenuItem,
+  PopoverMenuLabel,
+} from "../ui/index.js";
 import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
 import { DeviceProbeDrawer } from "./DeviceProbeDrawer.js";
 import {
@@ -361,27 +370,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setScreenSize(next);
       onSizeChangeRef.current?.(next);
     }, []);
-
-    useEffect(() => {
-      if (!qualityMenuOpen) return;
-      const onPointerDown = (e: PointerEvent) => {
-        const target = e.target as Node;
-        if (qualityMenuRef.current && !qualityMenuRef.current.contains(target)) {
-          setQualityMenuOpen(false);
-        }
-      };
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          setQualityMenuOpen(false);
-        }
-      };
-      document.addEventListener("pointerdown", onPointerDown);
-      document.addEventListener("keydown", onKeyDown);
-      return () => {
-        document.removeEventListener("pointerdown", onPointerDown);
-        document.removeEventListener("keydown", onKeyDown);
-      };
-    }, [qualityMenuOpen]);
 
     const handleApplyDeviceQuality = useCallback(
       async (preset: "inherit" | ScrcpyQualityPresetKey) => {
@@ -1852,69 +1840,64 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   )}
                   <ChevronDown size={11} className="pl-console-quality-caret" aria-hidden="true" />
                 </button>
-                {qualityMenuOpen && (
-                  <div
-                    className="pl-console-popover pl-console-popover-right pl-console-quality-menu"
-                    role="menu"
-                  >
-                    <div className="pl-console-popover-head">
-                      {t("devices.console.qualityMenuTitle")}
-                    </div>
-                    {(
-                      [
-                        {
-                          key: "inherit",
-                          label: t("devices.console.qualityInherit"),
-                          tag: t("devices.console.qualityGlobalTag"),
-                        },
-                        { key: "smooth", label: t("settings.casting.qualitySmooth") },
-                        { key: "balanced", label: t("settings.casting.qualityBalanced") },
-                        { key: "sharp", label: t("settings.casting.qualitySharp") },
-                        { key: "ultra", label: t("settings.casting.qualityUltra") },
-                        { key: "tablet", label: t("settings.casting.qualityTablet") },
-                        { key: "uhd", label: t("settings.casting.qualityUhd") },
-                      ] as const
-                    ).map((opt) => {
-                      const selected = activeQualityPreset === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={selected}
-                          className="pl-toolbox-item"
-                          data-active={selected ? "true" : undefined}
-                          onClick={() => void handleApplyDeviceQuality(opt.key)}
-                        >
-                          <span className="pl-console-quality-check" aria-hidden="true">
-                            {selected ? <Check size={13} /> : null}
-                          </span>
-                          <span>{opt.label}</span>
-                          {"tag" in opt && opt.tag && (
-                            <span className="pl-toolbox-item-badge">{opt.tag}</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                    {onOpenSettings && (
-                      <>
-                        <div className="pl-toolbox-divider" aria-hidden="true" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="pl-toolbox-item"
-                          onClick={() => {
-                            setQualityMenuOpen(false);
-                            onOpenSettings();
-                          }}
-                        >
-                          <Settings2 size={13} />
-                          <span>{t("devices.console.qualityOpenGlobal")}</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                <Popover
+                  open={qualityMenuOpen}
+                  onClose={() => setQualityMenuOpen(false)}
+                  containerRef={qualityMenuRef}
+                  placement="top"
+                  align="start"
+                  mobileSheetTitle={t("devices.console.qualityMenuTitle")}
+                  className="pl-console-quality-menu"
+                >
+                  <PopoverMenuLabel className="pl-popover-label--desktop-only">
+                    {t("devices.console.qualityMenuTitle")}
+                  </PopoverMenuLabel>
+                  {(
+                    [
+                      {
+                        key: "inherit",
+                        label: t("devices.console.qualityInherit"),
+                        tag: t("devices.console.qualityGlobalTag"),
+                      },
+                      { key: "smooth", label: t("settings.casting.qualitySmooth") },
+                      { key: "balanced", label: t("settings.casting.qualityBalanced") },
+                      { key: "sharp", label: t("settings.casting.qualitySharp") },
+                      { key: "ultra", label: t("settings.casting.qualityUltra") },
+                      { key: "tablet", label: t("settings.casting.qualityTablet") },
+                      { key: "uhd", label: t("settings.casting.qualityUhd") },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = activeQualityPreset === opt.key;
+                    return (
+                      <PopoverMenuItem
+                        key={opt.key}
+                        role="menuitemradio"
+                        active={selected}
+                        badge={"tag" in opt ? opt.tag : undefined}
+                        onClick={() => void handleApplyDeviceQuality(opt.key)}
+                      >
+                        <span className="pl-console-quality-check" aria-hidden="true">
+                          {selected ? <Check size={13} /> : null}
+                        </span>
+                        <span>{opt.label}</span>
+                      </PopoverMenuItem>
+                    );
+                  })}
+                  {onOpenSettings && (
+                    <>
+                      <PopoverMenuDivider />
+                      <PopoverMenuItem
+                        onClick={() => {
+                          setQualityMenuOpen(false);
+                          onOpenSettings();
+                        }}
+                      >
+                        <Settings2 size={13} />
+                        <span>{t("devices.console.qualityOpenGlobal")}</span>
+                      </PopoverMenuItem>
+                    </>
+                  )}
+                </Popover>
               </div>
             ) : (
               <span className="pl-console-telemetry mono tabular">
@@ -1952,35 +1935,38 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               </button>
               {variant === "dock" && (
                 <>
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     title={t("devices.console.toolsTitle")}
                     aria-label={t("devices.console.toolsAria")}
                     onClick={() => openToolsWithMode("elements")}
                   >
                     <Crosshair size={13} />
-                  </button>
+                  </Button>
 
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     title={t("devices.console.templateTitle")}
                     aria-label={t("devices.console.templateAria")}
                     onClick={() => openToolsWithMode("template")}
                   >
                     <Crop size={13} />
-                  </button>
+                  </Button>
                   {!paused && (
-                    <button
-                      type="button"
-                      className="pl-console-mini-icon"
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
                       title={t("devices.console.fullscreenTitle")}
                       aria-label={t("devices.console.fullscreenTitle")}
                       onClick={() => void enterFullscreen()}
                     >
                       <Maximize2 size={13} />
-                    </button>
+                    </Button>
                   )}
                 </>
               )}

@@ -1,7 +1,7 @@
 import { Copy, Crosshair, RotateCw, Terminal, Trash2, X } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type TranslateFn, useI18n } from "../../../lib/i18n/index.js";
-import { Badge, Button } from "../../ui/index.js";
+import { Badge, Button, EmptyState, FilterChip } from "../../ui/index.js";
 import {
   type EvalResultState,
   MAX_CONSOLE_HEIGHT,
@@ -238,52 +238,61 @@ export function EditorSnippetConsole({
         </div>
         <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>
           {canRerun && (
-            <button
-              type="button"
-              className="pl-console-mini-icon"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               disabled={evalRunning}
               title={t("scripts.editor.rerunSnippet")}
               aria-label={t("scripts.editor.rerunSnippet")}
               onClick={onRerun}
             >
               <RotateCw size={12} />
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="pl-console-mini-icon"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             disabled={!evalResult}
             title={t("scripts.editor.copyOutput")}
             aria-label={t("scripts.editor.copyOutput")}
             onClick={onCopy}
           >
             <Copy size={12} />
-          </button>
+          </Button>
           {evalResult && (
-            <button
-              type="button"
-              className="pl-console-mini-icon"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               title={t("scripts.editor.clearOutput")}
               aria-label={t("scripts.editor.clearOutput")}
               onClick={onClear}
             >
               <Trash2 size={12} />
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="pl-console-mini-icon"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             title={t("scripts.editor.hideOutput")}
             aria-label={t("scripts.editor.hideOutput")}
             onClick={onHide}
           >
             <X size={12} />
-          </button>
+          </Button>
         </div>
       </div>
       <div className="pl-editor-console-body">
         {evalRunning && !evalResult && (
-          <div className="pl-editor-snippet-empty">{t("scripts.editor.runningConsoleHint")}</div>
+          <EmptyState
+            surface="borderless"
+            compact
+            align="start"
+            detail={t("scripts.editor.runningConsoleHint")}
+          />
         )}
         {evalResult?.error && (
           <div className="pl-editor-console-section">
@@ -307,7 +316,7 @@ export function EditorSnippetConsole({
                   </Button>
                 )}
                 {quickAction && (
-                  <Button size="sm" className="pl-btn-accent-soft" onClick={quickAction.onAction}>
+                  <Button size="sm" variant="accent-soft" onClick={quickAction.onAction}>
                     {quickAction.label}
                   </Button>
                 )}
@@ -367,35 +376,32 @@ export function EditorSnippetConsole({
               </span>
               {(logCounts.warn > 0 || logCounts.error > 0) && (
                 <div className="pl-row pl-gap-1">
-                  <button
-                    type="button"
-                    className="pl-editor-log-filter"
-                    data-active={logFilter === "all" || undefined}
+                  <FilterChip
+                    size="sm"
+                    active={logFilter === "all"}
                     onClick={() => setLogFilter("all")}
                   >
                     {t("scripts.editor.consoleFilterAll")} ({logCounts.total})
-                  </button>
+                  </FilterChip>
                   {logCounts.warn > 0 && (
-                    <button
-                      type="button"
-                      className="pl-editor-log-filter"
-                      data-level="warn"
-                      data-active={logFilter === "warn" || undefined}
+                    <FilterChip
+                      size="sm"
+                      tone="warn"
+                      active={logFilter === "warn"}
                       onClick={() => setLogFilter("warn")}
                     >
                       {t("scripts.editor.consoleFilterWarn")} ({logCounts.warn})
-                    </button>
+                    </FilterChip>
                   )}
                   {logCounts.error > 0 && (
-                    <button
-                      type="button"
-                      className="pl-editor-log-filter"
-                      data-level="error"
-                      data-active={logFilter === "error" || undefined}
+                    <FilterChip
+                      size="sm"
+                      tone="danger"
+                      active={logFilter === "error"}
                       onClick={() => setLogFilter("error")}
                     >
                       {t("scripts.editor.consoleFilterError")} ({logCounts.error})
-                    </button>
+                    </FilterChip>
                   )}
                 </div>
               )}
@@ -424,11 +430,16 @@ export function EditorSnippetConsole({
           evalResult?.ok &&
           evalResult.output === undefined &&
           evalResult.logs.length === 0 && (
-            <div className="pl-editor-snippet-empty">
-              {evalResult.mode === "script"
-                ? t("scripts.editor.emptyScriptOutputHint")
-                : t("scripts.editor.emptyOutputHint")}
-            </div>
+            <EmptyState
+              surface="borderless"
+              compact
+              align="start"
+              detail={
+                evalResult.mode === "script"
+                  ? t("scripts.editor.emptyScriptOutputHint")
+                  : t("scripts.editor.emptyOutputHint")
+              }
+            />
           )}
       </div>
     </section>

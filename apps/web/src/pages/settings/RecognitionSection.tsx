@@ -14,6 +14,7 @@ import {
   Button,
   Card,
   CollapsibleSection,
+  FormErrorBanner,
   Input,
   NumberInput,
   SecretInput,
@@ -421,26 +422,23 @@ export function RecognitionSection({
                   </div>
 
                   {ocrTestResult.warnings?.length ? (
-                    <div className="pl-diag-alert" data-tone="warn">
-                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <div className="pl-flex-1 pl-min-w-0">
-                        <div className="pl-font-semibold pl-text-xs pl-mb-1">
-                          {t("settings.ocr.warningsTitle", {
-                            count: ocrTestResult.warnings.length,
-                          })}
-                        </div>
-                        <ul className="pl-ocr-warning-list">
-                          {ocrTestResult.warnings.map((w) => (
-                            <li key={w.code}>
-                              <code className="mono">{w.code}</code> {w.message}
-                              {typeof w.count === "number"
-                                ? t("settings.ocr.warningCount", { count: w.count })
-                                : ""}
-                            </li>
-                          ))}
-                        </ul>
+                    <FormErrorBanner tone="warn" scrollIntoView={false}>
+                      <div className="pl-font-semibold pl-text-xs pl-mb-1">
+                        {t("settings.ocr.warningsTitle", {
+                          count: ocrTestResult.warnings.length,
+                        })}
                       </div>
-                    </div>
+                      <ul className="pl-ocr-warning-list">
+                        {ocrTestResult.warnings.map((w) => (
+                          <li key={w.code}>
+                            <code className="mono">{w.code}</code> {w.message}
+                            {typeof w.count === "number"
+                              ? t("settings.ocr.warningCount", { count: w.count })
+                              : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </FormErrorBanner>
                   ) : null}
 
                   {ocrTestResult.sample?.length ? (
@@ -449,9 +447,9 @@ export function RecognitionSection({
                         <span className="muted pl-text-xs pl-font-semibold">
                           {t("settings.ocr.sampleTitle", { count: ocrTestResult.sample.length })}
                         </span>
-                        <button
-                          type="button"
-                          className="pl-inline-action-btn"
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           onClick={() =>
                             copyText(
                               "all",
@@ -465,7 +463,7 @@ export function RecognitionSection({
                               ? t("settings.ocr.sampleCopied")
                               : t("settings.ocr.sampleCopyAll")}
                           </span>
-                        </button>
+                        </Button>
                       </div>
                       <div className="pl-ocr-sample-list">
                         {(() => {
@@ -519,12 +517,11 @@ export function RecognitionSection({
                   ) : null}
                 </>
               ) : (
-                <div className="pl-diag-alert" data-tone="danger">
-                  <XCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div className="pl-flex-1 pl-min-w-0 pl-break-words">
-                    {ocrTestResult.error?.message || t("settings.ocrTestConnFailed")}
-                  </div>
-                </div>
+                <FormErrorBanner
+                  scrollIntoView={false}
+                  icon={<XCircle size={14} className="pl-diag-alert-icon" aria-hidden="true" />}
+                  message={ocrTestResult.error?.message || t("settings.ocrTestConnFailed")}
+                />
               )}
             </section>
           ) : null}

@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  EmptyState,
   ErrorState,
   SearchInput,
   Skeleton,
@@ -293,8 +294,8 @@ export function SettingsPage({
 
   return (
     <div className="pl-settings-shell">
-      {/* 左侧分组目录（窄屏自动折叠为横向胶囊栏） */}
-      <div className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
+      {/* 左侧分组目录（窄屏自动折叠为顶部全宽搜索框 + 横向胶囊栏） */}
+      <div className="pl-settings-sidebar">
         <SearchInput
           size="xs"
           value={navQuery}
@@ -309,36 +310,38 @@ export function SettingsPage({
             }
           }}
         />
-        {visibleNavGroups.length === 0 ? (
-          <div className="pl-settings-nav-empty">{t("settings.searchEmpty")}</div>
-        ) : (
-          visibleNavGroups.map((group) => (
-            <div key={group.labelKey} className="pl-settings-nav-group">
-              <div className="pl-settings-nav-group-label">{t(group.labelKey)}</div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-active={active || undefined}
-                    className="pl-settings-nav-item"
-                    onClick={() => navigate("settings", item.id)}
-                  >
-                    <Icon size={15} />
-                    <span>{t(item.labelKey)}</span>
-                    {item.id === "about" && hasVisibleUpdate && (
-                      <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))
-        )}
+        <div className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
+          {visibleNavGroups.length === 0 ? (
+            <EmptyState surface="borderless" compact detail={t("settings.searchEmpty")} />
+          ) : (
+            visibleNavGroups.map((group) => (
+              <div key={group.labelKey} className="pl-settings-nav-group">
+                <div className="pl-settings-nav-group-label">{t(group.labelKey)}</div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-active={active || undefined}
+                      className="pl-settings-nav-item"
+                      onClick={() => navigate("settings", item.id)}
+                    >
+                      <Icon size={15} />
+                      <span>{t(item.labelKey)}</span>
+                      {item.id === "about" && hasVisibleUpdate && (
+                        <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
       </div>
 
       {/* 右侧单列内容区 */}

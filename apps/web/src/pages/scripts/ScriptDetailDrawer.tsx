@@ -1,7 +1,5 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import {
-  ArrowUpCircle,
-  BellOff,
   Database,
   Download,
   ExternalLink,
@@ -30,7 +28,6 @@ import type {
 import type { EnvVarItem, FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
-import type { ScriptUpdateItem } from "../../lib/store.js";
 import {
   buildPermissionOptions,
   formatInstalledAt,
@@ -49,8 +46,6 @@ export interface ScriptDetailDrawerProps {
   savingEnvBindings?: boolean;
   rollingBackKey: string | null;
   exportingScriptId: string | null;
-  ignoredUpdate?: ScriptUpdateItem;
-  upgradingScriptId?: string | null;
   onClose: () => void;
   onTogglePatrolTarget: (script: ScriptListItem, targetId: string) => void;
   onSaveEnvBindings?: (
@@ -68,8 +63,6 @@ export interface ScriptDetailDrawerProps {
   onEditSource: (script: ScriptListItem) => void;
   onExportZip: (script: ScriptListItem) => void;
   onRequestDelete: (script: ScriptListItem) => void;
-  onRestoreIgnoredUpdate?: (scriptId: string, scriptName: string) => void;
-  onRequestUpgrade?: (update: ScriptUpdateItem) => void;
 }
 
 export function ScriptDetailDrawer({
@@ -79,8 +72,6 @@ export function ScriptDetailDrawer({
   savingEnvBindings = false,
   rollingBackKey,
   exportingScriptId,
-  ignoredUpdate,
-  upgradingScriptId = null,
   onClose,
   onTogglePatrolTarget,
   onSaveEnvBindings,
@@ -91,8 +82,6 @@ export function ScriptDetailDrawer({
   onEditSource,
   onExportZip,
   onRequestDelete,
-  onRestoreIgnoredUpdate,
-  onRequestUpgrade,
 }: ScriptDetailDrawerProps) {
   const { t, locale } = useI18n();
   const [kvDrawerOpen, setKvDrawerOpen] = useState(false);
@@ -228,51 +217,6 @@ export function ScriptDetailDrawer({
               label={t("scripts.detail.scriptId")}
               hint={t("scripts.detail.scriptIdHint")}
             />
-
-            {ignoredUpdate && (
-              <section className="pl-drawer-section">
-                <div className="pl-drawer-section-head">
-                  <span className="pl-row pl-gap-1-5">
-                    <BellOff size={13} style={{ color: "var(--text-muted)" }} aria-hidden="true" />
-                    <strong>
-                      {t("scripts.detail.ignoredUpdateTitle", {
-                        version: ignoredUpdate.latestVersion,
-                      })}
-                    </strong>
-                  </span>
-                  <Badge tone="neutral">v{ignoredUpdate.latestVersion}</Badge>
-                </div>
-                <div className="muted pl-text-xs" style={{ lineHeight: 1.5 }}>
-                  {t("scripts.detail.ignoredUpdateDesc", {
-                    source: ignoredUpdate.sourceName,
-                    version: ignoredUpdate.latestVersion,
-                  })}
-                </div>
-                <div className="pl-row pl-gap-2 pl-flex-wrap pl-mt-1">
-                  {onRestoreIgnoredUpdate && (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        onRestoreIgnoredUpdate(detailScript.scriptId, detailScript.name)
-                      }
-                    >
-                      {t("scripts.detail.restoreUpdateReminder")}
-                    </Button>
-                  )}
-                  {onRequestUpgrade && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      loading={upgradingScriptId === detailScript.scriptId}
-                      disabled={upgradingScriptId !== null}
-                      onClick={() => onRequestUpgrade(ignoredUpdate)}
-                    >
-                      <ArrowUpCircle size={12} /> {t("scripts.detail.updateNow")}
-                    </Button>
-                  )}
-                </div>
-              </section>
-            )}
 
             <div className="pl-drawer-kv-grid">
               <div className="pl-drawer-kv-cell">

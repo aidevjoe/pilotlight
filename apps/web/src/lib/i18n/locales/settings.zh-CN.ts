@@ -743,6 +743,7 @@ export const settingsZhCN = {
   "settings.audit.actorLabel.system": "系统",
   "settings.audit.actorLabel.apiToken": "API 令牌",
   "settings.audit.actorLabel.snippetEval": "临时调试",
+  "settings.audit.actorLabel.draftEval": "草稿试运行",
   "settings.audit.actorLabel.aiService": "AI 服务",
   "settings.audit.actorLabel.anonymous": "未认证",
   "settings.audit.actorLabel.unknown": "未知",

@@ -27,6 +27,8 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Popover,
+  PopoverMenuItem,
   SearchInput,
   SegmentedControl,
   Select,
@@ -96,20 +98,33 @@ const BUILTIN_ACTOR_LABEL_KEY: Record<string, StaticMessageKey> = {
   System: "settings.audit.actorLabel.system",
   "API Token": "settings.audit.actorLabel.apiToken",
   "Snippet Eval": "settings.audit.actorLabel.snippetEval",
+  "Draft Script": "settings.audit.actorLabel.draftEval",
   "AI Service": "settings.audit.actorLabel.aiService",
   anonymous: "settings.audit.actorLabel.anonymous",
   unknown: "settings.audit.actorLabel.unknown",
 };
 
-function localizeActorLabel(raw: string, t: (key: StaticMessageKey) => string): string {
+function localizeActorLabel(
+  raw: string,
+  t: (key: StaticMessageKey) => string,
+  scriptNameById?: ReadonlyMap<string, string>,
+): string {
   const directKey = BUILTIN_ACTOR_LABEL_KEY[raw];
   if (directKey) return t(directKey);
   if (raw.startsWith("Script · ")) {
-    return `${t("settings.audit.actorLabel.scriptPrefix")} · ${raw.slice("Script · ".length)}`;
+    const ref = raw.slice("Script · ".length).trim();
+    if (ref === "__eval_snippet") {
+      return t("settings.audit.actorLabel.snippetEval");
+    }
+    if (ref === "__eval_draft") {
+      return t("settings.audit.actorLabel.draftEval");
+    }
+    const resolvedName = scriptNameById?.get(ref);
+    return `${t("settings.audit.actorLabel.scriptPrefix")} · ${resolvedName || ref}`;
   }
   if (raw.startsWith("MCP · ")) {
     const inner = raw.slice("MCP · ".length);
-    return `MCP · ${localizeActorLabel(inner, t)}`;
+    return `MCP · ${localizeActorLabel(inner, t, scriptNameById)}`;
   }
   return raw;
 }
@@ -129,6 +144,7 @@ export function AuditLogSection() {
   const { locale, t, tryTranslate, formatDateTime, formatTime } = useI18n();
 
   const [items, setItems] = useState<AuditLogEntry[]>([]);
+  const [scriptNameById, setScriptNameById] = useState<Map<string, string>>(() => new Map());
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [stats, setStats] = useState<AuditLogStats>({ total: 0, last24h: 0, failures24h: 0 });
@@ -186,26 +202,6 @@ export function AuditLogSection() {
     );
   }, [debouncedQuery, category, actorType, outcome, timeRange]);
 
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
-        setExportMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setExportMenuOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [exportMenuOpen]);
-
   const queryParams = useMemo<AuditLogQueryParams>(() => {
     const sinceMs = timeRange === "all" ? undefined : Date.now() - TIME_RANGE_MS[timeRange];
     return {
@@ -255,6 +251,29 @@ export function AuditLogSection() {
   useEffect(() => {
     void loadLogs();
   }, [loadLogs]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .listScripts()
+      .then((res) => {
+        if (!active) return;
+        const map = new Map<string, string>();
+        for (const sc of res.items ?? []) {
+          const name = sc.name?.trim();
+          if (sc.scriptId && name) {
+            map.set(sc.scriptId, name);
+          }
+        }
+        setScriptNameById(map);
+      })
+      .catch(() => {
+        // Non-blocking: fall back to raw actorLabel if script list is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const resetFilters = () => {
     setSearchInput("");
@@ -434,28 +453,21 @@ export function AuditLogSection() {
                 {exporting ? t("common.processing") : t("settings.audit.exportMenu")}
                 <ChevronDown size={12} aria-hidden="true" />
               </Button>
-              {exportMenuOpen && (
-                <div className="pl-popover-menu" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pl-popover-item"
-                    onClick={() => void handleExport("json")}
-                  >
-                    <FileJson size={14} aria-hidden="true" />
-                    <span>{t("settings.audit.exportJson")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pl-popover-item"
-                    onClick={() => void handleExport("csv")}
-                  >
-                    <FileSpreadsheet size={14} aria-hidden="true" />
-                    <span>{t("settings.audit.exportCsv")}</span>
-                  </button>
-                </div>
-              )}
+              <Popover
+                open={exportMenuOpen}
+                onClose={() => setExportMenuOpen(false)}
+                containerRef={exportMenuRef}
+                mobileSheetTitle={t("settings.audit.exportMenu")}
+              >
+                <PopoverMenuItem onClick={() => void handleExport("json")}>
+                  <FileJson size={14} aria-hidden="true" />
+                  <span>{t("settings.audit.exportJson")}</span>
+                </PopoverMenuItem>
+                <PopoverMenuItem onClick={() => void handleExport("csv")}>
+                  <FileSpreadsheet size={14} aria-hidden="true" />
+                  <span>{t("settings.audit.exportCsv")}</span>
+                </PopoverMenuItem>
+              </Popover>
             </div>
           </div>
         }
@@ -464,6 +476,7 @@ export function AuditLogSection() {
         <div className="pl-audit-toolbar">
           <SearchInput
             size="sm"
+            width="fill"
             className="pl-audit-search-wrap"
             placeholder={t("settings.audit.searchPlaceholder")}
             ariaLabel={t("settings.audit.searchPlaceholder")}
@@ -524,6 +537,7 @@ export function AuditLogSection() {
           </Select>
 
           <SegmentedControl<TimeRangeKey>
+            compact
             ariaLabel={t("settings.audit.timeRangeAria")}
             value={timeRange}
             onChange={(next) => {
@@ -576,7 +590,7 @@ export function AuditLogSection() {
                   <tr>
                     <th style={{ width: 112 }}>{t("settings.audit.colTime")}</th>
                     <th>{t("settings.audit.colEvent")}</th>
-                    <th style={{ width: 140 }}>{t("settings.audit.colActor")}</th>
+                    <th style={{ width: 176 }}>{t("settings.audit.colActor")}</th>
                     <th style={{ width: 100 }}>{t("settings.audit.colOutcome")}</th>
                     <th className="pl-audit-chevron-cell" aria-label={t("common.details")} />
                   </tr>
@@ -671,17 +685,32 @@ export function AuditLogSection() {
                             </div>
                           </td>
                           <td>
-                            <div className="pl-audit-actor">
-                              <span
-                                className="pl-audit-actor-name"
-                                title={localizeActorLabel(entry.actorLabel, t)}
-                              >
-                                {localizeActorLabel(entry.actorLabel, t)}
-                              </span>
-                              <span className="pl-audit-actor-role">
-                                {t(ACTOR_LABEL_KEY[entry.actorType])}
-                              </span>
-                            </div>
+                            {(() => {
+                              const actorDisplay = localizeActorLabel(
+                                entry.actorLabel,
+                                t,
+                                scriptNameById,
+                              );
+                              const scriptRef =
+                                entry.actorId ??
+                                (typeof entry.detail?.scriptId === "string"
+                                  ? entry.detail.scriptId
+                                  : undefined);
+                              const actorTitle =
+                                scriptRef && !actorDisplay.includes(scriptRef)
+                                  ? `${actorDisplay} (${scriptRef})`
+                                  : actorDisplay;
+                              return (
+                                <div className="pl-audit-actor">
+                                  <span className="pl-audit-actor-name" title={actorTitle}>
+                                    {actorDisplay}
+                                  </span>
+                                  <span className="pl-audit-actor-role">
+                                    {t(ACTOR_LABEL_KEY[entry.actorType])}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td>
                             {entry.outcome === "success" ? (
@@ -874,7 +903,7 @@ export function AuditLogSection() {
                         <span className="pl-mobile-card-meta pl-mt-1">
                           <span className="mono tabular">{formatDateTime(entry.ts)}</span>
                           <span>·</span>
-                          <span>{localizeActorLabel(entry.actorLabel, t)}</span>
+                          <span>{localizeActorLabel(entry.actorLabel, t, scriptNameById)}</span>
                         </span>
                       </span>
                       <Badge

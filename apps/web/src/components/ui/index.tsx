@@ -11,10 +11,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type CSSProperties,
+  forwardRef,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -42,17 +46,20 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
 }
 
-export function Button({
-  variant = "default",
-  size = "md",
-  iconOnly = false,
-  loading = false,
-  disabled,
-  className = "",
-  type = "button",
-  children,
-  ...props
-}: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  {
+    variant = "default",
+    size = "md",
+    iconOnly = false,
+    loading = false,
+    disabled,
+    className = "",
+    type = "button",
+    children,
+    ...props
+  },
+  ref,
+) {
   const cls = [
     "pl-btn",
     variant === "primary"
@@ -72,6 +79,7 @@ export function Button({
     .join(" ");
   return (
     <button
+      ref={ref}
       type={type}
       className={cls}
       disabled={disabled || loading}
@@ -82,7 +90,7 @@ export function Button({
       {children}
     </button>
   );
-}
+});
 
 export function Badge({
   tone = "neutral",
@@ -244,31 +252,41 @@ export function SegmentedControl<T extends string | number>({
   );
 }
 
+export interface FilterChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
+  active?: boolean;
+  selected?: boolean;
+  size?: "md" | "sm";
+  tone?: "default" | "warn" | "danger";
+  mono?: boolean;
+}
+
 export function FilterChip({
   active,
   selected,
-  onClick,
-  disabled = false,
-  title,
+  size = "md",
+  tone = "default",
+  mono = false,
+  className = "",
   children,
-}: {
-  active?: boolean;
-  selected?: boolean;
-  onClick: () => void;
-  disabled?: boolean;
-  title?: string;
-  children: ReactNode;
-}) {
+  ...props
+}: FilterChipProps) {
   const isActive = Boolean(active ?? selected);
+  const cls = [
+    "pl-filter-chip",
+    size === "sm" ? "pl-filter-chip--sm" : "",
+    mono ? "mono" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
-      className="pl-filter-chip"
+      className={cls}
       aria-pressed={isActive}
       data-active={isActive || undefined}
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
+      data-tone={tone !== "default" ? tone : undefined}
+      {...props}
     >
       {children}
     </button>
@@ -346,14 +364,30 @@ export function Card({
   );
 }
 
+export interface TabItem<T extends string> {
+  id: T;
+  label: ReactNode;
+  title?: string;
+  tabId?: string;
+  controls?: string;
+}
+
 export function Tabs<T extends string>({
   value,
   onChange,
   items,
+  ariaLabel,
+  variant = "segmented",
+  compact = false,
+  className = "",
 }: {
   value: T;
   onChange: (next: T) => void;
-  items: ReadonlyArray<{ id: T; label: string }>;
+  items: ReadonlyArray<TabItem<T>>;
+  ariaLabel?: string;
+  variant?: "segmented" | "underline" | "pills";
+  compact?: boolean;
+  className?: string;
 }) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -372,13 +406,22 @@ export function Tabs<T extends string>({
       }
     }
   };
+  const cls = [
+    "pl-tabs",
+    variant === "underline" ? "pl-tabs--underline" : variant === "pills" ? "pl-tabs--pills" : "",
+    compact ? "pl-tabs--compact" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className="pl-tabs" role="tablist">
+    <div className={cls} role="tablist" aria-label={ariaLabel}>
       {items.map((item, idx) => {
         const active = value === item.id;
         return (
           <button
             key={item.id}
+            id={item.tabId}
             ref={(el) => {
               tabRefs.current[idx] = el;
             }}
@@ -386,7 +429,9 @@ export function Tabs<T extends string>({
             role="tab"
             tabIndex={active ? 0 : -1}
             aria-selected={active}
+            aria-controls={item.controls}
             data-active={active}
+            title={item.title}
             className="pl-tab"
             onClick={() => onChange(item.id)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
@@ -521,7 +566,7 @@ export function useDialogLayer(
 const SHEET_DISMISS_INTERACTIVE_SELECTOR =
   'button, a, input, select, textarea, [role="button"], [role="switch"], [contenteditable="true"]';
 const SHEET_DISMISS_HEADER_SELECTOR =
-  ".pl-modal-header, .pl-drawer-header, .pl-screen-tools-header, .pl-monitor-header, .pl-editor-header, .pl-bottom-more-header";
+  ".pl-modal-header, .pl-drawer-header, .pl-popover-sheet-head, .pl-screen-tools-header, .pl-monitor-header, .pl-editor-header, .pl-bottom-more-header";
 
 /**
  * 移动端 Bottom Sheet 下拉关闭手势：
@@ -665,66 +710,344 @@ export function useSheetSwipeDismiss(
   }, [enabled, maxWidth, sheetRef]);
 }
 
-export function Modal({
-  open,
-  title,
-  subtitle,
-  onClose,
-  children,
-  footer,
-  size = "md",
-}: {
+export interface ModalProps {
   open: boolean;
-  title: string;
+  title?: string;
   subtitle?: ReactNode;
+  ariaLabel?: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   size?: "md" | "lg";
-}) {
+  bare?: boolean;
+  noBackdrop?: boolean;
+  backdropClassName?: string;
+  className?: string;
+  backdropAriaLabel?: string;
+  closeOnEscape?: boolean;
+  swipeDismiss?: boolean;
+}
+
+export function Modal({
+  open,
+  title,
+  subtitle,
+  ariaLabel,
+  onClose,
+  children,
+  footer,
+  size = "md",
+  bare = false,
+  noBackdrop = false,
+  backdropClassName = "",
+  className = "",
+  backdropAriaLabel,
+  closeOnEscape = true,
+  swipeDismiss = true,
+}: ModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  useDialogLayer(open, dialogRef, onClose);
-  useSheetSwipeDismiss(dialogRef, onClose, open);
+  useDialogLayer(open, dialogRef, onClose, { closeOnEscape });
+  useSheetSwipeDismiss(dialogRef, onClose, open && swipeDismiss);
 
   if (!open) return null;
+
+  const dialogCls = bare
+    ? className
+    : ["pl-modal", "pl-modal--shell", size === "lg" ? "pl-modal-lg" : "", className]
+        .filter(Boolean)
+        .join(" ");
+
+  const dialogEl = (
+    <dialog
+      ref={dialogRef}
+      open
+      tabIndex={-1}
+      aria-modal="true"
+      className={dialogCls}
+      aria-label={ariaLabel ?? title}
+      style={
+        noBackdrop
+          ? undefined
+          : { position: "relative", margin: 0, color: "inherit", outline: "none" }
+      }
+    >
+      {bare ? (
+        children
+      ) : (
+        <>
+          <header className="pl-modal-header">
+            <div className="pl-modal-header-text">
+              <h3 className="pl-modal-title">{title}</h3>
+              {subtitle && <div className="pl-modal-subtitle">{subtitle}</div>}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onClose}
+              aria-label={t("ui.closeModal")}
+            >
+              <X size={16} />
+            </Button>
+          </header>
+          <div className="pl-modal-body">{children}</div>
+          {footer && <footer className="pl-modal-footer">{footer}</footer>}
+        </>
+      )}
+    </dialog>
+  );
+
+  if (noBackdrop) return dialogEl;
+
   return (
-    <div className="pl-backdrop">
+    <div className={["pl-backdrop", backdropClassName].filter(Boolean).join(" ")}>
       <button
         type="button"
-        aria-label={t("ui.closeModalBackdrop")}
+        aria-label={backdropAriaLabel ?? t("ui.closeModalBackdrop")}
         onClick={onClose}
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
-      <dialog
-        ref={dialogRef}
-        open
-        tabIndex={-1}
-        aria-modal="true"
-        className={
-          size === "lg" ? "pl-modal pl-modal--shell pl-modal-lg" : "pl-modal pl-modal--shell"
-        }
-        aria-label={title}
-        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
+      {dialogEl}
+    </div>
+  );
+}
+
+export interface PopoverProps {
+  open: boolean;
+  onClose: () => void;
+  containerRef?: RefObject<HTMLElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  placement?: "bottom" | "top";
+  align?: "end" | "start";
+  role?: "menu" | "dialog";
+  ariaLabel?: string;
+  /** 传入后在移动端 (<768px) 自动以底部 Sheet 抽屉呈现，桌面端仍保持浮层菜单 */
+  mobileSheetTitle?: string;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}
+
+export function Popover({
+  open,
+  onClose,
+  containerRef,
+  returnFocusRef,
+  placement = "bottom",
+  align = "end",
+  role = "menu",
+  ariaLabel,
+  mobileSheetTitle,
+  className = "",
+  style,
+  children,
+}: PopoverProps) {
+  const { t } = useI18n();
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const [isMobileSheetViewport, setIsMobileSheetViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 767px)").matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(max-width: 767px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobileSheetViewport(e.matches);
+    setIsMobileSheetViewport(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  const sheetLayerActive = open && Boolean(mobileSheetTitle) && isMobileSheetViewport;
+
+  useDialogLayer(sheetLayerActive, popoverRef, onClose);
+  useSheetSwipeDismiss(popoverRef, onClose, open && Boolean(mobileSheetTitle));
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      const boundary = containerRef?.current ?? popoverRef.current;
+      if (boundary && !boundary.contains(target)) {
+        onCloseRef.current();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !sheetLayerActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        returnFocusRef?.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, containerRef, returnFocusRef, sheetLayerActive]);
+
+  if (!open) return null;
+  const cls = [
+    "pl-popover",
+    placement === "top" ? "pl-popover--top" : "",
+    align === "start" ? "pl-popover--start" : "",
+    mobileSheetTitle ? "pl-popover--sheet" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const sheetHead = mobileSheetTitle ? (
+    <div className="pl-popover-sheet-head">
+      <span className="pl-popover-sheet-title">{mobileSheetTitle}</span>
+      <Button variant="ghost" size="sm" iconOnly aria-label={t("ui.closeModal")} onClick={onClose}>
+        <X size={16} />
+      </Button>
+    </div>
+  ) : null;
+
+  const panel =
+    role === "dialog" || sheetLayerActive ? (
+      <div
+        ref={popoverRef}
+        role="dialog"
+        tabIndex={sheetLayerActive ? -1 : undefined}
+        aria-modal={sheetLayerActive ? true : undefined}
+        aria-label={ariaLabel ?? mobileSheetTitle}
+        className={cls}
+        style={style}
       >
-        <header className="pl-modal-header">
-          <div className="pl-modal-header-text">
-            <h3 className="pl-modal-title">{title}</h3>
-            {subtitle && <div className="pl-modal-subtitle">{subtitle}</div>}
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            onClick={onClose}
-            aria-label={t("ui.closeModal")}
-          >
-            <X size={16} />
-          </Button>
-        </header>
-        <div className="pl-modal-body">{children}</div>
-        {footer && <footer className="pl-modal-footer">{footer}</footer>}
-      </dialog>
+        {sheetHead}
+        {children}
+      </div>
+    ) : (
+      <div
+        ref={popoverRef}
+        role="menu"
+        aria-label={ariaLabel ?? mobileSheetTitle}
+        className={cls}
+        style={style}
+      >
+        {sheetHead}
+        {children}
+      </div>
+    );
+
+  if (!mobileSheetTitle) return panel;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="pl-popover-backdrop"
+        aria-label={t("ui.closeModalBackdrop")}
+        onClick={onClose}
+      />
+      {panel}
+    </>
+  );
+}
+
+type PopoverMenuItemBaseProps = {
+  active?: boolean;
+  tone?: "default" | "danger";
+  badge?: ReactNode;
+  role?: "menuitem" | "menuitemradio";
+  className?: string;
+  children: ReactNode;
+};
+
+export type PopoverMenuItemProps =
+  | (PopoverMenuItemBaseProps &
+      Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "role"> & {
+        href?: undefined;
+      })
+  | (PopoverMenuItemBaseProps &
+      Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "role"> & {
+        href: string;
+      });
+
+export function PopoverMenuItem({
+  active = false,
+  tone = "default",
+  badge,
+  role = "menuitem",
+  className = "",
+  children,
+  ...rest
+}: PopoverMenuItemProps) {
+  const cls = ["pl-popover-item", className].filter(Boolean).join(" ");
+  const dataActive = active ? "true" : undefined;
+  const dataTone = tone !== "default" ? tone : undefined;
+  if ("href" in rest && rest.href !== undefined) {
+    const anchorProps = rest as Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "role">;
+    return (
+      <a
+        role="menuitem"
+        className={cls}
+        data-active={dataActive}
+        data-tone={dataTone}
+        {...anchorProps}
+      >
+        {children}
+        {badge && <span className="pl-popover-item-badge">{badge}</span>}
+      </a>
+    );
+  }
+
+  const buttonProps = rest as Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "role">;
+  if (role === "menuitemradio") {
+    return (
+      <button
+        type="button"
+        role="menuitemradio"
+        aria-checked={active}
+        className={cls}
+        data-active={dataActive}
+        data-tone={dataTone}
+        {...buttonProps}
+      >
+        {children}
+        {badge && <span className="pl-popover-item-badge">{badge}</span>}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className={cls}
+      data-active={dataActive}
+      data-tone={dataTone}
+      {...buttonProps}
+    >
+      {children}
+      {badge && <span className="pl-popover-item-badge">{badge}</span>}
+    </button>
+  );
+}
+
+export function PopoverMenuDivider() {
+  return <hr className="pl-popover-divider" />;
+}
+
+export function PopoverMenuLabel({
+  className = "",
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`pl-popover-label ${className}`.trim()} role="presentation">
+      {children}
     </div>
   );
 }
@@ -845,26 +1168,61 @@ export function ConfirmDialog({
   );
 }
 
+export interface EmptyStateProps {
+  icon?: ReactNode;
+  title?: ReactNode;
+  detail?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+  surface?: "default" | "dashed" | "borderless";
+  compact?: boolean;
+  fill?: boolean;
+  align?: "center" | "start";
+  iconTone?: "neutral" | "accent" | "danger";
+  className?: string;
+}
+
 export function EmptyState({
   icon,
   title,
   detail,
   action,
-}: {
-  icon?: ReactNode;
-  title: string;
-  detail?: string;
-  action?: ReactNode;
-}) {
+  children,
+  surface = "default",
+  compact = false,
+  fill = false,
+  align = "center",
+  iconTone = "neutral",
+  className = "",
+}: EmptyStateProps) {
+  const cls = [
+    "pl-empty",
+    surface === "dashed"
+      ? "pl-empty--dashed"
+      : surface === "borderless"
+        ? "pl-empty--borderless"
+        : "",
+    compact ? "pl-empty--compact" : "",
+    fill ? "pl-empty--fill" : "",
+    align === "start" ? "pl-empty--start" : "",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className="pl-empty">
+    <div className={cls}>
       {icon && (
-        <div className="pl-empty-icon" aria-hidden="true">
+        <div
+          className="pl-empty-icon"
+          data-tone={iconTone !== "neutral" ? iconTone : undefined}
+          aria-hidden="true"
+        >
           {icon}
         </div>
       )}
-      <div className="pl-empty-title">{title}</div>
+      {title && <div className="pl-empty-title">{title}</div>}
       {detail && <div className="pl-empty-detail">{detail}</div>}
+      {children}
       {action && <div className="pl-empty-action">{action}</div>}
     </div>
   );
@@ -1164,11 +1522,13 @@ export function CommandPalette({
 
         <div ref={listRef} className="pl-cmd-list" role="listbox">
           {filtered.length === 0 ? (
-            <div className="pl-cmd-empty">
-              <Search size={20} className="muted" aria-hidden="true" />
-              <div className="pl-cmd-empty-title">{t("ui.commandPaletteEmpty")}</div>
-              <div className="pl-cmd-empty-hint">{t("ui.commandPaletteEmptyHint")}</div>
-            </div>
+            <EmptyState
+              surface="borderless"
+              compact
+              icon={<Search size={20} />}
+              title={t("ui.commandPaletteEmpty")}
+              detail={t("ui.commandPaletteEmptyHint")}
+            />
           ) : (
             grouped.map((sec) => (
               <div key={sec.group || "_default"} className="pl-cmd-group">
@@ -1268,33 +1628,58 @@ export function InternalIdMeta({
 
 export function FormErrorBanner({
   message,
+  tone = "danger",
+  icon,
+  action,
   scrollIntoView = true,
+  className = "",
+  children,
 }: {
-  message: string | null | undefined;
+  message?: ReactNode;
+  tone?: "danger" | "warn";
+  icon?: ReactNode;
+  action?: ReactNode;
   scrollIntoView?: boolean;
+  className?: string;
+  children?: ReactNode;
 }) {
+  const content = children ?? message;
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (message && scrollIntoView) {
+    if (content && scrollIntoView) {
       ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     }
-  }, [message, scrollIntoView]);
+  }, [content, scrollIntoView]);
 
-  if (!message) return null;
-  return (
-    <div ref={ref} role="alert" className="pl-diag-alert" data-tone="danger">
+  if (!content) return null;
+  const resolvedIcon =
+    icon !== undefined ? (
+      icon
+    ) : tone === "warn" ? (
+      <AlertTriangle size={15} className="pl-diag-alert-icon" aria-hidden="true" />
+    ) : (
       <AlertCircle size={15} className="pl-diag-alert-icon" aria-hidden="true" />
-      <span>{message}</span>
+    );
+
+  return (
+    <div ref={ref} role="alert" className={`pl-diag-alert ${className}`.trim()} data-tone={tone}>
+      {resolvedIcon}
+      <div className="pl-diag-alert-body">{content}</div>
+      {action && <div className="pl-diag-alert-actions">{action}</div>}
     </div>
   );
 }
 
 export function FieldError({
   message,
+  tone = "danger",
   scrollIntoView = true,
+  className = "",
 }: {
   message: string | null | undefined;
+  tone?: "danger" | "warn";
   scrollIntoView?: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -1305,7 +1690,12 @@ export function FieldError({
 
   if (!message) return null;
   return (
-    <div ref={ref} role="alert" className="pl-field-error">
+    <div
+      ref={ref}
+      role="alert"
+      className={`pl-field-error ${className}`.trim()}
+      data-tone={tone === "warn" ? "warn" : undefined}
+    >
       {message}
     </div>
   );

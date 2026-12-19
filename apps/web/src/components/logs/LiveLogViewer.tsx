@@ -1,5 +1,5 @@
 import type { LogEvent, ScreenEvidenceSnapshot } from "@pilot/contracts";
-import { Activity, ArrowDown, Camera, Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+import { Activity, ArrowDown, Camera, ChevronDown, ChevronRight } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -12,7 +12,7 @@ import {
 import { api } from "../../lib/api/client.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { type BadgeTone, formatTimeShort } from "../../lib/labels.js";
-import { Badge, Button } from "../ui/index.js";
+import { Badge, Button, CopyButton, EmptyState } from "../ui/index.js";
 
 /** 模块级帧快照 LRU 缓存（按 `${runId}:${frameSeq}` 去重，避免同帧反复请求）。 */
 const MAX_CACHED_FRAMES = 100;
@@ -305,7 +305,6 @@ export function LiveLogViewer({
   const [frameState, setFrameState] = useState<
     Record<string, { loading?: boolean; error?: boolean; data?: ScreenEvidenceSnapshot }>
   >({});
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [viewportMetrics, setViewportMetrics] = useState({ scrollTop: 0, height: 0 });
 
   const syncViewportMetrics = useCallback(() => {
@@ -318,18 +317,6 @@ export function LiveLogViewer({
         ? prev
         : { scrollTop: nextScrollTop, height: nextHeight },
     );
-  }, []);
-
-  const copyPayload = useCallback((key: string, text: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setCopiedKey(key);
-        window.setTimeout(() => {
-          setCopiedKey((prev) => (prev === key ? null : prev));
-        }, 1400);
-      })
-      .catch(() => {});
   }, []);
 
   const ensureScreenFrame = useCallback((runId: string, frameSeq: number) => {
@@ -788,10 +775,13 @@ export function LiveLogViewer({
               </div>
             )}
           {logs.length === 0 ? (
-            <div className="pl-log-empty">
-              <Activity size={20} aria-hidden="true" />
-              <span>{emptyText}</span>
-            </div>
+            <EmptyState
+              surface="borderless"
+              fill
+              compact
+              icon={<Activity size={20} />}
+              detail={emptyText}
+            />
           ) : (
             (() => {
               let lastRenderedSourceTag: string | null = null;
@@ -873,14 +863,14 @@ export function LiveLogViewer({
                               {formatTimeShort(evt.ts)}
                             </span>
                             <div className="pl-min-w-0 pl-flex-1">
-                              <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                              <div className="pl-log-main">
                                 <Badge tone="neutral">{t("logs.level.debug")}</Badge>
                                 {evt.step && !matchesActiveStep && (
                                   <span className="pl-log-step-tag text-muted mono">
                                     {evt.step}
                                   </span>
                                 )}
-                                <span style={{ color: "var(--text-muted)" }}>
+                                <span className="pl-log-msg" style={{ color: "var(--text-muted)" }}>
                                   {formatLogMessage(evt.message)}
                                 </span>
                                 <button
@@ -978,7 +968,7 @@ export function LiveLogViewer({
                             {formatTimeShort(evt.ts)}
                           </span>
                           <div className="pl-min-w-0 pl-flex-1">
-                            <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                            <div className="pl-log-main">
                               {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
                               {showSeparateLevel && (
                                 <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
@@ -990,6 +980,7 @@ export function LiveLogViewer({
                                 <Badge tone="info">{scriptSource.fullTag}</Badge>
                               )}
                               <span
+                                className="pl-log-msg"
                                 style={{
                                   fontWeight: evt.kind === "step" ? 600 : undefined,
                                   color:
@@ -1070,21 +1061,13 @@ export function LiveLogViewer({
                               <div className="pl-log-json-wrap pl-mt-1">
                                 <div className="pl-log-json-head">
                                   <span>{t("logs.detailPrefix")}</span>
-                                  <button
-                                    type="button"
-                                    className="pl-diag-copy-btn"
-                                    title={t("common.copy")}
-                                    aria-label={t("common.copy")}
-                                    onClick={() =>
-                                      copyPayload(`${key}:meta`, JSON.stringify(extraMeta, null, 2))
-                                    }
-                                  >
-                                    {copiedKey === `${key}:meta` ? (
-                                      <Check size={12} />
-                                    ) : (
-                                      <Copy size={12} />
-                                    )}
-                                  </button>
+                                  <CopyButton
+                                    variant="ghost"
+                                    size="sm"
+                                    iconSize={12}
+                                    value={JSON.stringify(extraMeta, null, 2)}
+                                    label={t("common.copy")}
+                                  />
                                 </div>
                                 <pre className="pl-log-json-pre mono">
                                   {JSON.stringify(extraMeta, null, 2)}
@@ -1121,24 +1104,13 @@ export function LiveLogViewer({
                                         ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
                                         : ""}
                                     </span>
-                                    <button
-                                      type="button"
-                                      className="pl-diag-copy-btn"
-                                      title={t("common.copy")}
-                                      aria-label={t("common.copy")}
-                                      onClick={() =>
-                                        copyPayload(
-                                          `${key}:screen`,
-                                          JSON.stringify(screenEvidence, null, 2),
-                                        )
-                                      }
-                                    >
-                                      {copiedKey === `${key}:screen` ? (
-                                        <Check size={12} />
-                                      ) : (
-                                        <Copy size={12} />
-                                      )}
-                                    </button>
+                                    <CopyButton
+                                      variant="ghost"
+                                      size="sm"
+                                      iconSize={12}
+                                      value={JSON.stringify(screenEvidence, null, 2)}
+                                      label={t("common.copy")}
+                                    />
                                   </div>
                                 </div>
                                 {screenEvidence.nodes.length === 0 &&

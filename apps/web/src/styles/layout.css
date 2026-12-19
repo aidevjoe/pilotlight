@@ -52,17 +52,6 @@
     justify-content: flex-end;
     gap: 4px;
   }
-  .pl-topbar .pl-device-switcher {
-    flex: 0 1 124px;
-    min-width: 0;
-    max-width: 124px;
-    min-height: 32px;
-    padding: 3px 6px;
-    font-size: var(--text-xs);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .pl-topbar .pl-run-pill {
     min-height: 32px;
     padding: 0 9px;

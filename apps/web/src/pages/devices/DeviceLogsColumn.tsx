@@ -15,7 +15,7 @@ import {
   useLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";
 import { ExecutionQueuePanel } from "../../components/monitor/ExecutionQueuePanel.js";
-import { Card, SegmentedControl } from "../../components/ui/index.js";
+import { Button, Card, Popover, PopoverMenuItem, Tabs } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -64,24 +64,6 @@ export function DeviceLogsColumn({
 
   const supportsLogcat = selectedDev.platform === "android";
   const effectiveTab: DeviceLogsTab = supportsLogcat && activeTab === "logcat" ? "logcat" : "run";
-
-  useEffect(() => {
-    if (!logLevelMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (logLevelMenuRef.current && !logLevelMenuRef.current.contains(e.target as Node)) {
-        setLogLevelMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLogLevelMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [logLevelMenuOpen]);
 
   useEffect(() => {
     if (!deviceActiveRun) return;
@@ -188,14 +170,15 @@ export function DeviceLogsColumn({
       <Card
         title={
           supportsLogcat ? (
-            <SegmentedControl
+            <Tabs<DeviceLogsTab>
+              variant="underline"
               compact
               ariaLabel={t("devices.logs.tabSwitchAria")}
               value={effectiveTab}
               onChange={onTabChange}
-              options={[
+              items={[
                 {
-                  value: "run",
+                  id: "run",
                   label: (
                     <>
                       <Activity size={13} />
@@ -204,7 +187,7 @@ export function DeviceLogsColumn({
                   ),
                 },
                 {
-                  value: "logcat",
+                  id: "logcat",
                   label: (
                     <>
                       <Terminal size={13} />
@@ -225,9 +208,10 @@ export function DeviceLogsColumn({
           effectiveTab === "run" ? (
             <div className="pl-stage-icon-group">
               <div className="pl-toolbox-wrap" ref={logLevelMenuRef}>
-                <button
-                  type="button"
-                  className="pl-stage-icon-btn pl-stage-pill-select-btn"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="pl-stage-pill-select-btn"
                   data-active={logLevelMenuOpen ? "true" : undefined}
                   aria-haspopup="menu"
                   aria-expanded={logLevelMenuOpen}
@@ -242,35 +226,37 @@ export function DeviceLogsColumn({
                     )}
                   </span>
                   <ChevronDown size={12} />
-                </button>
-                {logLevelMenuOpen && (
-                  <div className="pl-toolbox-menu" role="menu" style={{ minWidth: 140 }}>
-                    {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
-                      const active = opt.value === logLevelFilter;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className="pl-toolbox-item"
-                          data-active={active ? "true" : undefined}
-                          onClick={() => {
-                            setLogLevelFilter(opt.value);
-                            setLogLevelMenuOpen(false);
-                          }}
-                        >
-                          <span className="pl-flex-1">{t(opt.labelKey)}</span>
-                          {active && <Check size={13} aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                </Button>
+                <Popover
+                  open={logLevelMenuOpen}
+                  onClose={() => setLogLevelMenuOpen(false)}
+                  containerRef={logLevelMenuRef}
+                  mobileSheetTitle={t("devices.logs.levelFilterAria")}
+                  style={{ minWidth: 140 }}
+                >
+                  {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
+                    const active = opt.value === logLevelFilter;
+                    return (
+                      <PopoverMenuItem
+                        key={opt.value}
+                        role="menuitemradio"
+                        active={active}
+                        onClick={() => {
+                          setLogLevelFilter(opt.value);
+                          setLogLevelMenuOpen(false);
+                        }}
+                      >
+                        <span className="pl-flex-1">{t(opt.labelKey)}</span>
+                        {active && <Check size={13} aria-hidden="true" />}
+                      </PopoverMenuItem>
+                    );
+                  })}
+                </Popover>
               </div>
-              <button
-                type="button"
-                className="pl-stage-icon-btn"
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
                 disabled={deviceLogRows.length === 0}
                 data-active={logsCopied ? "true" : undefined}
                 title={t("devices.logs.copyBtn")}
@@ -289,17 +275,18 @@ export function DeviceLogsColumn({
                 }}
               >
                 {logsCopied ? <Check size={14} /> : <ClipboardCopy size={14} />}
-              </button>
+              </Button>
               {deviceLogRows.length > 0 && (
-                <button
-                  type="button"
-                  className="pl-stage-icon-btn"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   title={t("devices.logs.clearBtn")}
                   aria-label={t("devices.logs.clearBtn")}
                   onClick={() => setLogClearedAt(Date.now())}
                 >
                   <Eraser size={14} />
-                </button>
+                </Button>
               )}
             </div>
           ) : undefined

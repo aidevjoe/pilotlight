@@ -166,7 +166,6 @@ export const devicesZhCN = {
   "devices.wall.filterEmptyTitle": "当前筛选条件下暂无设备",
   "devices.wall.filterEmptyDetail": "可切换回「全部」查看所有设备。",
   "devices.wall.resetFilter": "查看全部设备",
-  "devices.wall.selectAllIdleSync": "全选空闲群控 (+{count})",
   "devices.wall.startSyncBtn": "开始群控",
   "devices.wall.splitSyncHeader": "群控中 · 主控 {master} → {slaves} 台从机",
   "devices.wall.pauseSyncBtn": "暂停同步",
@@ -178,9 +177,6 @@ export const devicesZhCN = {
   "devices.wall.makeMasterBtn": "设为主控",
   "devices.wall.makeMasterTitle": "切换此设备到左侧主控操作区",
   "devices.wall.removeSyncBtn": "移出",
-  "devices.wall.syncedCount": "已选群控 {count} 台",
-  "devices.wall.syncedOneHint": "再勾选 1 台即可开启分屏群控",
-  "devices.wall.clearSync": "清空",
   "devices.wall.sizeAria": "监控墙卡片尺寸",
   "devices.wall.sizeAuto": "画面：自动",
   "devices.wall.sizeLg": "画面：大",
@@ -788,4 +784,14 @@ export const devicesZhCN = {
   "devices.shell.presetScreen": "屏幕参数",
   "devices.shell.presetIp": "设备 IP",
   "devices.shell.presetMem": "内存占用",
+
+  // 移动端控台与监控墙优化
+  "devices.mobile.switchDeviceAria": "切换设备",
+  "devices.mobile.switcherTitle": "切换设备 ({count})",
+  "devices.mobile.tabAria": "设备控台功能区",
+  "devices.mobile.tabStage": "画面",
+  "devices.mobile.tabQuickRun": "快捷运行",
+  "devices.mobile.tabLogs": "日志",
+  "devices.wall.displayOptions": "显示",
+  "devices.wall.displayOptionsAria": "展开或收起监控墙显示设置",
 } as const satisfies Record<keyof typeof devicesEnUS, string>;

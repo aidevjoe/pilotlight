@@ -44,6 +44,7 @@ export function SchedulesPage() {
   const [windows, setWindows] = useState<ScheduleDefinition[]>([]);
   const [preview, setPreview] = useState<SchedulePreviewItem[]>([]);
   const [patrols, setPatrols] = useState<PatrolEntryState[]>([]);
+  const [patrolEnabled, setPatrolEnabled] = useState(true);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -76,6 +77,7 @@ export function SchedulesPage() {
       setWindows(wRes.items);
       setPreview(pRes.items);
       setPatrols(patRes.items);
+      setPatrolEnabled(patRes.patrolEnabled ?? true);
       setScripts(sRes.items);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -509,7 +511,7 @@ export function SchedulesPage() {
             />
           ) : (
             <div className="pl-flex-col pl-gap-2-5">
-              <div className="pl-row pl-flex-wrap pl-gap-2">
+              <div className="pl-between pl-flex-wrap pl-gap-2">
                 <SearchInput
                   className="pl-toolbar-search"
                   ariaLabel={t("schedules.searchPlaceholder")}
@@ -673,6 +675,9 @@ export function SchedulesPage() {
 
       <PatrolTasksCard
         patrols={patrols}
+        patrolEnabled={patrolEnabled}
+        scripts={scripts}
+        deviceMap={deviceMap}
         deviceNameMap={deviceNameMap}
         targetLabelMap={targetLabelMap}
         busyActionKey={busyActionKey}

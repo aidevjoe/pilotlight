@@ -1,8 +1,15 @@
 import type { ApprovalFieldSpec } from "@pilot/contracts";
-import { Eye, EyeOff, Lock } from "lucide-react";
-import { useState } from "react";
+import { Lock } from "lucide-react";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Input, Select, Textarea, ToggleSwitch } from "../ui/index.js";
+import {
+  FieldError,
+  FilterChip,
+  Input,
+  SecretInput,
+  Select,
+  Textarea,
+  ToggleSwitch,
+} from "../ui/index.js";
 
 export type ApprovalFormValues = Record<string, unknown>;
 export type ApprovalFormErrors = Record<string, string>;
@@ -149,7 +156,6 @@ export function ApprovalFormFields({
   onChange: (id: string, value: unknown) => void;
 }) {
   const { t } = useI18n();
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
 
   if (fields.length === 0) return null;
 
@@ -187,7 +193,7 @@ export function ApprovalFormFields({
                   onChange={(next) => onChange(field.id, next)}
                 />
               </div>
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
+              <FieldError message={err} scrollIntoView={false} />
             </div>
           );
         }
@@ -219,24 +225,20 @@ export function ApprovalFormFields({
                 {(field.options ?? []).map((opt, idx) => {
                   const active = selected.has(opt.value);
                   return (
-                    <button
+                    <FilterChip
                       key={opt.value}
-                      type="button"
+                      active={active}
                       disabled={disabled}
-                      aria-pressed={active}
                       data-approval-field-control={idx === 0 ? field.id : undefined}
                       onClick={() => toggleOpt(opt.value)}
-                      className={
-                        active ? "pl-approval-chip pl-approval-chip--active" : "pl-approval-chip"
-                      }
                     >
                       {opt.label}
-                    </button>
+                    </FilterChip>
                   );
                 })}
               </div>
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
+              <FieldError message={err} scrollIntoView={false} />
             </div>
           );
         }
@@ -264,7 +266,7 @@ export function ApprovalFormFields({
                 ))}
               </Select>
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
+              <FieldError message={err} scrollIntoView={false} />
             </label>
           );
         }
@@ -290,47 +292,33 @@ export function ApprovalFormFields({
                 onChange={(e) => onChange(field.id, e.target.value)}
               />
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
+              <FieldError message={err} scrollIntoView={false} />
             </label>
           );
         }
 
         if (field.type === "password") {
-          const isShown = Boolean(revealed[field.id]);
           return (
-            <label key={field.id} data-approval-field-id={field.id} className="pl-field">
+            <div key={field.id} data-approval-field-id={field.id} className="pl-field">
               <span className="pl-label">
                 <Lock size={11} className="pl-approval-pw-lock-icon" />
                 {field.label}
                 {field.required && <span className="text-danger pl-approval-required-mark">*</span>}
               </span>
-              <div className="pl-approval-pw-wrap">
-                <Input
-                  type={isShown ? "text" : "password"}
-                  mono
-                  className="pl-approval-pw-input"
-                  disabled={disabled}
-                  autoComplete="off"
-                  data-approval-field-control={field.id}
-                  placeholder={field.placeholder}
-                  value={typeof val === "string" ? val : val == null ? "" : String(val)}
-                  onChange={(e) => onChange(field.id, e.target.value)}
-                />
-                <button
-                  type="button"
-                  disabled={disabled}
-                  aria-label={
-                    isShown ? t("approvals.form.hideSecret") : t("approvals.form.showSecret")
-                  }
-                  onClick={() => setRevealed((prev) => ({ ...prev, [field.id]: !prev[field.id] }))}
-                  className="pl-approval-pw-toggle"
-                >
-                  {isShown ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-              </div>
+              <SecretInput
+                mono
+                disabled={disabled}
+                autoComplete="off"
+                data-approval-field-control={field.id}
+                placeholder={field.placeholder}
+                ariaLabel={field.label}
+                invalid={Boolean(err)}
+                value={typeof val === "string" ? val : val == null ? "" : String(val)}
+                onChange={(next) => onChange(field.id, next)}
+              />
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
-            </label>
+              <FieldError message={err} scrollIntoView={false} />
+            </div>
           );
         }
 
@@ -352,7 +340,7 @@ export function ApprovalFormFields({
                 onChange={(e) => onChange(field.id, e.target.value)}
               />
               {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-              {err && <span className="text-danger pl-text-xs">{err}</span>}
+              <FieldError message={err} scrollIntoView={false} />
             </label>
           );
         }
@@ -373,7 +361,7 @@ export function ApprovalFormFields({
               onChange={(e) => onChange(field.id, e.target.value)}
             />
             {field.description && <span className="muted pl-text-xs">{field.description}</span>}
-            {err && <span className="text-danger pl-text-xs">{err}</span>}
+            <FieldError message={err} scrollIntoView={false} />
           </label>
         );
       })}

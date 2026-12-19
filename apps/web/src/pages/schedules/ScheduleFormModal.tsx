@@ -10,11 +10,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   CollapsibleSection,
+  FieldError,
   FilterChip,
   Input,
   InternalIdMeta,
   Modal,
   Select,
+  Tabs,
   ToggleSwitch,
 } from "../../components/ui/index.js";
 import { api, type ScriptTaskKindItem } from "../../lib/api/client.js";
@@ -77,6 +79,8 @@ export function ScheduleFormModal({
   const devicesRef = useRef<HTMLDivElement | null>(null);
   const stepsRef = useRef<HTMLDivElement | null>(null);
   const recoveryRef = useRef<HTMLDivElement | null>(null);
+  const savedDeviceIdsRef = useRef<string[]>([]);
+  const hasSavedDeviceIdsRef = useRef(false);
 
   const reportFieldError = useCallback(
     (field: FormErrorField, message: string) => {
@@ -95,6 +99,9 @@ export function ScheduleFormModal({
 
   useEffect(() => {
     if (!open || !initialDraft) return;
+    const isDeviceDraft = (initialDraft.targetKind ?? "device") === "device";
+    hasSavedDeviceIdsRef.current = isDeviceDraft;
+    savedDeviceIdsRef.current = isDeviceDraft ? [...initialDraft.targetIds] : [];
     setDraft(initialDraft);
     setTagsInput((initialDraft.tags ?? []).join(", "));
     setCronError(null);
@@ -159,6 +166,10 @@ export function ScheduleFormModal({
       ? draft.targetIds.filter((d) => d !== deviceId)
       : [...draft.targetIds, deviceId];
     const targetKind: TargetKind = draft.targetKind ?? "device";
+    if (targetKind === "device") {
+      hasSavedDeviceIdsRef.current = true;
+      savedDeviceIdsRef.current = nextTargetIds;
+    }
     const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
     const nextSteps = draft.steps.filter((id) =>
       isTargetOptionCompatible(targetOptionMap.get(id), targetKind, nextPlatforms),
@@ -430,93 +441,78 @@ export function ScheduleFormModal({
               }}
               onCronErrorChange={setCronError}
             />
-            {formError?.field === "trigger" && (
-              <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
-                {formError.message}
-              </div>
-            )}
+            <FieldError
+              className="pl-mt-1"
+              message={formError?.field === "trigger" ? formError.message : null}
+              scrollIntoView={false}
+            />
           </div>
 
           {/* 运行目标与脚本任务区：左对齐底边线 Tab 切换目标，下方承接设备与脚本队列 */}
           <div className="pl-flex-col pl-gap-3">
             {(!isHeadlessMode || (editing && (draft.targetKind ?? "device") === "device")) && (
-              <div
-                className="pl-schedule-target-tabs"
-                role="tablist"
-                aria-label={t("schedules.targetTypeLabel")}
-              >
-                {(
-                  [
-                    {
-                      value: "device" as const,
-                      label: t("schedules.targetDevice"),
-                      icon: Smartphone,
-                    },
-                    {
-                      value: "headless" as const,
-                      label: t("schedules.targetHeadless"),
-                      icon: Server,
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const active = (draft.targetKind ?? "device") === tab.value;
-                  const Icon = tab.icon;
-                  return (
-                    <button
-                      key={tab.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      data-active={active ? "true" : undefined}
-                      className="pl-schedule-trigger-tab"
-                      onClick={() => {
-                        const nextTarget: TargetKind = tab.value;
-                        if ((draft.targetKind ?? "device") === nextTarget) return;
-                        const nextTargetIds =
-                          nextTarget === "headless"
-                            ? []
-                            : draft.targetIds.length > 0
-                              ? draft.targetIds
-                              : devices.filter((d) => d.enabled).map((d) => d.deviceId);
-                        const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
-                        const nextSteps = draft.steps.filter((id) =>
-                          isTargetOptionCompatible(
-                            targetOptionMap.get(id),
-                            nextTarget,
-                            nextPlatforms,
-                          ),
-                        );
-                        const removedCount = draft.steps.length - nextSteps.length;
-                        if (removedCount > 0) {
-                          pushToast(
-                            t("schedules.removedIncompatibleSteps", { count: removedCount }),
-                            { tone: "info" },
-                          );
-                        }
-                        const nextTaskTimeoutSeconds =
-                          !editing && nextTarget === "headless" && draft.taskTimeoutSeconds === 1800
-                            ? 300
-                            : !editing &&
-                                nextTarget === "device" &&
-                                draft.taskTimeoutSeconds === 300
-                              ? 1800
-                              : draft.taskTimeoutSeconds;
-                        setDraft({
-                          ...draft,
-                          targetKind: nextTarget,
-                          targetIds: nextTargetIds,
-                          steps: nextSteps,
-                          taskTimeoutSeconds: nextTaskTimeoutSeconds,
-                          ...(nextTarget === "device" ? { recovery: undefined } : {}),
-                        });
-                      }}
-                    >
-                      <Icon size={13} aria-hidden="true" />
-                      {tab.label}
-                    </button>
+              <Tabs<TargetKind>
+                variant="underline"
+                value={draft.targetKind ?? "device"}
+                ariaLabel={t("schedules.targetTypeLabel")}
+                onChange={(nextTarget) => {
+                  if ((draft.targetKind ?? "device") === nextTarget) return;
+                  let nextTargetIds: string[];
+                  if (nextTarget === "headless") {
+                    hasSavedDeviceIdsRef.current = true;
+                    savedDeviceIdsRef.current = [...draft.targetIds];
+                    nextTargetIds = [];
+                  } else {
+                    nextTargetIds = hasSavedDeviceIdsRef.current
+                      ? savedDeviceIdsRef.current.filter((id) => deviceMap.has(id))
+                      : devices.filter((d) => d.enabled).map((d) => d.deviceId);
+                  }
+                  const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
+                  const nextSteps = draft.steps.filter((id) =>
+                    isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
                   );
-                })}
-              </div>
+                  const removedCount = draft.steps.length - nextSteps.length;
+                  if (removedCount > 0) {
+                    pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), {
+                      tone: "info",
+                    });
+                  }
+                  const nextTaskTimeoutSeconds =
+                    !editing && nextTarget === "headless" && draft.taskTimeoutSeconds === 1800
+                      ? 300
+                      : !editing && nextTarget === "device" && draft.taskTimeoutSeconds === 300
+                        ? 1800
+                        : draft.taskTimeoutSeconds;
+                  setDraft({
+                    ...draft,
+                    targetKind: nextTarget,
+                    targetIds: nextTargetIds,
+                    steps: nextSteps,
+                    taskTimeoutSeconds: nextTaskTimeoutSeconds,
+                    ...(nextTarget === "device" ? { recovery: undefined } : {}),
+                  });
+                }}
+                items={[
+                  {
+                    id: "device",
+                    label: (
+                      <>
+                        <Smartphone size={13} aria-hidden="true" />
+                        {t("schedules.targetDevice")}
+                      </>
+                    ),
+                  },
+                  {
+                    id: "headless",
+                    label: (
+                      <>
+                        <Server size={13} aria-hidden="true" />
+                        {t("schedules.targetHeadless")}
+                      </>
+                    ),
+                  },
+                ]}
+              />
             )}
 
             {/* 执行设备（仅实体设备模式展示） */}
@@ -540,11 +536,11 @@ export function ScheduleFormModal({
                       </FilterChip>
                     ))}
                   </div>
-                  {formError?.field === "devices" && (
-                    <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
-                      {formError.message}
-                    </div>
-                  )}
+                  <FieldError
+                    className="pl-mt-1"
+                    message={formError?.field === "devices" ? formError.message : null}
+                    scrollIntoView={false}
+                  />
                 </div>
               )}
 
@@ -562,11 +558,11 @@ export function ScheduleFormModal({
                   setDraft({ ...draft, steps: nextSteps });
                 }}
               />
-              {formError?.field === "steps" && (
-                <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
-                  {formError.message}
-                </div>
-              )}
+              <FieldError
+                className="pl-mt-1"
+                message={formError?.field === "steps" ? formError.message : null}
+                scrollIntoView={false}
+              />
             </div>
           </div>
 
@@ -681,11 +677,11 @@ export function ScheduleFormModal({
                     </div>
                   );
                 })()}
-              {formError?.field === "recovery" && (
-                <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1-5">
-                  {formError.message}
-                </div>
-              )}
+              <FieldError
+                className="pl-mt-1-5"
+                message={formError?.field === "recovery" ? formError.message : null}
+                scrollIntoView={false}
+              />
             </div>
           )}
 

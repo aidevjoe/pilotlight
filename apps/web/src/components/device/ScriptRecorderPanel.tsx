@@ -21,7 +21,7 @@ import type { RecordedUserGesture } from "../../lib/api/types.js";
 import { type TranslateFn, translate, useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { formatSelectorMatcherObject, type SelectorCandidate } from "../../lib/smart-selector.js";
-import { Badge, Button, Input, SegmentedControl, ToggleSwitch } from "../ui/index.js";
+import { Badge, Button, EmptyState, Input, Tabs, ToggleSwitch } from "../ui/index.js";
 
 export interface RecordedStep {
   id: number;
@@ -382,40 +382,44 @@ export function ScriptRecorderPanel({
       </div>
 
       {steps.length === 0 ? (
-        <div className="pl-recorder-empty">
-          <div className="pl-recorder-empty-icon" data-recording={recording ? "true" : undefined}>
-            <MousePointerClick size={20} />
-          </div>
-          <strong className="pl-text-base">
-            {recording
+        <EmptyState
+          surface="dashed"
+          iconTone={recording ? "danger" : "accent"}
+          icon={<MousePointerClick size={20} />}
+          title={
+            recording
               ? t("devices.recorder.emptyGuideTitleRecording")
-              : t("devices.recorder.emptyGuideTitleIdle")}
-          </strong>
-          <p className="muted" style={{ margin: 0, fontSize: "var(--text-xs)", lineHeight: 1.5 }}>
-            {recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")}
-          </p>
+              : t("devices.recorder.emptyGuideTitleIdle")
+          }
+          detail={
+            recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")
+          }
+          action={
+            !recording ? (
+              <Button variant="primary" size="sm" onClick={onToggleRecording}>
+                <Circle size={11} /> {t("devices.recorder.startBtn")}
+              </Button>
+            ) : undefined
+          }
+        >
           <ol className="pl-recorder-guide-list">
             <li>{t("devices.recorder.guideStep1")}</li>
             <li>{t("devices.recorder.guideStep2")}</li>
             <li>{t("devices.recorder.guideStep3")}</li>
           </ol>
-          {!recording && (
-            <Button variant="primary" size="sm" onClick={onToggleRecording}>
-              <Circle size={11} /> {t("devices.recorder.startBtn")}
-            </Button>
-          )}
-        </div>
+        </EmptyState>
       ) : (
         <>
           <div className="pl-between pl-gap-2 pl-flex-wrap">
-            <SegmentedControl<RecorderViewTab>
+            <Tabs<RecorderViewTab>
+              variant="underline"
               ariaLabel={t("devices.recorder.viewAria")}
               value={viewTab}
               onChange={setViewTab}
-              options={[
-                { value: "steps", label: t("devices.recorder.tabSteps", { count: steps.length }) },
+              items={[
+                { id: "steps", label: t("devices.recorder.tabSteps", { count: steps.length }) },
                 {
-                  value: "code",
+                  id: "code",
                   label: t("devices.recorder.tabCode", { lines: codeLineCount }),
                 },
               ]}
@@ -470,15 +474,16 @@ export function ScriptRecorderPanel({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    className="pl-recorder-step-del"
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
                     title={t("devices.recorder.deleteStepTitle")}
                     aria-label={t("devices.recorder.deleteStepAria", { index: idx + 1 })}
                     onClick={() => onRemoveStep(step.id)}
                   >
                     <Trash2 size={12} />
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>

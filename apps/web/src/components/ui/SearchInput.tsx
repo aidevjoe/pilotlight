@@ -11,6 +11,7 @@ export interface SearchInputProps
   value: string;
   onChange: (next: string) => void;
   size?: "md" | "sm" | "xs";
+  width?: "auto" | "toolbar" | "compact" | "fill";
   clearable?: boolean;
   ariaLabel?: string;
   className?: string;
@@ -18,11 +19,12 @@ export interface SearchInputProps
   style?: CSSProperties;
 }
 
-/** 统一搜索框：自带左侧搜索图标与右侧清空按钮，支持 md(38px) / sm(32px) / xs(30px) 尺寸与 --pl-search-height 覆盖 */
+/** 统一搜索框：自带左侧搜索图标与右侧清空按钮，支持 md(38px) / sm(32px) / xs(30px) 高度与 toolbar(260px) / compact(220px) / fill(100%) 语义宽度 */
 export function SearchInput({
   value,
   onChange,
   size = "md",
+  width = "auto",
   clearable = true,
   ariaLabel,
   className = "",
@@ -37,6 +39,7 @@ export function SearchInput({
   const wrapClass = [
     "pl-search-input-wrap",
     size !== "md" ? `pl-search-input-wrap--${size}` : "",
+    width !== "auto" ? `pl-search-input-wrap--${width}` : "",
     className,
   ]
     .filter(Boolean)

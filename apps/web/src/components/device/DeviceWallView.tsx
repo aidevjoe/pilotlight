@@ -11,6 +11,7 @@ import {
   Play,
   Radio,
   RefreshCw,
+  SlidersHorizontal,
   Square,
   X,
 } from "lucide-react";
@@ -32,7 +33,6 @@ export interface DeviceWallViewProps {
   syncTargetIds: string[];
   appConfig?: AppConfig | null;
   onToggleSyncTarget: (deviceId: string) => void;
-  onClearSyncTargets?: () => void;
   onOpenDevice: (device: FleetDeviceItem) => void;
   onOpenCastingSettings?: () => void;
   onNotify?: (
@@ -202,7 +202,6 @@ function DeviceWallTile({
   const [liveFallback, setLiveFallback] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
   const [liveFps, setLiveFps] = useState(0);
-  const [liveMountKey, setLiveMountKey] = useState(0);
   const [isSleeping, setIsSleeping] = useState(false);
   const [gestures, setGestures] = useState<WallGestureItem[]>([]);
   const tileRef = useRef<HTMLDivElement | null>(null);
@@ -330,8 +329,6 @@ function DeviceWallTile({
     return () => {
       disposed = true;
       player.stop();
-      // Bump key so next mount gets a fresh <canvas> before transferControlToOffscreen
-      setLiveMountKey((k) => k + 1);
     };
   }, [device.deviceId, useLiveStream]);
 
@@ -612,7 +609,7 @@ function DeviceWallTile({
         >
           {useLiveStream && (
             <canvas
-              key={liveMountKey}
+              key={device.deviceId}
               ref={canvasElRef}
               className="pl-wall-canvas"
               data-ready={liveReady ? "true" : undefined}
@@ -847,7 +844,6 @@ export function DeviceWallView({
   syncTargetIds,
   appConfig,
   onToggleSyncTarget,
-  onClearSyncTargets,
   onOpenDevice,
   onOpenCastingSettings,
   onNotify,
@@ -861,6 +857,7 @@ export function DeviceWallView({
   const [syncSplitActive, setSyncSplitActive] = useState(false);
   const [masterDeviceId, setMasterDeviceId] = useState<string | null>(null);
   const [syncPaused, setSyncPaused] = useState(false);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
 
   const canUseLive = supportsWebCodecsLive();
   const hasAndroidDevice = useMemo(() => devices.some((d) => d.platform === "android"), [devices]);
@@ -944,11 +941,6 @@ export function DeviceWallView({
     }
     return { all: enriched.length, running, intervention, idle, offline };
   }, [enriched]);
-
-  const idleSyncCandidates = useMemo(
-    () => enriched.filter((it) => it.isIdle && !syncTargetIds.includes(it.dev.deviceId)),
-    [enriched, syncTargetIds],
-  );
 
   const syncedDevices = useMemo(() => {
     const out: FleetDeviceItem[] = [];
@@ -1120,59 +1112,52 @@ export function DeviceWallView({
                 </span>
               )}
 
-              {idleSyncCandidates.length > 0 && counts.idle >= 2 && (
+              {syncedDevices.length >= 2 && masterDevice && (
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="default"
                   onClick={() => {
-                    for (const it of idleSyncCandidates) {
-                      onToggleSyncTarget(it.dev.deviceId);
-                    }
+                    setMasterDeviceId(masterDevice.deviceId);
+                    setSyncPaused(false);
+                    setSyncSplitActive(true);
                   }}
                 >
-                  <CheckSquare size={12} />{" "}
-                  {t("devices.wall.selectAllIdleSync", { count: idleSyncCandidates.length })}
+                  <Radio size={12} /> {t("devices.wall.startSyncBtn")}
                 </Button>
-              )}
-
-              {syncTargetIds.length > 0 && (
-                <>
-                  <Badge tone="info" dot>
-                    {t("devices.wall.syncedCount", { count: syncTargetIds.length })}
-                  </Badge>
-                  {syncTargetIds.length === 1 && (
-                    <span className="muted pl-text-xs">{t("devices.wall.syncedOneHint")}</span>
-                  )}
-                  {syncTargetIds.length >= 2 && masterDevice && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        setMasterDeviceId(masterDevice.deviceId);
-                        setSyncPaused(false);
-                        setSyncSplitActive(true);
-                      }}
-                    >
-                      <Radio size={12} /> {t("devices.wall.startSyncBtn")}
-                    </Button>
-                  )}
-                  {onClearSyncTargets && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      style={{ height: 24, minHeight: 24, padding: "0 6px" }}
-                      onClick={onClearSyncTargets}
-                    >
-                      {t("devices.wall.clearSync")}
-                    </Button>
-                  )}
-                </>
               )}
             </>
           )}
         </div>
 
-        <div className="pl-wall-toolbar-group pl-wall-toolbar-right">
+        <div className="pl-wall-mobile-bar">
+          <Button
+            size="sm"
+            variant={mobileOptionsOpen ? "accent-soft" : "default"}
+            className="pl-wall-mobile-options-btn"
+            aria-expanded={mobileOptionsOpen}
+            aria-label={t("devices.wall.displayOptionsAria")}
+            onClick={() => setMobileOptionsOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={14} />
+            <span>{t("devices.wall.displayOptions")}</span>
+          </Button>
+          <Button
+            size="sm"
+            iconOnly
+            variant={paused ? "accent-soft" : "default"}
+            onClick={() => setPaused((p) => !p)}
+            title={paused ? t("devices.wall.resumeRefresh") : t("devices.wall.pauseRefresh")}
+            aria-label={paused ? t("devices.wall.resumeRefresh") : t("devices.wall.pauseRefresh")}
+            aria-pressed={paused}
+          >
+            {paused ? <Play size={14} /> : <Pause size={14} />}
+          </Button>
+        </div>
+
+        <div
+          className="pl-wall-toolbar-group pl-wall-toolbar-right"
+          data-mobile-open={mobileOptionsOpen ? "true" : undefined}
+        >
           <Select
             className="pl-wall-select"
             title={t("devices.wall.sizeAria")}
@@ -1219,6 +1204,7 @@ export function DeviceWallView({
           <Button
             size="sm"
             iconOnly
+            className="pl-wall-desktop-pause-btn"
             variant={paused ? "accent-soft" : "default"}
             onClick={() => setPaused((p) => !p)}
             title={paused ? t("devices.wall.resumeRefresh") : t("devices.wall.pauseRefresh")}
@@ -1271,20 +1257,6 @@ export function DeviceWallView({
               <span className="muted pl-text-sm">
                 {t("devices.wall.slavesHeading", { count: slaveItems.length })}
               </span>
-              {idleSyncCandidates.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    for (const it of idleSyncCandidates) {
-                      onToggleSyncTarget(it.dev.deviceId);
-                    }
-                  }}
-                >
-                  <CheckSquare size={12} />{" "}
-                  {t("devices.wall.selectAllIdleSync", { count: idleSyncCandidates.length })}
-                </Button>
-              )}
             </div>
 
             <div

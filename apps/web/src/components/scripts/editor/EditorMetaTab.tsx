@@ -7,6 +7,7 @@ import {
   Button,
   Checkbox,
   CollapsibleSection,
+  FieldError,
   FilterChip,
   Input,
   Select,
@@ -174,7 +175,7 @@ export function EditorMetaTab({
                 }}
               />
               {fieldError?.field === "scriptId" && (
-                <span className="pl-editor-field-error">{fieldError.message}</span>
+                <FieldError message={fieldError.message} scrollIntoView={false} />
               )}
             </label>
             <label className="pl-field">
@@ -212,7 +213,7 @@ export function EditorMetaTab({
                 </Button>
               </div>
               {fieldError?.field === "version" && (
-                <span className="pl-editor-field-error">{fieldError.message}</span>
+                <FieldError message={fieldError.message} scrollIntoView={false} />
               )}
             </label>
             <label className="pl-field">
@@ -230,19 +231,19 @@ export function EditorMetaTab({
                 onChange={(e) => onTimeoutMsChange(e.target.value)}
               />
               {fieldError?.field === "timeoutMs" ? (
-                <span className="pl-editor-field-error">{fieldError.message}</span>
+                <FieldError message={fieldError.message} scrollIntoView={false} />
               ) : (
                 <div className="pl-row pl-gap-1 pl-flex-wrap">
                   {TIMEOUT_PRESETS.map((preset) => (
-                    <button
+                    <FilterChip
                       key={preset.ms}
-                      type="button"
-                      className="pl-editor-preset-chip mono"
-                      data-active={timeoutMs.trim() === preset.ms || undefined}
+                      size="sm"
+                      mono
+                      active={timeoutMs.trim() === preset.ms}
                       onClick={() => onTimeoutMsChange(preset.ms)}
                     >
                       {preset.label}
-                    </button>
+                    </FilterChip>
                   ))}
                 </div>
               )}
@@ -386,7 +387,7 @@ export function EditorMetaTab({
                   onChange={(e) => onMinPilotVersionChange(e.target.value)}
                 />
                 {fieldError?.field === "minPilotVersion" ? (
-                  <span className="pl-editor-field-error">{fieldError.message}</span>
+                  <FieldError message={fieldError.message} scrollIntoView={false} />
                 ) : (
                   <span className="muted pl-text-xs">
                     {t("scripts.editor.hintMinPilotVersion")}

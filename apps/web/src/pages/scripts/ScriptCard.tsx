@@ -1,14 +1,5 @@
 import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId } from "@pilot/contracts";
-import {
-  ArrowUpCircle,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  Play,
-  SlidersHorizontal,
-  Square,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Info, Play, SlidersHorizontal, Square, X } from "lucide-react";
 import { useId } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
 import {
@@ -22,7 +13,7 @@ import type { ScriptListItem, ScriptPlatformItem } from "../../lib/api/client.js
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatTriggerMode } from "../../lib/labels.js";
-import type { RunScope, ScriptUpdateItem } from "../../lib/store.js";
+import type { RunScope } from "../../lib/store.js";
 import {
   hasCooldownTrigger,
   isHeadlessOnly,
@@ -41,8 +32,6 @@ export interface ScriptCardProps {
   expanded: boolean;
   showSelection?: boolean;
   selectedSet: Set<string>;
-  pendingUpdate?: ScriptUpdateItem;
-  upgradingScriptId: string | null;
   stoppingKey: string | null;
   runState: (scope: RunScope, baseLabel?: string) => ScriptRunState;
   onToggleExpand: (scriptId: string) => void;
@@ -61,8 +50,6 @@ export interface ScriptCardProps {
   ) => Promise<void>;
   onToggleScript: (scriptId: string, enabled: boolean) => void;
   onToggleEntry: (scriptId: string, entryId: string, enabled: boolean) => void;
-  onRequestUpgrade: (update: ScriptUpdateItem) => void;
-  onIgnoreUpdate?: (update: ScriptUpdateItem) => void;
 }
 
 export function ScriptCard({
@@ -73,8 +60,6 @@ export function ScriptCard({
   expanded,
   showSelection = true,
   selectedSet,
-  pendingUpdate,
-  upgradingScriptId,
   stoppingKey,
   runState,
   onToggleExpand,
@@ -84,8 +69,6 @@ export function ScriptCard({
   onStopRuns,
   onToggleScript,
   onToggleEntry,
-  onRequestUpgrade,
-  onIgnoreUpdate,
 }: ScriptCardProps) {
   const { t } = useI18n();
   const entryCheckboxPrefix = useId();
@@ -112,6 +95,20 @@ export function ScriptCard({
     : (sc.targetDevices ?? []);
   const boundCount = effectiveBoundTargets.length;
   const hasCooldownMode = hasCooldownTrigger(sc, { enabledOnly: true });
+
+  const singleBoundTarget = boundCount === 1 ? (effectiveBoundTargets[0] ?? "") : null;
+  const patrolBadgeLabel =
+    boundCount > 0
+      ? singleBoundTarget && isHeadlessTargetId(singleBoundTarget) && isHeadlessOnly(sc.platforms)
+        ? t("scripts.card.autoPatrolEnabled")
+        : `${t("scripts.card.autoPatrolPrefix")}${
+            singleBoundTarget
+              ? isHeadlessTargetId(singleBoundTarget)
+                ? t("schedules.headlessBadge")
+                : (devices.find((d) => d.deviceId === singleBoundTarget)?.name ?? singleBoundTarget)
+              : t("scripts.card.deviceCount", { count: boundCount })
+          }`
+      : t("scripts.card.autoPatrolDisabled");
 
   const rootRunState = !isSuite
     ? runState({ scriptId: sc.scriptId, targetIds: cardRunTargetIds })
@@ -161,35 +158,25 @@ export function ScriptCard({
           <Badge tone="neutral">
             {summarizePlatforms(sc.platforms, t("scripts.page.allPlatforms"))}
           </Badge>
-          {effectiveTriggerMode !== "standard" && (
+          {isHeadlessMode && !isSuite && !compatible ? (
+            effectiveTriggerMode !== "standard" && (
+              <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
+            )
+          ) : boundCount > 0 || hasCooldownMode ? (
+            <button
+              type="button"
+              className="pl-badge-btn"
+              onClick={() => onOpenDetail(sc.scriptId)}
+              title={
+                boundCount > 0
+                  ? t("scripts.card.autoPatrolTitle")
+                  : t("scripts.card.autoPatrolDisabledTitle")
+              }
+            >
+              <Badge tone={boundCount > 0 ? "info" : "neutral"}>{patrolBadgeLabel}</Badge>
+            </button>
+          ) : effectiveTriggerMode !== "standard" ? (
             <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
-          )}
-          {isHeadlessMode && !isSuite && !compatible ? null : boundCount > 0 ? (
-            <button
-              type="button"
-              className="pl-badge-btn"
-              onClick={() => onOpenDetail(sc.scriptId)}
-              title={t("scripts.card.autoPatrolTitle")}
-            >
-              <Badge tone="info">
-                {t("scripts.card.autoPatrolPrefix")}
-                {boundCount === 1
-                  ? isHeadlessTargetId(effectiveBoundTargets[0] ?? "")
-                    ? t("schedules.headlessBadge")
-                    : (devices.find((d) => d.deviceId === effectiveBoundTargets[0])?.name ??
-                      effectiveBoundTargets[0])
-                  : t("scripts.card.deviceCount", { count: boundCount })}
-              </Badge>
-            </button>
-          ) : hasCooldownMode ? (
-            <button
-              type="button"
-              className="pl-badge-btn"
-              onClick={() => onOpenDetail(sc.scriptId)}
-              title={t("scripts.card.autoPatrolDisabledTitle")}
-            >
-              <Badge tone="neutral">{t("scripts.card.autoPatrolDisabled")}</Badge>
-            </button>
           ) : null}
           {isHeadlessMode && !isSuite && !compatible && (
             <span title={t("scripts.card.fullModeOnlyTitle")}>
@@ -231,46 +218,6 @@ export function ScriptCard({
             />
           }
         >
-          {pendingUpdate && (
-            <div className="pl-row pl-gap-1">
-              <Button
-                size="sm"
-                variant="primary"
-                loading={upgradingScriptId === sc.scriptId}
-                disabled={upgradingScriptId !== null}
-                title={t("scripts.card.updateAvailableTitle", {
-                  version: pendingUpdate.latestVersion,
-                  source: pendingUpdate.sourceName,
-                })}
-                onClick={() => onRequestUpgrade(pendingUpdate)}
-              >
-                <ArrowUpCircle size={12} />{" "}
-                {upgradingScriptId === sc.scriptId
-                  ? t("scripts.card.updatingBtn")
-                  : t("scripts.card.updateBtn", {
-                      version: pendingUpdate.latestVersion,
-                    })}
-              </Button>
-              {onIgnoreUpdate && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconOnly
-                  disabled={upgradingScriptId !== null}
-                  title={t("scripts.card.ignoreUpdateTitle", {
-                    version: pendingUpdate.latestVersion,
-                  })}
-                  aria-label={t("scripts.card.ignoreUpdateAria", {
-                    name: sc.name,
-                    version: pendingUpdate.latestVersion,
-                  })}
-                  onClick={() => onIgnoreUpdate(pendingUpdate)}
-                >
-                  <X size={12} />
-                </Button>
-              )}
-            </div>
-          )}
           {!isSuite && rootRunState && (
             <>
               {hasScriptParams(sc.params) && (

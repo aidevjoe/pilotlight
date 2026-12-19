@@ -2,12 +2,10 @@ import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import {
   BookOpen,
   ChevronDown,
-  Compass,
   ExternalLink,
   FileCode2,
   LayoutTemplate,
   Plus,
-  RefreshCw,
   Terminal,
   Upload,
 } from "lucide-react";
@@ -30,6 +28,9 @@ import {
   ErrorState,
   FilterChip,
   PageHeader,
+  Popover,
+  PopoverMenuDivider,
+  PopoverMenuItem,
   SearchInput,
   SegmentedControl,
   Skeleton,
@@ -46,17 +47,16 @@ import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 
-import { compareSemver } from "../lib/semver.js";
 import {
   cancelQueueButtonLabel,
   findAllScriptQueuedRuns,
   findAllScriptRuns,
   type RunScope,
   runButtonLabel,
-  type ScriptUpdateItem,
   stopButtonLabel,
   useAppStore,
 } from "../lib/store.js";
+import { invalidateMarketInstalledCache } from "./MarketPage.js";
 import {
   isHeadlessOnly,
   type ModeFilter,
@@ -118,13 +118,6 @@ export function ScriptsPage() {
     markRunsPending,
     clearRunsPending,
     stopScopeRuns,
-    ignoredScriptVersions,
-    ignoreScriptUpdateVersion,
-    unignoreScriptUpdateVersion,
-    scriptUpdates,
-    visibleScriptUpdates,
-    scriptUpdateChecking,
-    checkScriptUpdates,
     clearScriptUpdate,
   } = useAppStore();
 
@@ -136,8 +129,6 @@ export function ScriptsPage() {
   const importMenuRef = useRef<HTMLDivElement | null>(null);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const [expandedBundles, setExpandedBundles] = useState<Record<string, boolean>>({});
-  const [upgradingScriptId, setUpgradingScriptId] = useState<string | null>(null);
-  const [confirmUpgrade, setConfirmUpgrade] = useState<ScriptUpdateItem | null>(null);
 
   // 过滤与目标设备（支持多选并发执行，持久化在 localStorage）
   const [searchQuery, setSearchQuery] = useState(() => readHashQuery().get("q") ?? "");
@@ -155,7 +146,6 @@ export function ScriptsPage() {
   const [selectedOrder, setSelectedOrder] = useState<string[]>([]);
   const [batchOrderMode, setBatchOrderMode] = useState<"fixed" | "random">("fixed");
   const [batchRunning, setBatchRunning] = useState(false);
-  const [patrolling, setPatrolling] = useState(false);
   const [uploadingZip, setUploadingZip] = useState(false);
   const [installingTemplateId, setInstallingTemplateId] = useState<string | null>(null);
   const [rollingBackKey, setRollingBackKey] = useState<string | null>(null);
@@ -307,24 +297,6 @@ export function ScriptsPage() {
     writeHashQuery({ q: searchQuery, mode: modeFilter }, { mode: "all" });
   }, [searchQuery, modeFilter]);
 
-  useEffect(() => {
-    if (!importMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (importMenuRef.current && !importMenuRef.current.contains(e.target as Node)) {
-        setImportMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setImportMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [importMenuOpen]);
-
   const availableDevices = useMemo(
     () => (isHeadlessMode ? [] : devices),
     [isHeadlessMode, devices],
@@ -378,12 +350,6 @@ export function ScriptsPage() {
     });
   };
 
-  const selectAllDevices = () => {
-    const nextIds = availableDevices.map((d) => d.deviceId);
-    persistTargetDevices(nextIds);
-    setTargetSelection({ ids: nextIds, touched: true });
-  };
-
   const detailScript = useMemo(
     () => scripts.find((s) => s.scriptId === detailScriptId) ?? null,
     [scripts, detailScriptId],
@@ -415,31 +381,6 @@ export function ScriptsPage() {
     }
     return map;
   }, [scripts]);
-
-  const { hasPatrolScripts, hasHeadlessPatrolScripts, hasDevicePatrolScripts } = useMemo(() => {
-    let hasHeadless = false;
-    let hasDevice = false;
-    for (const sc of scripts) {
-      if (!sc.enabled) continue;
-      if (sc.entries && sc.entries.length > 0) {
-        for (const e of sc.entries) {
-          const m = e.triggerMode ?? sc.triggerMode;
-          if (!e.enabled || m !== "cooldown") continue;
-          const plats = e.platforms ?? sc.platforms;
-          if (supportsHeadless(plats)) hasHeadless = true;
-          if (!isHeadlessOnly(plats)) hasDevice = true;
-        }
-      } else if (sc.triggerMode === "cooldown") {
-        if (supportsHeadless(sc.platforms)) hasHeadless = true;
-        if (!isHeadlessOnly(sc.platforms)) hasDevice = true;
-      }
-    }
-    return {
-      hasPatrolScripts: isHeadlessMode ? hasHeadless : hasHeadless || hasDevice,
-      hasHeadlessPatrolScripts: hasHeadless,
-      hasDevicePatrolScripts: isHeadlessMode ? false : hasDevice,
-    };
-  }, [scripts, isHeadlessMode]);
 
   const filteredScripts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -977,98 +918,6 @@ export function ScriptsPage() {
     }
   };
 
-  const launchPatrol = async () => {
-    if (patrolling) return;
-    const tasks: Array<
-      () => Promise<{
-        targetLabel: string;
-        targetKind: "device" | "headless";
-        runId?: string;
-        status?: "running" | "queued";
-        queuePosition?: number;
-      }>
-    > = [];
-    if (hasDevicePatrolScripts) {
-      for (const dev of effectiveDevices) {
-        tasks.push(() =>
-          api.startPatrol({ targetKind: "device", targetId: dev.deviceId }).then((res) => ({
-            targetLabel: dev.name,
-            targetKind: "device" as const,
-            runId: res.item?.runId,
-            status: res.item?.status,
-            queuePosition: res.item?.queuePosition,
-          })),
-        );
-      }
-    }
-    if (hasHeadlessPatrolScripts) {
-      tasks.push(() =>
-        api
-          .startPatrol({ targetKind: "headless", targetId: DEFAULT_HEADLESS_POOL_ID })
-          .then((res) => ({
-            targetLabel: t("schedules.headlessBadge"),
-            targetKind: "headless" as const,
-            runId: res.item?.runId,
-            status: res.item?.status,
-            queuePosition: res.item?.queuePosition,
-          })),
-      );
-    }
-    if (tasks.length === 0) {
-      pushToast(t("scripts.toast.selectOneDevice"), { tone: "danger" });
-      return;
-    }
-    setPatrolling(true);
-    try {
-      const results = await Promise.allSettled(tasks.map((fn) => fn()));
-      const ok = results.filter((r) => r.status === "fulfilled");
-      if (ok.length === 0) {
-        const err = results[0];
-        throw new Error(
-          err?.status === "rejected" ? String(err.reason) : t("scripts.toast.noPatrolScript"),
-        );
-      }
-      if (ok.length === 1 && tasks.length === 1 && ok[0]?.status === "fulfilled") {
-        const first = ok[0].value;
-        const isQueued = first.status === "queued";
-        notifyRunStarted(
-          isQueued ? t("scripts.toast.patrolQueuedOne") : t("scripts.toast.patrolStartedOne"),
-          first.runId,
-          first.targetLabel,
-          {
-            status: first.status,
-            queuePosition: first.queuePosition,
-            targetKind: first.targetKind,
-          },
-        );
-      } else {
-        const queuedCount = ok.filter(
-          (r) => r.status === "fulfilled" && r.value.status === "queued",
-        ).length;
-        const startedCount = ok.length - queuedCount;
-        pushToast(
-          queuedCount === 0
-            ? t("scripts.toast.patrolStartedMulti", { count: startedCount })
-            : startedCount === 0
-              ? t("scripts.toast.patrolQueuedMulti", { count: queuedCount })
-              : t("scripts.toast.patrolMixedMulti", {
-                  started: startedCount,
-                  queued: queuedCount,
-                }),
-          { tone: startedCount > 0 ? "success" : "info" },
-        );
-      }
-      await refreshStatus();
-    } catch (err) {
-      pushToast(t("scripts.toast.patrolFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setPatrolling(false);
-    }
-  };
-
   const handleZipUpload = async (file: File | undefined) => {
     if (!file || uploadingZip) return;
     setUploadingZip(true);
@@ -1078,6 +927,8 @@ export function ScriptsPage() {
       for (const byte of buf) bin += String.fromCharCode(byte);
       const base64 = btoa(bin);
       const res = await api.installScriptZip(base64);
+      clearScriptUpdate(res.item.scriptId);
+      invalidateMarketInstalledCache();
       pushToast(
         res.upgraded && res.previousVersion
           ? t("scripts.toast.zipUpgraded", {
@@ -1097,55 +948,6 @@ export function ScriptsPage() {
       pushToast(t("scripts.toast.zipInstallFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setUploadingZip(false);
-    }
-  };
-
-  const handleCheckScriptUpdates = async () => {
-    const found = await checkScriptUpdates(true);
-    const count = Object.entries(found).filter(([id, item]) => {
-      const ignoredVer = ignoredScriptVersions[id];
-      return !ignoredVer || compareSemver(item.latestVersion, ignoredVer) > 0;
-    }).length;
-    if (count > 0) {
-      pushToast(t("scripts.toast.updatesFound", { count }), { tone: "info" });
-    } else {
-      pushToast(t("scripts.toast.updatesNone"), { tone: "success" });
-    }
-  };
-
-  const performScriptUpgrade = async (item: ScriptUpdateItem, confirmUnsafe: boolean) => {
-    if (upgradingScriptId) return;
-    setUpgradingScriptId(item.scriptId);
-    try {
-      await api.installMarketPackage({
-        packageId: item.scriptId,
-        version: item.latestVersion,
-        sourceId: item.sourceId,
-        confirmUnsafe,
-      });
-      clearScriptUpdate(item.scriptId);
-      await load();
-      pushToast(
-        t("scripts.toast.updateUpgraded", { name: item.name, version: item.latestVersion }),
-        {
-          tone: "success",
-          detail: item.fallbackRelease
-            ? t("market.upgradedFallbackDetail", {
-                prev: item.currentVersion,
-                fallback: item.latestVersion,
-                latest: item.latestUpstreamVersion ?? item.latestVersion,
-                required: item.requiredPilotVersion ?? "-",
-              })
-            : undefined,
-        },
-      );
-    } catch (err) {
-      pushToast(t("scripts.toast.updateFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setUpgradingScriptId(null);
     }
   };
 
@@ -1243,18 +1045,6 @@ export function ScriptsPage() {
         }
         actions={
           <>
-            {hasPatrolScripts && (
-              <Button disabled={patrolling} onClick={() => void launchPatrol()}>
-                <Compass size={14} />{" "}
-                {patrolling ? t("scripts.batch.starting") : t("scripts.page.patrolNow")}
-              </Button>
-            )}
-            <Button disabled={scriptUpdateChecking} onClick={() => void handleCheckScriptUpdates()}>
-              <RefreshCw size={14} className={scriptUpdateChecking ? "pl-spin" : undefined} />{" "}
-              {scriptUpdateChecking
-                ? t("scripts.page.checkingUpdates")
-                : t("scripts.page.checkUpdates")}
-            </Button>
             <input
               ref={zipInputRef}
               type="file"
@@ -1277,75 +1067,59 @@ export function ScriptsPage() {
                 {uploadingZip ? t("market.btnInstalling") : t("scripts.page.importBtn")}{" "}
                 <ChevronDown size={13} />
               </Button>
-              {importMenuOpen && (
-                <div className="pl-popover-menu" role="menu" style={{ minWidth: 196 }}>
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      zipInputRef.current?.click();
-                    }}
-                  >
-                    <Upload size={14} /> {t("scripts.page.uploadZip")}
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      setHttpImportOpen(true);
-                    }}
-                  >
-                    <Terminal size={14} /> {t("scripts.page.importHttp")}
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      setTemplatesModalOpen(true);
-                    }}
-                  >
-                    <LayoutTemplate size={14} /> {t("scripts.page.starterTemplates")}
-                  </button>
-                  <hr
-                    style={{
-                      border: 0,
-                      borderTop: "1px solid var(--border-subtle)",
-                      margin: "4px 6px",
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="pl-popover-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      void downloadSdkDts(pushToast, t);
-                    }}
-                  >
-                    <FileCode2 size={14} /> {t("scripts.page.downloadDts")}
-                  </button>
-                  <a
-                    href={getScriptDocsUrl(locale)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="pl-popover-item"
-                    role="menuitem"
-                    style={{ textDecoration: "none", justifyContent: "space-between" }}
-                    onClick={() => setImportMenuOpen(false)}
-                  >
-                    <span className="pl-row pl-gap-2">
-                      <BookOpen size={14} /> {t("scripts.page.sdkDocs")}
-                    </span>
-                    <ExternalLink size={12} className="muted" />
-                  </a>
-                </div>
-              )}
+              <Popover
+                open={importMenuOpen}
+                onClose={() => setImportMenuOpen(false)}
+                containerRef={importMenuRef}
+                mobileSheetTitle={t("scripts.page.importBtn")}
+                style={{ minWidth: 196 }}
+              >
+                <PopoverMenuItem
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    zipInputRef.current?.click();
+                  }}
+                >
+                  <Upload size={14} /> {t("scripts.page.uploadZip")}
+                </PopoverMenuItem>
+                <PopoverMenuItem
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    setHttpImportOpen(true);
+                  }}
+                >
+                  <Terminal size={14} /> {t("scripts.page.importHttp")}
+                </PopoverMenuItem>
+                <PopoverMenuItem
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    setTemplatesModalOpen(true);
+                  }}
+                >
+                  <LayoutTemplate size={14} /> {t("scripts.page.starterTemplates")}
+                </PopoverMenuItem>
+                <PopoverMenuDivider />
+                <PopoverMenuItem
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    void downloadSdkDts(pushToast, t);
+                  }}
+                >
+                  <FileCode2 size={14} /> {t("scripts.page.downloadDts")}
+                </PopoverMenuItem>
+                <PopoverMenuItem
+                  href={getScriptDocsUrl(locale)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ justifyContent: "space-between" }}
+                  onClick={() => setImportMenuOpen(false)}
+                >
+                  <span className="pl-row pl-gap-2">
+                    <BookOpen size={14} /> {t("scripts.page.sdkDocs")}
+                  </span>
+                  <ExternalLink size={12} className="muted" />
+                </PopoverMenuItem>
+              </Popover>
             </div>
             <Button variant="primary" onClick={() => openEditor()}>
               <Plus size={14} /> {t("scripts.page.newScript")}
@@ -1388,23 +1162,16 @@ export function ScriptsPage() {
                   {t("scripts.page.noRegisteredDevicesHeadless")}
                 </span>
               ) : (
-                <>
-                  {devices.map((d) => (
-                    <FilterChip
-                      key={d.deviceId}
-                      active={effectiveDeviceIds.includes(d.deviceId)}
-                      title={`${d.name} · ${formatPlatform(d.platform)}`}
-                      onClick={() => toggleTargetDevice(d.deviceId)}
-                    >
-                      {d.name}
-                    </FilterChip>
-                  ))}
-                  {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
-                    <FilterChip active={false} onClick={selectAllDevices}>
-                      {t("scripts.page.selectAll")}
-                    </FilterChip>
-                  )}
-                </>
+                devices.map((d) => (
+                  <FilterChip
+                    key={d.deviceId}
+                    active={effectiveDeviceIds.includes(d.deviceId)}
+                    title={`${d.name} · ${formatPlatform(d.platform)}`}
+                    onClick={() => toggleTargetDevice(d.deviceId)}
+                  >
+                    {d.name}
+                  </FilterChip>
+                ))
               )}
             </div>
           )}
@@ -1482,8 +1249,6 @@ export function ScriptsPage() {
                     expanded={expandedBundles[sc.scriptId] ?? false}
                     showSelection={targetMetaMap.size > 1}
                     selectedSet={selectedSet}
-                    pendingUpdate={visibleScriptUpdates[sc.scriptId]}
-                    upgradingScriptId={upgradingScriptId}
                     stoppingKey={stoppingKey}
                     runState={runState}
                     onToggleExpand={(id) =>
@@ -1515,23 +1280,6 @@ export function ScriptsPage() {
                           }),
                         )
                     }
-                    onRequestUpgrade={(update) => {
-                      if (update.requiresConfirmation) {
-                        setConfirmUpgrade(update);
-                      } else {
-                        void performScriptUpgrade(update, false);
-                      }
-                    }}
-                    onIgnoreUpdate={(update) => {
-                      ignoreScriptUpdateVersion(update.scriptId, update.latestVersion);
-                      pushToast(
-                        t("scripts.toast.updateIgnored", {
-                          name: update.name,
-                          version: update.latestVersion,
-                        }),
-                        { tone: "info" },
-                      );
-                    }}
                   />
                 ))}
               </div>
@@ -1581,14 +1329,6 @@ export function ScriptsPage() {
         savingEnvBindings={savingEnvBindings}
         rollingBackKey={rollingBackKey}
         exportingScriptId={exportingScriptId}
-        ignoredUpdate={
-          detailScript &&
-          scriptUpdates[detailScript.scriptId] &&
-          !visibleScriptUpdates[detailScript.scriptId]
-            ? scriptUpdates[detailScript.scriptId]
-            : undefined
-        }
-        upgradingScriptId={upgradingScriptId}
         onClose={() => setDetailScriptId(null)}
         onTogglePatrolTarget={handleTogglePatrolTarget}
         onSaveEnvBindings={handleSaveEnvBindings}
@@ -1605,17 +1345,6 @@ export function ScriptsPage() {
         }}
         onExportZip={(target) => void exportScriptProject(target)}
         onRequestDelete={setConfirmDelete}
-        onRestoreIgnoredUpdate={(scriptId, scriptName) => {
-          unignoreScriptUpdateVersion(scriptId);
-          pushToast(t("scripts.toast.updateRestored", { name: scriptName }), { tone: "info" });
-        }}
-        onRequestUpgrade={(update) => {
-          if (update.requiresConfirmation) {
-            setConfirmUpgrade(update);
-          } else {
-            void performScriptUpgrade(update, false);
-          }
-        }}
       />
 
       <ConfirmDialog
@@ -1739,34 +1468,6 @@ export function ScriptsPage() {
           performInstallTemplate(target.tpl.id, target.name);
         }}
         onClose={() => setConfirmInstallTemplate(null)}
-      />
-
-      <ConfirmDialog
-        open={Boolean(confirmUpgrade)}
-        title={t("market.confirmSensitiveTitle", {
-          name: confirmUpgrade?.name ?? "",
-        })}
-        message={
-          confirmUpgrade
-            ? t("market.confirmSensitiveMsg", {
-                version: confirmUpgrade.latestVersion,
-                sourceName: confirmUpgrade.sourceName,
-                perms:
-                  confirmUpgrade.sensitivePermissions.join(", ") || t("market.highRiskFallback"),
-                envSuffix: "",
-                author: confirmUpgrade.author ?? "-",
-              })
-            : ""
-        }
-        danger
-        confirmLabel={t("market.btnAuthorizeUpgrade")}
-        onConfirm={() => {
-          if (!confirmUpgrade) return;
-          const target = confirmUpgrade;
-          setConfirmUpgrade(null);
-          void performScriptUpgrade(target, true);
-        }}
-        onClose={() => setConfirmUpgrade(null)}
       />
 
       <HttpImportModal

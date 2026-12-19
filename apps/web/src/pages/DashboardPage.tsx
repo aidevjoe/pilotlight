@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PendingApprovalsSection } from "../components/approvals/PendingApprovalsSection.js";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
+import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import {
   Badge,
@@ -22,7 +23,6 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
-  SegmentedControl,
   Skeleton,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -57,12 +57,13 @@ export function DashboardPage() {
   } = useAppStore();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
+  const [activeRun, setActiveRun] = useState<RunSummaryItem | null>(null);
+  const [drawerTab, setDrawerTab] = useState<RunDetailDrawerTab>("overview");
   const [waitingApprovalRunIds, setWaitingApprovalRunIds] = useState<Set<string>>(() => new Set());
   const [scheduleCount, setScheduleCount] = useState<number>(0);
   const [nextSchedule, setNextSchedule] = useState<{ label: string; nextFireAt: number } | null>(
     null,
   );
-  const [recentFilter, setRecentFilter] = useState<"all" | "failed">("all");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [healthRefreshKey, setHealthRefreshKey] = useState(0);
@@ -244,10 +245,10 @@ export function DashboardPage() {
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
 
-  const recentRows = useMemo(() => {
-    const filtered = recentFilter === "failed" ? runs.filter((r) => r.status === "failed") : runs;
-    return filtered.slice(0, 8).map((run) => ({ key: run.runId, run }));
-  }, [runs, recentFilter]);
+  const recentRows = useMemo(
+    () => runs.slice(0, 8).map((run) => ({ key: run.runId, run })),
+    [runs],
+  );
 
   return (
     <>
@@ -632,21 +633,9 @@ export function DashboardPage() {
       <Card
         title={t("dashboard.recentRunsTitle")}
         action={
-          <div className="pl-row pl-gap-2 pl-flex-nowrap">
-            <SegmentedControl
-              compact
-              ariaLabel={t("dashboard.recentRunsTitle")}
-              value={recentFilter}
-              onChange={setRecentFilter}
-              options={[
-                { value: "all", label: t("dashboard.recentFilterAll") },
-                { value: "failed", label: t("dashboard.recentFilterFailed") },
-              ]}
-            />
-            <Button size="sm" className="pl-hide-mobile" onClick={() => setTab("history")}>
-              {t("dashboard.viewAllHistory")}
-            </Button>
-          </div>
+          <Button size="sm" className="pl-hide-mobile" onClick={() => setTab("history")}>
+            {t("dashboard.viewAllHistory")}
+          </Button>
         }
       >
         {loading ? (
@@ -663,19 +652,11 @@ export function DashboardPage() {
           />
         ) : recentRows.length === 0 ? (
           <EmptyState
-            title={
-              recentFilter === "failed" ? t("dashboard.noFailedRuns") : t("dashboard.noRecentRuns")
-            }
+            title={t("dashboard.noRecentRuns")}
             action={
-              recentFilter === "failed" ? (
-                <Button size="sm" onClick={() => setRecentFilter("all")}>
-                  {t("common.all")}
-                </Button>
-              ) : (
-                <Button size="sm" variant="primary" onClick={() => navigate("automation")}>
-                  {t("nav.automation")}
-                </Button>
-              )
+              <Button size="sm" variant="primary" onClick={() => navigate("automation")}>
+                {t("nav.automation")}
+              </Button>
             }
           />
         ) : (
@@ -691,6 +672,7 @@ export function DashboardPage() {
                     <th>{t("dashboard.colStatus")}</th>
                     <th>{t("dashboard.colDuration")}</th>
                     <th>{t("dashboard.colStartedAt")}</th>
+                    <th style={{ width: 28 }} aria-label={t("dashboard.clickToInspectRun")} />
                   </tr>
                 </thead>
                 <tbody>
@@ -709,11 +691,15 @@ export function DashboardPage() {
                         aria-label={`${r.label} - ${t("dashboard.clickToInspectRun")}`}
                         className="pl-pointer"
                         title={t("dashboard.clickToInspectRun")}
-                        onClick={() => navigate("history", r.runId)}
+                        onClick={() => {
+                          setActiveRun(r);
+                          setDrawerTab("overview");
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            navigate("history", r.runId);
+                            setActiveRun(r);
+                            setDrawerTab("overview");
                           }
                         }}
                       >
@@ -734,6 +720,9 @@ export function DashboardPage() {
                         </td>
                         <td className="tabular muted">{formatDuration(dur)}</td>
                         <td className="tabular muted">{formatTimeShort(r.startedAt)}</td>
+                        <td style={{ width: 28, textAlign: "right" }}>
+                          <ChevronRight size={14} className="muted" aria-hidden="true" />
+                        </td>
                       </tr>
                     );
                   })}
@@ -756,15 +745,21 @@ export function DashboardPage() {
                     key={row.key}
                     type="button"
                     className="pl-recent-run-card"
-                    onClick={() => navigate("history", r.runId)}
+                    onClick={() => {
+                      setActiveRun(r);
+                      setDrawerTab("overview");
+                    }}
                   >
                     <div className="pl-between pl-gap-2 pl-flex-nowrap">
                       <span className="truncate pl-font-semibold pl-text-sm pl-min-w-0">
                         {r.label}
                       </span>
-                      <span className="pl-fleet-last-run-status pl-shrink-0" data-tone={st.tone}>
-                        <span className="pl-fleet-last-run-dot" aria-hidden="true" />
-                        <span>{st.label}</span>
+                      <span className="pl-row pl-gap-1 pl-shrink-0 pl-items-center">
+                        <span className="pl-fleet-last-run-status" data-tone={st.tone}>
+                          <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                          <span>{st.label}</span>
+                        </span>
+                        <ChevronRight size={14} className="muted" aria-hidden="true" />
                       </span>
                     </div>
                     <div className="pl-between muted tabular pl-text-xs pl-flex-nowrap">
@@ -789,6 +784,21 @@ export function DashboardPage() {
           <ChevronRight size={14} aria-hidden="true" />
         </button>
       </Card>
+      <RunDetailDrawer
+        runId={activeRun?.runId ?? null}
+        initialRun={activeRun}
+        initialTab={drawerTab}
+        onClose={() => setActiveRun(null)}
+        onSelectRunId={(id) => {
+          const matched = runs.find((x) => x.runId === id);
+          if (matched) {
+            setActiveRun(matched);
+          } else {
+            navigate("history", id);
+          }
+        }}
+        onAfterRerun={load}
+      />
       <ConfirmDialog
         open={Boolean(confirmStopRun)}
         title={t("common.confirmStopRunTitle")}

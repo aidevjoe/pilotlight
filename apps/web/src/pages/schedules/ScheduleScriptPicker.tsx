@@ -1,7 +1,7 @@
 import type { DevicePlatform, TargetKind } from "@pilot/contracts";
 import { Check, ChevronDown, ChevronRight, GripVertical, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge, SearchInput, Select } from "../../components/ui/index.js";
+import { Badge, Button, SearchInput, Select } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { isTargetOptionCompatible, type ScriptTargetOption } from "./helpers.js";
@@ -244,9 +244,9 @@ export function ScheduleScriptPicker({
                           </span>
                         </button>
                         {(compatibleItems.length > 0 || selectedCount > 0) && (
-                          <button
-                            type="button"
-                            className="pl-btn pl-btn-ghost pl-btn-sm"
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             style={{
                               height: 22,
                               minHeight: 22,
@@ -258,7 +258,7 @@ export function ScheduleScriptPicker({
                             {showClearGroup
                               ? t("schedules.pickerClearGroup")
                               : t("schedules.pickerSelectAll")}
-                          </button>
+                          </Button>
                         )}
                       </div>
                       {!collapsed && (
@@ -316,9 +316,9 @@ export function ScheduleScriptPicker({
                   <span className="muted pl-text-2xs">{t("schedules.pickerDragHint")}</span>
                 )}
                 {steps.length > 0 && (
-                  <button
-                    type="button"
-                    className="pl-btn pl-btn-ghost pl-btn-sm"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     style={{
                       height: 22,
                       minHeight: 22,
@@ -328,7 +328,7 @@ export function ScheduleScriptPicker({
                     onClick={() => onChangeSteps([])}
                   >
                     {t("schedules.pickerClearAll")}
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>

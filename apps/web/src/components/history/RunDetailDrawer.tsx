@@ -35,11 +35,12 @@ import {
   EmptyState,
   ErrorState,
   FilterChip,
-  Input,
+  FormErrorBanner,
   InternalIdMeta,
-  SegmentedControl,
+  SearchInput,
   Select,
   Skeleton,
+  Tabs,
 } from "../ui/index.js";
 import { FailureReplayCard } from "./FailureReplayCard.js";
 import { RunOutputPanel } from "./RunOutputPanel.js";
@@ -550,21 +551,22 @@ export function RunDetailDrawer({
         )
       ) : (
         <>
-          <SegmentedControl<RunDetailDrawerTab>
+          <Tabs<RunDetailDrawerTab>
+            variant="underline"
             ariaLabel={t("history.drawerViewAria")}
             value={drawerTab}
             onChange={setDrawerTab}
-            options={[
-              { value: "overview", label: t("history.tabOverview") },
+            items={[
+              { id: "overview", label: t("history.tabOverview") },
               ...(activeRun.status === "failed" || activeRun.summary.hasFailureSnapshot
-                ? [{ value: "replay" as const, label: t("history.tabReplay") }]
+                ? [{ id: "replay" as const, label: t("history.tabReplay") }]
                 : []),
               {
-                value: "steps",
+                id: "steps",
                 label: t("history.tabSteps", { count: activeRun.summary.steps?.length ?? 0 }),
               },
               {
-                value: "logs",
+                id: "logs",
                 label: t("history.tabLogs", { count: logsTotalCount || logs.length }),
               },
             ]}
@@ -573,18 +575,18 @@ export function RunDetailDrawer({
           {drawerTab === "overview" && (
             <div className="pl-drawer-stack">
               {activeRun.summary.hasFailureSnapshot && (
-                <div className="pl-diag-alert" data-tone="danger">
-                  <Camera size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <div className="pl-flex-1 pl-min-w-0">
-                    <div className="pl-font-semibold pl-text-sm">
-                      {t("history.snapshotCaptured")}
-                    </div>
-                    <div className="muted pl-text-xs">{t("history.snapshotCapturedDesc")}</div>
-                  </div>
-                  <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
-                    {t("history.openReplay")}
-                  </Button>
-                </div>
+                <FormErrorBanner
+                  scrollIntoView={false}
+                  icon={<Camera size={15} className="pl-diag-alert-icon" aria-hidden="true" />}
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
+                      {t("history.openReplay")}
+                    </Button>
+                  }
+                >
+                  <div className="pl-font-semibold pl-text-sm">{t("history.snapshotCaptured")}</div>
+                  <div className="muted pl-text-xs">{t("history.snapshotCapturedDesc")}</div>
+                </FormErrorBanner>
               )}
 
               <InternalIdMeta id={activeRun.runId} label={t("history.runIdLabel")} />
@@ -827,13 +829,13 @@ export function RunDetailDrawer({
             <div className="pl-drawer-stack">
               <div className="pl-history-log-toolbar">
                 <div className="pl-history-log-filters">
-                  <Input
-                    type="search"
+                  <SearchInput
+                    size="sm"
                     className="pl-history-log-search"
-                    aria-label={t("history.logSearchAria")}
+                    ariaLabel={t("history.logSearchAria")}
                     placeholder={t("history.grepPlaceholder")}
                     value={grep}
-                    onChange={(e) => setGrep(e.target.value)}
+                    onChange={setGrep}
                   />
                   <Select
                     className="pl-history-log-select"

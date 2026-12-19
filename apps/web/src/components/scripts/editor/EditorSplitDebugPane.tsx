@@ -20,7 +20,7 @@ import {
   DeviceScreenConsole,
   type DeviceScreenConsoleHandle,
 } from "../../device/DeviceScreenConsole.js";
-import { Select } from "../../ui/index.js";
+import { Button, Popover, PopoverMenuItem, PopoverMenuLabel, Select } from "../../ui/index.js";
 
 export interface EditorSplitDebugPaneProps {
   active: boolean;
@@ -86,27 +86,6 @@ export function EditorSplitDebugPane({
     };
   }, [active]);
 
-  useEffect(() => {
-    if (!toolboxOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (toolboxRef.current && !toolboxRef.current.contains(e.target as Node)) {
-        setToolboxOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setToolboxOpen(false);
-        toolboxBtnRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [toolboxOpen]);
-
   const debugDeviceId = debugDevice?.deviceId ?? "";
   useEffect(() => {
     setStreamStatus("");
@@ -168,10 +147,11 @@ export function EditorSplitDebugPane({
           <div className="pl-stage-actions">
             <div className="pl-stage-icon-group">
               <div className="pl-toolbox-wrap" ref={toolboxRef}>
-                <button
+                <Button
                   ref={toolboxBtnRef}
-                  type="button"
-                  className="pl-stage-icon-btn"
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   data-active={toolboxOpen || hasActiveTool ? "true" : undefined}
                   aria-haspopup="menu"
                   aria-expanded={toolboxOpen}
@@ -181,127 +161,99 @@ export function EditorSplitDebugPane({
                 >
                   <Wrench size={14} />
                   {hasActiveTool && <span className="pl-toolbox-dot" aria-hidden="true" />}
-                </button>
-                {toolboxOpen && (
-                  <div className="pl-toolbox-menu" role="menu">
-                    <div className="pl-toolbox-group-label" role="presentation">
-                      {t("devices.toolbox.groupDev")}
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
+                </Button>
+                <Popover
+                  open={toolboxOpen}
+                  onClose={() => setToolboxOpen(false)}
+                  containerRef={toolboxRef}
+                  returnFocusRef={toolboxBtnRef}
+                  mobileSheetTitle={t("devices.toolbox.title")}
+                >
+                  <PopoverMenuLabel>{t("devices.toolbox.groupDev")}</PopoverMenuLabel>
+                  <PopoverMenuItem
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      consoleRef.current?.openTools("elements");
+                    }}
+                  >
+                    <Crosshair size={14} />
+                    <span>{t("devices.toolbox.inspect")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      consoleRef.current?.openTools("template");
+                    }}
+                  >
+                    <Crop size={14} />
+                    <span>{t("devices.toolbox.template")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    active={toolboxState.recording || toolboxState.recorderOpen}
+                    badge={
+                      toolboxState.recording || toolboxState.recorderOpen
+                        ? t("devices.toolbox.activeTag")
+                        : undefined
+                    }
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      consoleRef.current?.toggleRecorder();
+                    }}
+                  >
+                    <CircleDot
+                      size={14}
+                      className={toolboxState.recording ? "pl-text-danger" : undefined}
+                    />
+                    <span>
+                      {toolboxState.recording
+                        ? t("devices.toolbox.recordStop")
+                        : t("devices.toolbox.record")}
+                    </span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    disabled={toolboxState.xrayLoading}
+                    active={toolboxState.xrayActive}
+                    badge={toolboxState.xrayActive ? t("devices.toolbox.activeTag") : undefined}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      consoleRef.current?.toggleXray();
+                    }}
+                  >
+                    <ScanSearch size={14} />
+                    <span>{t("devices.toolbox.xray")}</span>
+                  </PopoverMenuItem>
+                  <PopoverMenuItem
+                    active={toolboxState.probeOpen}
+                    badge={toolboxState.probeOpen ? t("devices.toolbox.activeTag") : undefined}
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      consoleRef.current?.toggleProbe();
+                    }}
+                  >
+                    <Compass size={14} />
+                    <span>{t("devices.toolbox.probe")}</span>
+                  </PopoverMenuItem>
+                  {debugDevice.platform === "android" && (
+                    <PopoverMenuItem
+                      active={toolboxState.logcatOpen}
+                      badge={toolboxState.logcatOpen ? t("devices.toolbox.activeTag") : undefined}
                       onClick={() => {
                         setToolboxOpen(false);
-                        consoleRef.current?.openTools("elements");
+                        consoleRef.current?.toggleLogcat();
                       }}
                     >
-                      <Crosshair size={14} />
-                      <span>{t("devices.toolbox.inspect")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        consoleRef.current?.openTools("template");
-                      }}
-                    >
-                      <Crop size={14} />
-                      <span>{t("devices.toolbox.template")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      data-active={
-                        toolboxState.recording || toolboxState.recorderOpen ? "true" : undefined
-                      }
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        consoleRef.current?.toggleRecorder();
-                      }}
-                    >
-                      <CircleDot
-                        size={14}
-                        className={toolboxState.recording ? "pl-text-danger" : undefined}
-                      />
-                      <span>
-                        {toolboxState.recording
-                          ? t("devices.toolbox.recordStop")
-                          : t("devices.toolbox.record")}
-                      </span>
-                      {(toolboxState.recording || toolboxState.recorderOpen) && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      disabled={toolboxState.xrayLoading}
-                      data-active={toolboxState.xrayActive ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        consoleRef.current?.toggleXray();
-                      }}
-                    >
-                      <ScanSearch size={14} />
-                      <span>{t("devices.toolbox.xray")}</span>
-                      {toolboxState.xrayActive && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      data-active={toolboxState.probeOpen ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        consoleRef.current?.toggleProbe();
-                      }}
-                    >
-                      <Compass size={14} />
-                      <span>{t("devices.toolbox.probe")}</span>
-                      {toolboxState.probeOpen && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    {debugDevice.platform === "android" && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="pl-toolbox-item"
-                        data-active={toolboxState.logcatOpen ? "true" : undefined}
-                        onClick={() => {
-                          setToolboxOpen(false);
-                          consoleRef.current?.toggleLogcat();
-                        }}
-                      >
-                        <Terminal size={14} />
-                        <span>{t("devices.toolbox.logcat")}</span>
-                        {toolboxState.logcatOpen && (
-                          <span className="pl-toolbox-item-badge">
-                            {t("devices.toolbox.activeTag")}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                )}
+                      <Terminal size={14} />
+                      <span>{t("devices.toolbox.logcat")}</span>
+                    </PopoverMenuItem>
+                  )}
+                </Popover>
               </div>
               {onToggleWidePreview && (
-                <button
-                  type="button"
-                  className="pl-stage-icon-btn pl-editor-wide-toggle"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  className="pl-editor-wide-toggle"
                   data-active={widePreview ? "true" : undefined}
                   title={
                     widePreview
@@ -316,17 +268,18 @@ export function EditorSplitDebugPane({
                   onClick={onToggleWidePreview}
                 >
                   {widePreview ? <Columns3 size={14} /> : <PanelTop size={14} />}
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                className="pl-stage-icon-btn"
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
                 title={t("devices.stage.fullscreenTitle")}
                 aria-label={t("devices.console.fullscreenTitle")}
                 onClick={() => consoleRef.current?.enterFullscreen()}
               >
                 <Maximize2 size={14} />
-              </button>
+              </Button>
             </div>
           </div>
         )}

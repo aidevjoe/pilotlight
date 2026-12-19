@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Pencil,
   Plus,
-  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -20,6 +19,7 @@ import {
   EmptyState,
   EntityActionBar,
   ErrorState,
+  FieldError,
   Input,
   Modal,
   PageHeader,
@@ -91,6 +91,10 @@ let marketPageCache: {
   installedScripts: ScriptListItem[];
 } | null = null;
 
+export function invalidateMarketInstalledCache() {
+  marketPageCache = null;
+}
+
 export function MarketPage() {
   const { t } = useI18n();
   const { canFetchProtected } = useAuth();
@@ -111,7 +115,6 @@ export function MarketPage() {
   const listTopRef = useRef<HTMLDivElement | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(() => marketPageCache === null);
   const [hitsLoading, setHitsLoading] = useState(() => marketPageCache === null);
-  const [refreshing, setRefreshing] = useState(false);
   const [installingKey, setInstallingKey] = useState<string | null>(null);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
 
@@ -143,9 +146,6 @@ export function MarketPage() {
   const load = useCallback(
     async (opts?: { forceRefresh?: boolean }) => {
       const forceRefresh = opts?.forceRefresh === true;
-      if (forceRefresh) {
-        setRefreshing(true);
-      }
 
       const fastSourcesPromise = !forceRefresh
         ? api
@@ -174,13 +174,22 @@ export function MarketPage() {
         : Promise.resolve();
 
       setLoadError(null);
+      const installedPromise = api
+        .listScripts()
+        .then((scRes) => {
+          setInstalledScripts(scRes.items);
+          if (marketPageCache) {
+            marketPageCache = { ...marketPageCache, installedScripts: scRes.items };
+          }
+          return scRes;
+        })
+        .catch(() => null);
       try {
         const [hRes, scRes] = await Promise.all([
           api.searchMarket({ refresh: forceRefresh }),
-          api.listScripts(),
+          installedPromise,
         ]);
         setHits(hRes.items);
-        setInstalledScripts(scRes.items);
         setHitsLoading(false);
         const probedSources = await api.listMarketSources();
         setSources(probedSources.items);
@@ -188,7 +197,7 @@ export function MarketPage() {
         marketPageCache = {
           sources: probedSources.items,
           hits: hRes.items,
-          installedScripts: scRes.items,
+          installedScripts: scRes?.items ?? marketPageCache?.installedScripts ?? [],
         };
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
@@ -202,9 +211,6 @@ export function MarketPage() {
           .finally(() => setSourcesLoading(false));
       } finally {
         await fastSourcesPromise;
-        if (forceRefresh) {
-          setRefreshing(false);
-        }
       }
     },
     [pushToast, t],
@@ -215,10 +221,28 @@ export function MarketPage() {
     [installedScripts],
   );
 
+  const isHitUpgradable = useCallback(
+    (hit: MarketSearchHitItem) => {
+      const installed = installedMap.get(hit.entry.id);
+      if (!installed) return false;
+      const resolved = resolveEffectiveMarketHit(hit);
+      return (
+        !resolved.isCompletelyIncompatible &&
+        compareSemver(resolved.effectiveVersion, installed.version) > 0
+      );
+    },
+    [installedMap],
+  );
+
+  const upgradableCount = useMemo(
+    () => hits.filter((hit) => isHitUpgradable(hit)).length,
+    [hits, isHitUpgradable],
+  );
+
   const filteredHits = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const maxRiskRank = maxRisk ? (RISK_ORDER[maxRisk] ?? 99) : 99;
-    return hits.filter((hit) => {
+    const matched = hits.filter((hit) => {
       if (needle) {
         const hay =
           `${hit.entry.id} ${hit.entry.name} ${hit.entry.description} ${hit.entry.author} ${(hit.entry.tags ?? []).join(" ")}`.toLowerCase();
@@ -234,7 +258,9 @@ export function MarketPage() {
       }
       return true;
     });
-  }, [hits, maxRisk, platformFilter, query]);
+    if (upgradableCount === 0) return matched;
+    return [...matched].sort((a, b) => Number(isHitUpgradable(b)) - Number(isHitUpgradable(a)));
+  }, [hits, isHitUpgradable, maxRisk, platformFilter, query, upgradableCount]);
 
   const totalPages = Math.max(1, Math.ceil(filteredHits.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -442,6 +468,7 @@ export function MarketPage() {
           <div className="pl-market-toolbar">
             <SearchInput
               size="sm"
+              width="compact"
               className="pl-market-search-wrap"
               ariaLabel={t("market.searchAria")}
               placeholder={t("market.searchPlaceholder")}
@@ -483,13 +510,6 @@ export function MarketPage() {
               <option value="low">{t("market.riskLowOnly")}</option>
               <option value="medium">{t("market.riskLowMedium")}</option>
             </Select>
-            <Button
-              className="pl-market-refresh-btn"
-              loading={refreshing}
-              onClick={() => void load({ forceRefresh: true })}
-            >
-              <RefreshCw size={13} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
-            </Button>
           </div>
         }
       >
@@ -1045,11 +1065,7 @@ export function MarketPage() {
               srcKind === "local" ? "/path/to/scripts-repo/dist" : "https://github.com/owner/repo"
             }
           />
-          {srcLocError && (
-            <div role="alert" className="pl-field-error">
-              {srcLocError}
-            </div>
-          )}
+          <FieldError message={srcLocError} />
           <span className="muted pl-text-xs">
             {srcKind === "local" ? t("market.localHint") : t("market.httpHint")}
           </span>

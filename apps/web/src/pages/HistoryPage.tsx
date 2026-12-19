@@ -1,5 +1,5 @@
 import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId } from "@pilot/contracts";
-import { Camera, Paperclip, Trash2 } from "lucide-react";
+import { Camera, ChevronRight, Paperclip, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
 import { extractInlineOutputEntries } from "../components/history/RunOutputPanel.js";
@@ -198,9 +198,11 @@ export function HistoryPage() {
           <div className="pl-row pl-gap-1-5 pl-flex-wrap">
             <Badge tone={st.tone}>{st.label}</Badge>
             {r.summary.hasFailureSnapshot && (
-              <button
-                type="button"
-                className="pl-console-mini-icon pl-text-danger"
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                className="pl-text-danger"
                 title={t("history.viewReplayTitle")}
                 aria-label={t("history.viewReplayAria")}
                 onClick={(e) => {
@@ -210,23 +212,14 @@ export function HistoryPage() {
                 }}
               >
                 <Camera size={13} />
-              </button>
+              </Button>
             )}
           </div>
         </td>
         <td className="tabular muted">{formatDuration(dur)}</td>
         <td className="tabular muted">{formatDateTime(r.startedAt)}</td>
-        <td>
-          <Button
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              setActiveRun(r);
-              setDrawerTab("overview");
-            }}
-          >
-            {t("history.viewDetails")}
-          </Button>
+        <td style={{ width: 32, textAlign: "right" }}>
+          <ChevronRight size={15} className="muted" aria-hidden="true" />
         </td>
       </tr>
     );
@@ -260,9 +253,11 @@ export function HistoryPage() {
           <div className="pl-row pl-gap-1 pl-shrink-0">
             <Badge tone={st.tone}>{st.label}</Badge>
             {r.summary.hasFailureSnapshot && (
-              <button
-                type="button"
-                className="pl-console-mini-icon pl-text-danger"
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                className="pl-text-danger"
                 title={t("history.viewReplayTitle")}
                 aria-label={t("history.viewReplayAria")}
                 onClick={() => {
@@ -271,7 +266,7 @@ export function HistoryPage() {
                 }}
               >
                 <Camera size={13} />
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -308,12 +303,15 @@ export function HistoryPage() {
           </span>
           <Button
             size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label={t("history.viewDetails")}
             onClick={() => {
               setActiveRun(r);
               setDrawerTab("overview");
             }}
           >
-            {t("history.viewDetails")}
+            <ChevronRight size={15} className="muted" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -327,7 +325,7 @@ export function HistoryPage() {
       <Card>
         <div className="pl-filter-bar">
           <SearchInput
-            style={{ flex: 1, minWidth: 180 }}
+            width="fill"
             ariaLabel={t("history.searchAria")}
             placeholder={t("history.searchPlaceholder")}
             value={runSearch}
@@ -371,7 +369,7 @@ export function HistoryPage() {
           !loading && runs.length > 0 ? (
             <div className="pl-row pl-gap-2 pl-items-center">
               {runs.length >= 80 && (
-                <span className="muted pl-text-xs">
+                <span className="muted pl-text-xs pl-hide-mobile">
                   {t("history.latestLimitHint", { limit: 80 })}
                 </span>
               )}
@@ -428,7 +426,7 @@ export function HistoryPage() {
                     <th>{t("history.colStatus")}</th>
                     <th>{t("history.colDuration")}</th>
                     <th>{t("history.colStartedAt")}</th>
-                    <th>{t("history.colActions")}</th>
+                    <th style={{ width: 32 }} aria-label={t("history.colActions")} />
                   </tr>
                 </thead>
                 <tbody>{filteredRuns.map((r) => renderRunRow(r))}</tbody>

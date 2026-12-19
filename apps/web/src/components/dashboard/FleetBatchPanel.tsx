@@ -21,7 +21,6 @@ import {
   Checkbox,
   ConfirmDialog,
   EmptyState,
-  FilterChip,
   Select,
   Skeleton,
 } from "../ui/index.js";
@@ -85,7 +84,6 @@ export function FleetBatchPanel({
   const [scriptsLoading, setScriptsLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [targetKey, setTargetKey] = useState<string>("");
-  const [dryRun, setDryRun] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
@@ -284,7 +282,7 @@ export function FleetBatchPanel({
             targetKind: "device",
             targetId: dev.deviceId,
             entryId: selectedTarget.entryId,
-            dryRun,
+            dryRun: false,
           }),
         ),
       );
@@ -409,6 +407,7 @@ export function FleetBatchPanel({
             ) : (
               <>
                 <Select
+                  size="sm"
                   className="pl-fleet-batch-select"
                   aria-label={t("fleetBatch.selectScriptAria")}
                   value={effectiveTargetKey}
@@ -430,9 +429,6 @@ export function FleetBatchPanel({
                 {selectedTarget && compatibleDevices.length === 0 && (
                   <Badge tone="warn">{t("fleetBatch.incompatiblePlatformShort")}</Badge>
                 )}
-                <FilterChip active={dryRun} onClick={() => setDryRun((v) => !v)}>
-                  {t("fleetBatch.dryRun")}
-                </FilterChip>
                 <Button
                   size="sm"
                   variant="primary"

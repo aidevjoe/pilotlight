@@ -28,6 +28,146 @@ interface DeviceListRailProps {
   onStopQuickRuns: (key: string, runIds: string[], name: string, isQueued?: boolean) => void;
 }
 
+export interface DeviceListItemsProps {
+  devices: FleetDeviceItem[];
+  selectedDev: FleetDeviceItem | null;
+  activeRuns: ActiveRunItem[];
+  queuedRuns: QueuedRunItem[];
+  activeInterventions: HumanInterventionEvent[];
+  onSelectDevice: (dev: FleetDeviceItem) => void;
+  onEditDevice: (dev: FleetDeviceItem) => void;
+}
+
+export function DeviceListItems({
+  devices,
+  selectedDev,
+  activeRuns,
+  queuedRuns,
+  activeInterventions,
+  onSelectDevice,
+  onEditDevice,
+}: DeviceListItemsProps) {
+  const { t, locale } = useI18n();
+
+  const handleDeviceKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (devices.length <= 1) return;
+    e.preventDefault();
+    const nextIdx = (idx + (e.key === "ArrowDown" ? 1 : -1) + devices.length) % devices.length;
+    const nextDev = devices[nextIdx];
+    if (nextDev) onSelectDevice(nextDev);
+  };
+
+  return (
+    <section className="pl-device-list-col" aria-label={t("devices.list.aria")}>
+      {devices.map((dev, idx) => {
+        const isSelected = selectedDev?.deviceId === dev.deviceId;
+        const devActiveRun = activeRuns.find(
+          (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+        );
+        const devQueuedCount = queuedRuns.filter(
+          (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+        ).length;
+        const devIntervention = activeInterventions.find(
+          (item) => item.deviceId === dev.deviceId && item.status === "waiting",
+        );
+        const runningLabel = formatActiveRunLabel(devActiveRun, dev.lease?.ownerLabel);
+        const isRunning = Boolean(runningLabel);
+        const hasConnError = dev.connectionStatus === "error" && !isRunning;
+        const platformLabel = formatPlatform(dev.platform);
+        const itemTooltip = dev.transportAddr
+          ? `${dev.name} · ${platformLabel} · ${dev.transportAddr}`
+          : `${dev.name} · ${platformLabel}`;
+        return (
+          <div
+            key={dev.deviceId}
+            className="pl-device-list-item"
+            data-active={isSelected}
+            data-error={hasConnError}
+          >
+            <div className="pl-device-list-row">
+              <button
+                type="button"
+                className="pl-device-list-select"
+                aria-current={isSelected ? "true" : undefined}
+                title={itemTooltip}
+                onClick={() => onSelectDevice(dev)}
+                onKeyDown={(e) => handleDeviceKeyDown(e, idx)}
+              >
+                <span className="pl-device-icon" aria-hidden="true">
+                  <Smartphone size={14} />
+                </span>
+                <span className="pl-device-meta-stack">
+                  <strong className="pl-device-name">{dev.name}</strong>
+                  <span className="pl-device-platform">{platformLabel}</span>
+                </span>
+              </button>
+              <div className="pl-device-list-right">
+                {devIntervention ? (
+                  <Badge tone="warn" dot pulse>
+                    {t("devices.wall.pendingHuman")}
+                  </Badge>
+                ) : !isRunning ? (
+                  <span
+                    className="pl-fleet-last-run-status"
+                    data-tone={hasConnError ? "danger" : "success"}
+                  >
+                    <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                    <span>
+                      {hasConnError ? t("devices.wall.connError") : t("devices.wall.idle")}
+                    </span>
+                  </span>
+                ) : null}
+                {devQueuedCount > 0 && (
+                  <Badge tone="info" dot>
+                    {t("devices.list.queuedBadge", { count: devQueuedCount })}
+                  </Badge>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  className="pl-device-edit-btn"
+                  title={t("devices.list.editAria", { name: dev.name })}
+                  aria-label={t("devices.list.editAria", { name: dev.name })}
+                  onClick={() => onEditDevice(dev)}
+                >
+                  <Pencil size={12} />
+                </Button>
+              </div>
+            </div>
+            {runningLabel ? (
+              <div
+                className="pl-device-running-bar"
+                title={`${t("devices.runStatus.running")} · ${runningLabel}`}
+              >
+                <span className="pl-device-running-dot" aria-hidden="true" />
+                <span className="truncate">{runningLabel}</span>
+              </div>
+            ) : hasConnError && dev.lastError ? (
+              <div
+                className="pl-device-error-bar"
+                title={
+                  dev.nextRetryAt
+                    ? t("devices.list.retryHint", {
+                        error: dev.lastError,
+                        time: new Date(dev.nextRetryAt).toLocaleTimeString(locale, {
+                          hour12: false,
+                        }),
+                      })
+                    : dev.lastError
+                }
+              >
+                {dev.lastError}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function DeviceListRail({
   devices,
   selectedDev,
@@ -44,7 +184,7 @@ export function DeviceListRail({
   onQuickRun,
   onStopQuickRuns,
 }: DeviceListRailProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [quickRunFilter, setQuickRunFilter] = useState("");
 
   const totalQuickRunCount = useMemo(
@@ -73,15 +213,6 @@ export function DeviceListRail({
     return out;
   }, [quickRunGroups, quickRunFilter]);
 
-  const handleDeviceKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    if (devices.length <= 1) return;
-    e.preventDefault();
-    const nextIdx = (idx + (e.key === "ArrowDown" ? 1 : -1) + devices.length) % devices.length;
-    const nextDev = devices[nextIdx];
-    if (nextDev) onSelectDevice(nextDev);
-  };
-
   return (
     <div className="pl-workbench-rail">
       <Card
@@ -100,112 +231,15 @@ export function DeviceListRail({
           </Button>
         }
       >
-        <section className="pl-device-list-col" aria-label={t("devices.list.aria")}>
-          {devices.map((dev, idx) => {
-            const isSelected = selectedDev?.deviceId === dev.deviceId;
-            const devActiveRun = activeRuns.find(
-              (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
-            );
-            const devQueuedCount = queuedRuns.filter(
-              (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
-            ).length;
-            const devIntervention = activeInterventions.find(
-              (item) => item.deviceId === dev.deviceId && item.status === "waiting",
-            );
-            const runningLabel = formatActiveRunLabel(devActiveRun, dev.lease?.ownerLabel);
-            const isRunning = Boolean(runningLabel);
-            const hasConnError = dev.connectionStatus === "error" && !isRunning;
-            const platformLabel = formatPlatform(dev.platform);
-            const itemTooltip = dev.transportAddr
-              ? `${dev.name} · ${platformLabel} · ${dev.transportAddr}`
-              : `${dev.name} · ${platformLabel}`;
-            return (
-              <div
-                key={dev.deviceId}
-                className="pl-device-list-item"
-                data-active={isSelected}
-                data-error={hasConnError}
-              >
-                <div className="pl-device-list-row">
-                  <button
-                    type="button"
-                    className="pl-device-list-select"
-                    aria-current={isSelected ? "true" : undefined}
-                    title={itemTooltip}
-                    onClick={() => onSelectDevice(dev)}
-                    onKeyDown={(e) => handleDeviceKeyDown(e, idx)}
-                  >
-                    <span className="pl-device-icon" aria-hidden="true">
-                      <Smartphone size={14} />
-                    </span>
-                    <span className="pl-device-meta-stack">
-                      <strong className="pl-device-name">{dev.name}</strong>
-                      <span className="pl-device-platform">{platformLabel}</span>
-                    </span>
-                  </button>
-                  <div className="pl-device-list-right">
-                    {devIntervention ? (
-                      <Badge tone="warn" dot pulse>
-                        {t("devices.wall.pendingHuman")}
-                      </Badge>
-                    ) : !isRunning ? (
-                      <span
-                        className="pl-fleet-last-run-status"
-                        data-tone={hasConnError ? "danger" : "success"}
-                      >
-                        <span className="pl-fleet-last-run-dot" aria-hidden="true" />
-                        <span>
-                          {hasConnError ? t("devices.wall.connError") : t("devices.wall.idle")}
-                        </span>
-                      </span>
-                    ) : null}
-                    {devQueuedCount > 0 && (
-                      <Badge tone="info" dot>
-                        {t("devices.list.queuedBadge", { count: devQueuedCount })}
-                      </Badge>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      iconOnly
-                      className="pl-device-edit-btn"
-                      title={t("devices.list.editAria", { name: dev.name })}
-                      aria-label={t("devices.list.editAria", { name: dev.name })}
-                      onClick={() => onEditDevice(dev)}
-                    >
-                      <Pencil size={12} />
-                    </Button>
-                  </div>
-                </div>
-                {runningLabel ? (
-                  <div
-                    className="pl-device-running-bar"
-                    title={`${t("devices.runStatus.running")} · ${runningLabel}`}
-                  >
-                    <span className="pl-device-running-dot" aria-hidden="true" />
-                    <span className="truncate">{runningLabel}</span>
-                  </div>
-                ) : hasConnError && dev.lastError ? (
-                  <div
-                    className="pl-device-error-bar"
-                    title={
-                      dev.nextRetryAt
-                        ? t("devices.list.retryHint", {
-                            error: dev.lastError,
-                            time: new Date(dev.nextRetryAt).toLocaleTimeString(locale, {
-                              hour12: false,
-                            }),
-                          })
-                        : dev.lastError
-                    }
-                  >
-                    {dev.lastError}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </section>
+        <DeviceListItems
+          devices={devices}
+          selectedDev={selectedDev}
+          activeRuns={activeRuns}
+          queuedRuns={queuedRuns}
+          activeInterventions={activeInterventions}
+          onSelectDevice={onSelectDevice}
+          onEditDevice={onEditDevice}
+        />
       </Card>
 
       {selectedDev && (
@@ -236,9 +270,11 @@ export function DeviceListRail({
                 />
               )}
               {filteredQuickRunGroups.length === 0 ? (
-                <div className="pl-quickrun-empty-filter muted">
-                  {t("devices.quickRun.filterEmpty")}
-                </div>
+                <EmptyState
+                  surface="borderless"
+                  compact
+                  detail={t("devices.quickRun.filterEmpty")}
+                />
               ) : (
                 <div className="pl-quickrun-list">
                   {filteredQuickRunGroups.map((group) => (

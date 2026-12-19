@@ -2,7 +2,7 @@ import { Check, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { Badge, Button, Checkbox, CollapsibleSection, Input } from "../../ui/index.js";
+import { Badge, Button, Checkbox, CollapsibleSection, FilterChip, Input } from "../../ui/index.js";
 import { DEVICE_ONLY_PERMISSIONS, type PermissionOptionItem, parseEnvVarList } from "./helpers.js";
 
 export interface EditorPermissionsTabProps {
@@ -210,7 +210,7 @@ export function EditorPermissionsTab({
                 {missingDetected.length > 0 && (
                   <Button
                     size="sm"
-                    className="pl-btn-accent-soft"
+                    variant="accent-soft"
                     onClick={() =>
                       onPermissionsChange([...new Set([...permissions, ...missingDetected])])
                     }
@@ -274,11 +274,11 @@ export function EditorPermissionsTab({
                     {knownEnvNames.map((name) => {
                       const isAllowed = envSet.has(name);
                       return (
-                        <button
+                        <FilterChip
                           key={name}
-                          type="button"
-                          className="pl-editor-env-chip mono"
-                          data-active={isAllowed || undefined}
+                          size="sm"
+                          mono
+                          active={isAllowed}
                           title={
                             isAllowed
                               ? t("scripts.editor.envQuickPickRemove")
@@ -288,7 +288,7 @@ export function EditorPermissionsTab({
                         >
                           {isAllowed && <Check size={10} aria-hidden="true" />}
                           <span>{name}</span>
-                        </button>
+                        </FilterChip>
                       );
                     })}
                   </div>

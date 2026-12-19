@@ -168,7 +168,6 @@ export const devicesEnUS = {
   "devices.wall.filterEmptyTitle": "No devices match this filter",
   "devices.wall.filterEmptyDetail": "Switch back to 'All' to view every device.",
   "devices.wall.resetFilter": "Show All Devices",
-  "devices.wall.selectAllIdleSync": "Sync all idle (+{count})",
   "devices.wall.startSyncBtn": "Start Sync",
   "devices.wall.splitSyncHeader": "Syncing · Master {master} → {slaves} follower(s)",
   "devices.wall.pauseSyncBtn": "Pause Sync",
@@ -180,9 +179,6 @@ export const devicesEnUS = {
   "devices.wall.makeMasterBtn": "Make Master",
   "devices.wall.makeMasterTitle": "Switch this device into the left master console",
   "devices.wall.removeSyncBtn": "Remove",
-  "devices.wall.syncedCount": "{count} synced",
-  "devices.wall.syncedOneHint": "Select 1 more device to start split sync",
-  "devices.wall.clearSync": "Clear",
   "devices.wall.sizeAria": "Monitor wall tile size",
   "devices.wall.sizeAuto": "Size: Auto",
   "devices.wall.sizeLg": "Size: L",
@@ -810,4 +806,14 @@ export const devicesEnUS = {
   "devices.shell.presetScreen": "Display Info",
   "devices.shell.presetIp": "Device IP",
   "devices.shell.presetMem": "Memory",
+
+  // Mobile Workbench & Device Wall Polish
+  "devices.mobile.switchDeviceAria": "Switch device",
+  "devices.mobile.switcherTitle": "Switch Device ({count})",
+  "devices.mobile.tabAria": "Device console sections",
+  "devices.mobile.tabStage": "Screen",
+  "devices.mobile.tabQuickRun": "Quick Run",
+  "devices.mobile.tabLogs": "Logs",
+  "devices.wall.displayOptions": "Display",
+  "devices.wall.displayOptionsAria": "Toggle monitor wall display options",
 } as const;
