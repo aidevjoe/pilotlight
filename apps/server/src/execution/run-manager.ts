@@ -34,6 +34,7 @@ import {
   type NotificationTargetInfo,
   normalizeAppLocale,
 } from "./run-notifications.js";
+import { aggregateStepSummaries, extractScriptSummary } from "./run-result.js";
 import { DeviceTargetRuntime } from "./runtime/device-runtime.js";
 import { HeadlessTargetRuntime } from "./runtime/headless-runtime.js";
 import { TargetRuntimeRegistry } from "./runtime/registry.js";
@@ -832,6 +833,7 @@ export class RunManager {
               let stepSucceeded = false;
               let lastError: string | undefined;
               let lastStepOutput: Record<string, unknown> | undefined;
+              let lastStepSummary: string | undefined;
               let attemptsUsed = 0;
               const recoveryBudget = {
                 remaining: Math.max(
@@ -879,6 +881,7 @@ export class RunManager {
                     allRecoveryRuns.push(...stepRes.recoveryRuns);
                   }
                   lastStepOutput = stepRes.structuredOutput;
+                  lastStepSummary = extractScriptSummary(stepRes.output);
                   if (stepRes.ok) {
                     stepSucceeded = true;
                     lastError = undefined;
@@ -905,6 +908,7 @@ export class RunManager {
                 liveStep.durationMs = durationMs;
                 liveStep.completedCount = stepSucceeded ? 1 : 0;
                 liveStep.status = stoppedByUser ? "stopped" : stepSucceeded ? "success" : "failed";
+                liveStep.summary = stoppedByUser ? undefined : lastStepSummary;
                 liveStep.error = stoppedByUser ? undefined : lastError;
               }
               if (stepSucceeded) {
@@ -974,6 +978,7 @@ export class RunManager {
                   })
                 : false);
 
+            const headline = aggregateStepSummaries(initialLiveSteps);
             const finalOutput = finalizeRunOutput(collectedOutput);
             const finishedAt = Date.now();
             this.opts.runRepo.finishRun(
@@ -982,6 +987,7 @@ export class RunManager {
               {
                 completedCount,
                 failedCount,
+                ...(headline ? { headline } : {}),
                 reason,
                 errors,
                 steps: initialLiveSteps,
@@ -1003,6 +1009,7 @@ export class RunManager {
                   completedCount,
                   totalSteps: plannedSteps.length,
                   durationMs,
+                  summaryText: headline,
                   reason,
                   scriptId: attribution.scriptId,
                   entryId: attribution.entryId,
@@ -1167,10 +1174,12 @@ export class RunManager {
                   if (res.claimed) claimedCount += 1;
                   const stoppedByUser = control.stoppedByUser;
                   const stepDurationMs = Math.max(0, Date.now() - stepStart);
+                  const stepSummary = extractScriptSummary(res.output);
                   if (liveStep) {
                     liveStep.completedCount = res.claimed ? 1 : 0;
                     liveStep.durationMs = stepDurationMs;
                     liveStep.status = stoppedByUser ? "stopped" : res.ok ? "success" : "failed";
+                    liveStep.summary = stoppedByUser ? undefined : stepSummary;
                     liveStep.error = stoppedByUser ? undefined : res.error;
                   }
                   if (!res.ok && !stoppedByUser) {
@@ -1269,6 +1278,7 @@ export class RunManager {
                   })
                 : false);
 
+            const headline = aggregateStepSummaries(patrolLiveSteps);
             const finalOutput = finalizeRunOutput(collectedOutput);
             const finishedAt = Date.now();
             this.opts.runRepo.finishRun(
@@ -1277,6 +1287,7 @@ export class RunManager {
               {
                 claimedCount,
                 checkedCount: targetIds.length,
+                ...(headline ? { headline } : {}),
                 ...(leaseLost ? { reason: "Device lease lost; run aborted" } : {}),
                 errors,
                 steps: patrolLiveSteps,
@@ -1298,6 +1309,7 @@ export class RunManager {
                   checkedCount: targetIds.length,
                   claimedCount,
                   durationMs,
+                  summaryText: headline,
                   scriptId: patrolAttribution.scriptId,
                   entryId: patrolAttribution.entryId,
                   output: finalOutput,
@@ -1402,9 +1414,11 @@ export class RunManager {
                   ? "success"
                   : "failed";
             const stoppedByUser = control.stoppedByUser;
+            const stepSummary = stoppedByUser ? undefined : extractScriptSummary(res.output);
             scriptStep.status = status;
             scriptStep.completedCount = res.ok ? 1 : 0;
             scriptStep.durationMs = res.durationMs;
+            scriptStep.summary = stepSummary;
             scriptStep.error = stoppedByUser ? undefined : res.error;
 
             const hasFailureSnapshot =
@@ -1448,6 +1462,7 @@ export class RunManager {
                 ok: res.ok,
                 durationMs: res.durationMs,
                 output: res.output,
+                ...(stepSummary ? { headline: stepSummary } : {}),
                 error: stoppedByUser ? undefined : res.error,
                 entryId: input.entryId,
                 reason: leaseLost
@@ -1463,13 +1478,6 @@ export class RunManager {
               finalOutput,
             );
             if (status === "success" && !dryRun) {
-              const summaryText =
-                res.output &&
-                typeof res.output === "object" &&
-                !Array.isArray(res.output) &&
-                typeof (res.output as { summary?: unknown }).summary === "string"
-                  ? (res.output as { summary: string }).summary.trim() || undefined
-                  : undefined;
               this.opts.eventBus.emit(
                 "notification:emit",
                 buildScriptFinishedNotification({
@@ -1481,7 +1489,7 @@ export class RunManager {
                   scriptId: script.scriptId,
                   entryId: input.entryId,
                   durationMs: res.durationMs,
-                  summaryText,
+                  summaryText: stepSummary,
                   output: finalOutput,
                   ts: finishedAt,
                 }),

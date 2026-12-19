@@ -107,4 +107,115 @@ describe("@pilot/core NotificationService rules & cleanup regressions", () => {
 
     db.close();
   });
+
+  it("delivers strictly according to enabled rules without implicit fallbacks and avoids log spam for unmatched run.finished", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const notifRepo = new NotificationRepository(db);
+    const ruleRepo = new NotificationRuleRepository(db);
+
+    notifRepo.upsertChannel({
+      channelId: "ch-1",
+      type: "webhook",
+      name: "Webhook 1",
+      enabled: true,
+      config: { url: "https://example.com/hook1" },
+    });
+    notifRepo.upsertChannel({
+      channelId: "ch-2",
+      type: "webhook",
+      name: "Webhook 2",
+      enabled: true,
+      config: { url: "https://example.com/hook2" },
+    });
+
+    const delivered: Array<{ channelId: string; title: string }> = [];
+    const fakeAdapter: NotificationChannelAdapter = {
+      type: "webhook",
+      async send(ch: NotificationChannelConfig, evt: NotificationEvent) {
+        delivered.push({ channelId: ch.channelId, title: evt.title });
+      },
+    };
+    const service = new NotificationService({
+      notificationRepo: notifRepo,
+      ruleRepo,
+      adapters: new Map<NotificationChannelType, NotificationChannelAdapter>([
+        ["webhook", fakeAdapter],
+      ]),
+      dedupWindowMs: 0,
+    });
+
+    // With 0 enabled rules, nothing is delivered; run.finished does not pollute logs
+    await service.emit({
+      title: "Routine finish",
+      body: "ok",
+      severity: "info",
+      metadata: { eventType: "run.finished" },
+      ts: Date.now(),
+    });
+    expect(delivered).toHaveLength(0);
+    expect(notifRepo.listLogs(10)).toHaveLength(0);
+
+    await service.emit({
+      title: "Price drop",
+      body: "50% off",
+      severity: "info",
+      metadata: { eventType: "script.notify" },
+      ts: Date.now(),
+    });
+    expect(delivered).toHaveLength(0);
+    expect(notifRepo.listLogs(10)[0]?.status).toBe("suppressed");
+
+    // Rule covering run.failed only: script.notify is NOT delivered implicitly
+    ruleRepo.upsert({
+      ruleId: "rule-failed-only",
+      name: "Only run.failed",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "error",
+      targetIds: [],
+      channelIds: ["ch-1"],
+      cooldownSeconds: 0,
+    });
+
+    await service.emit({
+      title: "Price drop",
+      body: "50% off",
+      severity: "info",
+      metadata: { eventType: "script.notify" },
+      ts: Date.now(),
+    });
+    expect(delivered).toHaveLength(0);
+
+    // Explicit rule covering script.notify routes strictly to its target channels & severity
+    ruleRepo.upsert({
+      ruleId: "rule-script-warn",
+      name: "Script alerts warn+",
+      enabled: true,
+      events: ["script.notify"],
+      minSeverity: "warn",
+      targetIds: [],
+      channelIds: ["ch-1"],
+      cooldownSeconds: 0,
+    });
+
+    await service.emit({
+      title: "Minor info",
+      body: "ignored",
+      severity: "info",
+      metadata: { eventType: "script.notify" },
+      ts: Date.now(),
+    });
+    expect(delivered).toHaveLength(0);
+
+    await service.emit({
+      title: "Quota low",
+      body: "only 10 left",
+      severity: "warn",
+      metadata: { eventType: "script.notify" },
+      ts: Date.now(),
+    });
+    expect(delivered).toEqual([{ channelId: "ch-1", title: "Quota low" }]);
+
+    db.close();
+  });
 });

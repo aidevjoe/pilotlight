@@ -59,6 +59,7 @@ export interface PipelineStepSummary {
   status: "success" | "failed" | "stopped" | "skipped";
   completedCount: number;
   durationMs: number;
+  summary?: string;
   reason?: string;
   error?: string;
 }
@@ -70,6 +71,7 @@ export interface LiveStepProgress {
   status: "pending" | "running" | "success" | "failed" | "stopped" | "skipped";
   completedCount: number;
   durationMs?: number;
+  summary?: string;
   reason?: string;
   error?: string;
 }

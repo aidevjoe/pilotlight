@@ -14,7 +14,7 @@ export interface NotificationRuleRecord {
   cooldownSeconds: number;
   quietStart?: string;
   quietEnd?: string;
-  /** 可选自定义标题模板（支持 `{{output.xxx}}`、`{{run.label}}`、`{{account.remark}}` 等占位符）。 */
+  /** 可选自定义标题模板（支持 `{{output.xxx}}`、`{{run.label}}`、`{{target.name}}` 等占位符）。 */
   titleTemplate?: string;
   /** 可选自定义正文模板（支持 `{{output.xxx}}`、`{{run.label}}`、`{{body}}` 等占位符）。 */
   bodyTemplate?: string;

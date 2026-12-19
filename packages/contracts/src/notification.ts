@@ -9,9 +9,6 @@ export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
 export const NOTIFICATION_EVENT_TYPES = [
   "run.failed",
   "run.finished",
-  "device.offline",
-  "patrol.blocked",
-  "asset.invalid",
   "script.notify",
   "recovery.skipped",
   "watchdog.stale",
@@ -21,6 +18,23 @@ export const NOTIFICATION_EVENT_TYPES = [
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
+
+export const DEFAULT_NOTIFICATION_RULE_ID = "default-alerts";
+
+export const DEFAULT_ALERT_EVENTS: readonly NotificationEventType[] = [
+  "run.failed",
+  "run.finished",
+  "script.notify",
+  "recovery.skipped",
+  "watchdog.stale",
+];
+
+export const DEFAULT_HEADLESS_ALERT_EVENTS: readonly NotificationEventType[] = [
+  "run.failed",
+  "run.finished",
+  "script.notify",
+  "recovery.skipped",
+];
 
 export interface NotificationChannelConfig {
   channelId: string;
@@ -118,7 +132,7 @@ export interface NotificationDigestConfig {
   channelIds: string[];
   /** 免打扰时段内被拦截的非 critical 告警是否缓存，并在免打扰结束后汇总补发 */
   bufferQuietHours: boolean;
-  /** run.failed / patrol.blocked 告警是否自动附带失败截图 Artifact 或失败快照 */
+  /** run.failed 告警是否自动附带失败截图 Artifact 或失败快照 */
   attachFailureScreenshots: boolean;
   /** 每日汇总是否聚合各脚本/账号的结构化 output 指标 */
   includeRunOutputs: boolean;

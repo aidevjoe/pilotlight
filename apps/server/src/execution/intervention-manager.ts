@@ -138,6 +138,7 @@ export class HumanInterventionManager {
         targetId: input.deviceId,
         runId: input.runId,
         actionUrl: hashPath,
+        bypassRules: true,
         ts: now,
         metadata: {
           eventType: "human.intervention",

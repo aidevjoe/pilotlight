@@ -88,7 +88,7 @@ describe("@pilot/core NotificationService quiet-hours digest, daily digest & scr
       title: "Critical outage",
       body: "must bypass quiet hours",
       severity: "critical",
-      metadata: { eventType: "device.offline" },
+      metadata: { eventType: "run.failed" },
       ts: now,
     });
 

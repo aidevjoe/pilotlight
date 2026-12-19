@@ -149,8 +149,9 @@ describe("@pilot/server run output & artifacts API", () => {
     const listed = (await listRes.json()) as {
       items: Array<{ ruleId: string; titleTemplate?: string; bodyTemplate?: string }>;
     };
-    expect(listed.items[0]?.titleTemplate).toBe("Done: {{run.label}}");
-    expect(listed.items[0]?.bodyTemplate).toBe("Balance is {{output.balance}}");
+    const created = listed.items.find((r) => r.ruleId === "rule-tpl-1");
+    expect(created?.titleTemplate).toBe("Done: {{run.label}}");
+    expect(created?.bodyTemplate).toBe("Balance is {{output.balance}}");
   });
 
   it("cleans up artifact files on POST /api/system/prune-history and keeps response/audit concise", async () => {

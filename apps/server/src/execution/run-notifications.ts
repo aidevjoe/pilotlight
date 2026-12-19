@@ -370,6 +370,7 @@ export function buildQueueFinishedNotification(input: {
   completedCount: number;
   totalSteps: number;
   durationMs: number;
+  summaryText?: string;
   reason?: string;
   scriptId?: string;
   entryId?: string;
@@ -388,11 +389,16 @@ export function buildQueueFinishedNotification(input: {
       duration,
     }),
   ];
-  const outputBrief = formatOutputBrief(input.output);
-  if (outputBrief) {
-    lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
-  } else if (input.reason && input.reason !== "Queue completed") {
-    lines.push(t(loc, "notify.run.summaryLine", { summary: input.reason }));
+  const summary = input.summaryText?.trim();
+  if (summary) {
+    lines.push(t(loc, "notify.run.summaryLine", { summary }));
+  } else {
+    const outputBrief = formatOutputBrief(input.output);
+    if (outputBrief) {
+      lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
+    } else if (input.reason && input.reason !== "Queue completed") {
+      lines.push(t(loc, "notify.run.summaryLine", { summary: input.reason }));
+    }
   }
   lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
@@ -407,6 +413,7 @@ export function buildQueueFinishedNotification(input: {
     metadata: {
       eventType: "run.finished",
       target: buildTargetMetadata(target, loc),
+      ...(summary ? { summary } : {}),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
       ...(input.output ? { output: input.output } : {}),
@@ -415,6 +422,7 @@ export function buildQueueFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        ...(summary ? { summary } : {}),
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
@@ -505,6 +513,7 @@ export function buildPatrolFinishedNotification(input: {
   checkedCount: number;
   claimedCount: number;
   durationMs: number;
+  summaryText?: string;
   scriptId?: string;
   entryId?: string;
   output?: Record<string, unknown>;
@@ -522,9 +531,14 @@ export function buildPatrolFinishedNotification(input: {
       duration,
     }),
   ];
-  const outputBrief = formatOutputBrief(input.output);
-  if (outputBrief) {
-    lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
+  const summary = input.summaryText?.trim();
+  if (summary) {
+    lines.push(t(loc, "notify.run.summaryLine", { summary }));
+  } else {
+    const outputBrief = formatOutputBrief(input.output);
+    if (outputBrief) {
+      lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
+    }
   }
   lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
@@ -539,6 +553,7 @@ export function buildPatrolFinishedNotification(input: {
     metadata: {
       eventType: "run.finished",
       target: buildTargetMetadata(target, loc),
+      ...(summary ? { summary } : {}),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
       ...(input.output ? { output: input.output } : {}),
@@ -547,6 +562,7 @@ export function buildPatrolFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        ...(summary ? { summary } : {}),
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
@@ -642,10 +658,14 @@ export function buildScriptFinishedNotification(input: {
     formatTargetLine(target, loc),
     t(loc, "notify.run.scriptFinishedLine", { displayName: input.displayName, duration }),
   ];
-  const outputBrief = formatOutputBrief(input.output);
-  const detail = [input.summaryText, outputBrief].filter(Boolean).join(" · ");
-  if (detail) {
-    lines.push(t(loc, "notify.run.resultLine", { result: detail }));
+  const summary = input.summaryText?.trim();
+  if (summary) {
+    lines.push(t(loc, "notify.run.resultLine", { result: summary }));
+  } else {
+    const outputBrief = formatOutputBrief(input.output);
+    if (outputBrief) {
+      lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
+    }
   }
   lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
@@ -663,6 +683,7 @@ export function buildScriptFinishedNotification(input: {
     metadata: {
       eventType: "run.finished",
       target: buildTargetMetadata(target, loc),
+      ...(summary ? { summary } : {}),
       scriptId: input.scriptId,
       entryId: input.entryId,
       ...(input.output ? { output: input.output } : {}),
@@ -671,6 +692,7 @@ export function buildScriptFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        ...(summary ? { summary } : {}),
         scriptId: input.scriptId,
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },

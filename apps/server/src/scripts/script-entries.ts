@@ -5,6 +5,7 @@ import type {
   ScriptPlatform,
   ScriptTaskKindOption,
 } from "@pilot/script-sdk";
+import { extractScriptSummary } from "../execution/run-result.js";
 
 export interface ScriptEntryWithState {
   id: string;
@@ -142,8 +143,7 @@ export function extractCooldownOutcome(
   }
 
   const reason =
-    (typeof rec.reason === "string" && rec.reason.trim()) ||
-    (typeof rec.summary === "string" && rec.summary.trim()) ||
+    extractScriptSummary(rec) ||
     (rawStatus === "claimed"
       ? "Completed round; entering cooldown"
       : rawStatus === "blocked"

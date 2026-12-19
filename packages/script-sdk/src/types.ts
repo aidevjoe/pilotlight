@@ -98,10 +98,16 @@ export interface ScriptRunOutcome {
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAt?: number;
   nextRunAfterSec?: number;
-  reason?: string;
+  /**
+   * 面向人类的一句话运行结论（建议 ≤ 80 字）。
+   * 平台统一将其展示在：执行历史列表、运行复盘顶部「运行结论」、定时计划巡检状态说明、以及平台 `run.finished` 推送正文。
+   */
   summary?: string;
+  /** 可选：冷却/受阻/跳过原因说明；当未提供 `summary` 时自动作为展示兜底。 */
+  reason?: string;
+  /** 可选：脚本附加数据（会与 `output` 合并进结构化产出）。 */
   data?: Record<string, unknown>;
-  /** 可选：结构化运行产出（与 `ctx.run.setOutput` 及 `data` 自动合并入库，单次运行上限 64 KB）。 */
+  /** 可选：面向机器与下钻排障的结构化指标（与 `ctx.run.setOutput` 及 `data` 合并入库，上限 64 KB），展示在复盘「运行产出」卡片，供 `{{output.xxx}}` 与 Webhook 使用。 */
   output?: Record<string, unknown>;
   /** 可选：当 `status === "blocked"` 时，建议平台触发的真机恢复脚本提示。 */
   recovery?: ScriptRunRecoveryHint;
@@ -602,6 +608,10 @@ export interface ApprovalAsyncReceipt {
 }
 
 export interface NotifyApi {
+  /**
+   * 发送脚本主动通知（事件类型 `script.notify`，需要 `notify.send` 权限）。
+   * 适合条件触发的业务告警或自定义强提醒；常规运行结论请通过 `return { summary }` 返回，由平台统一展示与编排。
+   */
   send(message: string | NotifyMessage): Promise<void>;
 }
 
@@ -840,8 +850,9 @@ export interface ScriptRunInfo {
   /** 当前运行该脚本的 Pilotlight 主程序版本（SemVer，如 `"0.8.0"`），用于运行期版本探测与渐进降级。 */
   readonly pilotVersion: string;
   /**
-   * 写入或增量合并本次运行的结构化产出（单次运行上限 64 KB，自动脱敏凭据）。
-   * 产出将展示在历史记录卡片，并可在通知模板中通过 `{{output.xxx}}` 引用。
+   * 写入或增量合并本次运行的结构化机器指标（单次运行上限 64 KB，自动脱敏凭据）。
+   * 展示在运行复盘「运行产出」卡片，供通知模板 `{{output.xxx}}`、Webhook 同步响应与日报聚合引用；
+   * 面向人类的一句话结论请通过脚本返回值 `return { summary }` 提供。
    */
   setOutput(data: Record<string, unknown>): void;
   /**

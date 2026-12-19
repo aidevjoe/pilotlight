@@ -41,8 +41,8 @@ function formatTemplateValue(value: unknown): string {
 
 /**
  * 安全的无 eval 通知模板渲染：
- * 支持 `{{output.xxx}}`、`{{run.label}}`、`{{run.status}}`、`{{run.durationMs}}`、
- * `{{account.remark}}`、`{{target.id}}`、`{{title}}`、`{{body}}`、`{{severity}}` 等点路径占位符。
+ * 支持 `{{summary}}`、`{{output.xxx}}`、`{{run.label}}`、`{{run.status}}`、`{{run.summary}}`、
+ * `{{run.durationMs}}`、`{{target.name}}`、`{{target.id}}`、`{{title}}`、`{{body}}`、`{{severity}}` 等点路径占位符。
  */
 export function renderNotificationTemplate(
   template: string,
@@ -57,9 +57,20 @@ export function renderNotificationTemplate(
     meta.target && typeof meta.target === "object" && !Array.isArray(meta.target)
       ? (meta.target as Record<string, unknown>)
       : undefined;
+  const metaRun =
+    meta.run && typeof meta.run === "object" && !Array.isArray(meta.run)
+      ? (meta.run as Record<string, unknown>)
+      : undefined;
+  const summaryText =
+    typeof meta.summary === "string"
+      ? meta.summary
+      : typeof metaRun?.summary === "string"
+        ? metaRun.summary
+        : "";
   const scope: Record<string, unknown> = {
     title: event.title,
     body: event.body,
+    summary: summaryText,
     severity: event.severity,
     runId: event.runId ?? "",
     target: {
@@ -70,7 +81,7 @@ export function renderNotificationTemplate(
     },
     step: meta.step && typeof meta.step === "object" ? meta.step : {},
     output: meta.output && typeof meta.output === "object" ? meta.output : {},
-    run: meta.run && typeof meta.run === "object" ? meta.run : { id: event.runId ?? "" },
+    run: metaRun ?? { id: event.runId ?? "" },
     account: meta.account && typeof meta.account === "object" ? meta.account : {},
     meta,
   };

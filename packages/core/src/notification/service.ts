@@ -53,7 +53,7 @@ const SEVERITY_RANK: Readonly<Record<NotificationSeverity, number>> = {
   critical: 3,
 };
 
-const SCREENSHOT_ELIGIBLE_EVENTS = new Set(["run.failed", "patrol.blocked"]);
+const SCREENSHOT_ELIGIBLE_EVENTS = new Set(["run.failed"]);
 
 function parseHmMinutes(hm: string): number | undefined {
   const m = /^(\d{1,2}):(\d{1,2})$/.exec(hm.trim());
@@ -213,17 +213,13 @@ export class NotificationService implements NotificationServiceContract {
     }
     const rules = this.ruleRepo.list({ enabledOnly: true });
     if (rules.length === 0) {
-      if (eventKind === "run.finished") {
-        return {
-          targets: [],
-          quietDeferred: [],
-          cooldownUpdates: [],
-        };
-      }
       return {
-        targets: allChannels.map((channel) => ({ channel })),
+        targets: [],
         quietDeferred: [],
         cooldownUpdates: [],
+        ...(eventKind === "run.finished"
+          ? {}
+          : { suppressedReason: "No enabled notification rule configured" }),
       };
     }
 
@@ -328,7 +324,9 @@ export class NotificationService implements NotificationServiceContract {
         targets: [],
         quietDeferred: [],
         cooldownUpdates: [],
-        suppressedReason: "No enabled notification rule matched",
+        ...(eventKind === "run.finished"
+          ? {}
+          : { suppressedReason: "No enabled notification rule matched" }),
       };
     }
     if (targets.length === 0) {

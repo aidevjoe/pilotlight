@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { type AppConfig, normalizeAppLocale, type PlatformAdapter } from "@pilot/contracts";
-import { AiService, NotificationService, TypedEventBus } from "@pilot/core";
+import {
+  type AppConfig,
+  type AppLocale,
+  DEFAULT_ALERT_EVENTS,
+  DEFAULT_HEADLESS_ALERT_EVENTS,
+  DEFAULT_NOTIFICATION_RULE_ID,
+  normalizeAppLocale,
+  type PlatformAdapter,
+} from "@pilot/contracts";
+import { AiService, createMessageCatalog, NotificationService, TypedEventBus } from "@pilot/core";
 import { MarketClient } from "@pilot/script-market";
 import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
@@ -56,6 +64,44 @@ export type PilotRuntimeMode = "full" | "headless";
 
 export function resolveRuntimeMode(raw?: string): PilotRuntimeMode {
   return raw?.trim().toLowerCase() === "headless" ? "headless" : "full";
+}
+
+const DEFAULT_RULES_SEEDED_NS = "system";
+const DEFAULT_RULES_SEEDED_KEY = "notification_rules.seeded";
+
+const tContext = createMessageCatalog({
+  "en-US": {
+    "notify.defaultRuleName": "Default Notifications",
+  },
+  "zh-CN": {
+    "notify.defaultRuleName": "默认通知",
+  },
+});
+
+function ensureDefaultNotificationRule(
+  ruleRepo: NotificationRuleRepository,
+  kvRepo: KvRepository,
+  mode: PilotRuntimeMode,
+  locale: AppLocale,
+): void {
+  if (kvRepo.get<boolean>(DEFAULT_RULES_SEEDED_NS, DEFAULT_RULES_SEEDED_KEY)) {
+    return;
+  }
+  if (ruleRepo.list().length === 0) {
+    const events =
+      mode === "headless" ? [...DEFAULT_HEADLESS_ALERT_EVENTS] : [...DEFAULT_ALERT_EVENTS];
+    ruleRepo.upsert({
+      ruleId: DEFAULT_NOTIFICATION_RULE_ID,
+      name: tContext(locale, "notify.defaultRuleName"),
+      enabled: true,
+      events,
+      minSeverity: "info",
+      targetIds: [],
+      channelIds: [],
+      cooldownSeconds: 60,
+    });
+  }
+  kvRepo.set(DEFAULT_RULES_SEEDED_NS, DEFAULT_RULES_SEEDED_KEY, true);
 }
 
 export interface ControlPlaneContext {
@@ -145,6 +191,12 @@ export function createControlPlaneContext(options: {
   const cookieSyncRepo = new CookieSyncRepository(db);
   const notificationRepo = new NotificationRepository(db);
   const notificationRuleRepo = new NotificationRuleRepository(db);
+  ensureDefaultNotificationRule(
+    notificationRuleRepo,
+    kvRepo,
+    mode,
+    normalizeAppLocale(configRepo.getConfig().console?.locale),
+  );
   const webPushRepo = new WebPushRepository(db);
   const approvalRepo = new ApprovalRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);

@@ -20,7 +20,9 @@ import {
   MAX_SSH_TIMEOUT_MS,
   MIN_SSH_TIMEOUT_MS,
   makeAiModelEntryId,
+  NOTIFICATION_EVENT_TYPES,
   type NotificationChannelConfig,
+  type NotificationEventType,
   normalizeCookieSyncPollInterval,
   normalizeCookieSyncRules,
   normalizeWebhookParamMapping,
@@ -773,6 +775,7 @@ export async function importConfigBackup(
 
   // 6. notificationRules
   const existingRuleIds = new Set(ctx.notificationRuleRepo.list().map((r) => r.ruleId));
+  const validNotificationEvents = new Set<string>(NOTIFICATION_EVENT_TYPES);
   const plannedRules: Array<Omit<NotificationRuleRecord, "updatedAt">> = [];
   const rawRules = Array.isArray(data.notificationRules) ? data.notificationRules : [];
   for (const item of rawRules) {
@@ -792,12 +795,24 @@ export async function importConfigBackup(
     } else {
       counts.notificationRules.created += 1;
     }
+    const validMinSeverity =
+      item.minSeverity === "info" ||
+      item.minSeverity === "warn" ||
+      item.minSeverity === "error" ||
+      item.minSeverity === "critical"
+        ? item.minSeverity
+        : "info";
     plannedRules.push({
       ruleId,
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ruleId,
       enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-      events: Array.isArray(item.events) ? item.events : [],
-      minSeverity: (item.minSeverity as NotificationRuleRecord["minSeverity"]) ?? "warn",
+      events: Array.isArray(item.events)
+        ? item.events
+            .filter((e): e is string => typeof e === "string")
+            .map((e) => e.trim())
+            .filter((e): e is NotificationEventType => validNotificationEvents.has(e))
+        : [],
+      minSeverity: validMinSeverity,
       targetIds: Array.isArray(item.targetIds)
         ? item.targetIds.filter((id): id is string => typeof id === "string")
         : [],
