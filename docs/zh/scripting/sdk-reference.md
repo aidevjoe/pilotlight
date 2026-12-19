@@ -281,10 +281,10 @@ interface ScriptRunOutcome {
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAfterSec?: number;              // 相对冷却秒数（推荐，冷却巡检模式自动安排下次唤醒）
   nextRunAt?: number;                    // 或绝对 Unix 毫秒时间戳
-  reason?: string;                       // 原因说明（如验证码阻断、冷却未到）
-  summary?: string;                      // 展示在执行历史卡片上的一句话摘要
+  summary?: string;                      // 给人看的一句话结论（全平台 4 处展示的唯一真源）
+  reason?: string;                       // 未填写 summary 时的简短兜底说明（如等待/受阻原因）
   data?: Record<string, unknown>;        // 可选结构化数据
-  output?: Record<string, unknown>;      // 与 ctx.run.setOutput 自动合并的结构化产出（上限 64 KB）
+  output?: Record<string, unknown>;      // 给机器/模板用的结构化指标，与 ctx.run.setOutput 自动合并（上限 64 KB）
   recovery?: {                           // 仅 status === "blocked" 时生效：跨模态真机恢复提示
     scriptId?: string;
     entryId?: string;
@@ -302,6 +302,16 @@ interface ScriptRunOutcome {
 | `"waiting"` | 前置条件未就绪，等待下个冷却窗口或异步审批结果 |
 | `"blocked"` | 需人工介入（验证码、凭据失效等），可配合 `recovery` 或 `ctx.notify.send` |
 | `"skipped"` | 不满足执行条件或被用户取消 |
+
+### 结果三出口约定（各字段展示去向）
+
+为保证消息推送、定时计划、运行记录与运行复盘 4 处展示一致且不重复，Pilotlight 将脚本输出明确划分为三个出口：
+
+| 出口 | 定位 | 展示去向 |
+| --- | --- | --- |
+| `return { summary }`（缺省回退 `reason`） | **给人看的一句话结论** | **1.** 推送通知（`run.finished` 正文及模板 `{{summary}}`） · **2.** 定时计划「自动冷却」状态说明 · **3.** 运行记录表格/卡片摘要 · **4.** 运行复盘抽屉顶部「运行结论」与步骤表 |
+| `ctx.run.setOutput(data)` / `return { output }` | **给机器/统计用的结构化指标** | 运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传、通知模板 `{{output.key}}`（仅当未返回 `summary` 时作为历史行兜底） |
+| `ctx.notify.send(...)` | **实时业务告警**（`script.notify`） | 仅在运行中触发业务事件时主动推送（如降价、余量不足、凭据失效）；常规运行完成请直接返回 `summary`，不要用 `ctx.notify.send` 重复汇报完成结果 |
 
 ## 6. 运行元数据、生命周期与演练（`ctx.run` / `ctx.sleep` / `ctx.signal`） {#lifecycle}
 
@@ -377,7 +387,7 @@ ctx.notify.send(
 ): Promise<void>
 ```
 
-按控制台配置的通知渠道与免打扰规则路由；`actionUrl` 可选指定站内路径（`/#/...`、`#/...`）或外部 `http(s)://...`（长度 ≤ 2048，省略时默认跳转本次运行详情页）。
+发送实时业务告警（事件类型 `script.notify`），适用于降价提醒、凭据失效、余额告警等业务事件；常规完成汇报请直接 `return { summary }`，交由平台统一展示与推送。平台首次初始化预置的「默认通知」规则已包含 `script.notify`，可按需在控制台消息推送页自由调整或拆分渠道。`actionUrl` 可选指定站内路径（`/#/...`、`#/...`）或外部 `http(s)://...`（长度 ≤ 2048，省略时默认跳转本次运行详情页）。
 
 ### `ctx.interact.waitForApproval(request)` 与 `requestApproval(request)`
 

@@ -36,7 +36,7 @@
 - **HAR / cURL 一键导入与 TLS / HTTP2 指纹模拟**：将浏览器抓包的 cURL 或 `.har` 直接生成可运行无设备脚本，`ctx.http` 内置 `chrome` / `firefox` / `okhttp` / `ios18` 级 JA3/JA4 与 HTTP/2 指纹模拟。
 - **多账号凭据管理与 CookieCloud 同步**：声明 `envAllowlist` 白名单并通过 `ctx.env.list` 遍历启用凭据，内置自动脱敏与状态追踪；支持推拉双模式 CookieCloud 同步与无设备到真机跨模态自愈。
 - **L2 隔离沙箱与能力门禁**：`esbuild` 打包 + Node 24 `--permission` 独立子进程受限运行，内置最小权限白名单、SSRF 防护、密钥脱敏与只追加审计日志。
-- **灵活调度、双向 Webhook 与零外部数据库**：随机时间窗口、固定间隔、Cron、冷却巡检、同步回传 Webhook、多渠道通知、Android 端侧离线 PP-OCRv6 tiny 识图、内置 `node:sqlite`（WAL 模式）以及存储占用与异常定时计划自检、一键清理空间。
+- **灵活调度、双向 Webhook 与零外部数据库**：随机时间窗口、固定间隔、Cron、冷却巡检、同步回传 Webhook、多渠道通知、Android 端侧离线 PP-OCRv6 tiny 识图、内置 `node:sqlite`（WAL 模式）以及存储占用统计与一键清理空间。
 
 ## 快速开始
 

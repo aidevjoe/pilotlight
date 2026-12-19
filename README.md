@@ -36,7 +36,7 @@ Read the full bilingual documentation on **[GitHub Pages](https://aidevjoe.githu
 - **HAR / cURL Script Importer & TLS / HTTP2 Impersonation**: Turn browser DevTools cURL or `.har` captures into runnable `defineHeadlessScript` drafts in one click, and emulate real `chrome` / `firefox` / `okhttp` / `ios18` JA3/JA4 & HTTP/2 fingerprints via `ctx.http`.
 - **Multi-Account Credentials & CookieCloud Sync**: Declare `envAllowlist` and iterate enabled credentials via `ctx.env.list` with automatic secret redaction and status tracking; auto-sync cookies via Push/Pull CookieCloud and cross-modal device self-healing.
 - **L2 Isolation Sandbox & Capability Gateway**: Bundles TypeScript with `esbuild` and executes inside Node 24 `--permission` subprocesses with least-privilege permissions, SSRF guards, secret redaction, and append-only audit logs.
-- **Flexible Scheduling, Webhooks & Zero External DB**: Randomized time windows, intervals, Cron, cooldown patrols, bidirectional webhooks with sync return, multi-channel notifications, offline Android PP-OCRv6 tiny OCR, built-in `node:sqlite` (WAL), and storage/schedule health diagnostics with one-click space cleanup.
+- **Flexible Scheduling, Webhooks & Zero External DB**: Randomized time windows, intervals, Cron, cooldown patrols, bidirectional webhooks with sync return, multi-channel notifications, offline Android PP-OCRv6 tiny OCR, built-in `node:sqlite` (WAL), and storage usage inspection with one-click space cleanup.
 
 ## Quick Start
 

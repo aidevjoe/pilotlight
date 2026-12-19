@@ -279,10 +279,10 @@ interface ScriptRunOutcome {
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAfterSec?: number;              // Relative cooldown in seconds (recommended for cooldown patrol)
   nextRunAt?: number;                    // Or absolute Unix timestamp in ms
-  reason?: string;                       // Short reason (e.g. CAPTCHA wall, cooldown not ready)
-  summary?: string;                      // One-line summary shown in History cards
+  summary?: string;                      // Primary human-readable conclusion shown across all 4 surfaces
+  reason?: string;                       // Fallback short note when `summary` is omitted (e.g. why waiting/blocked)
   data?: Record<string, unknown>;        // Optional structured payload
-  output?: Record<string, unknown>;      // Merged with ctx.run.setOutput (64 KB cap)
+  output?: Record<string, unknown>;      // Machine-readable metrics merged with ctx.run.setOutput (64 KB cap)
   recovery?: {                           // Only when status === "blocked": cross-modal recovery hint
     scriptId?: string;
     entryId?: string;
@@ -300,6 +300,16 @@ interface ScriptRunOutcome {
 | `"waiting"` | Preconditions not ready yet or awaiting async approval |
 | `"blocked"` | Needs human intervention (CAPTCHA, expired login); optionally pair with `recovery` or `ctx.notify.send` |
 | `"skipped"` | Preconditions not met or run cancelled |
+
+### Three-Exit Result Contract (Where Each Field Appears)
+
+To keep every surface consistent without duplicating messages, Pilotlight separates script output into three distinct exits:
+
+| Exit | Purpose | Where It Appears |
+| --- | --- | --- |
+| `return { summary }` (falls back to `reason`) | **Human-readable conclusion** (1 concise line) | **1.** Push Notification (`run.finished` body & `{{summary}}`) · **2.** Schedules → Auto-Cooldown Status Note · **3.** Run History row subtitle · **4.** Top of Run Review drawer & Steps tab |
+| `ctx.run.setOutput(data)` / `return { output }` | **Machine-readable metrics** (numbers, booleans, structured KV) | Run Review → Run Output panel, Daily Digest aggregation, Webhook sync response, notification template `{{output.key}}` (and History fallback only when `summary` is omitted) |
+| `ctx.notify.send(...)` | **Real-time business alert** (`script.notify`) | Immediate push for business events (e.g. price drop, quota low, login expired). Avoid calling it just to repeat routine completion summaries — return `summary` instead. |
 
 ## 6. Run Metadata, Lifecycle & Dry-Run (`ctx.run` / `ctx.sleep` / `ctx.signal`) {#lifecycle}
 
@@ -375,7 +385,7 @@ ctx.notify.send(
 ): Promise<void>
 ```
 
-Routes through configured notification channels and quiet-hour rules. Optional `actionUrl` sets the click-through target (`/#/...`, `#/...`, or `https?://...` up to 2048 chars; defaults to the current run detail page).
+Sends an immediate business alert (`script.notify`) through configured notification channels. Use it for actionable mid-run or threshold alerts (e.g. price drop, expired cookie, low balance); for routine run completion summaries, prefer returning `{ summary }` so the conclusion renders consistently across all surfaces. `script.notify` is included in the platform's pre-configured “Default Notifications” rule and can be customized or routed to dedicated channels in Settings → Notifications. Optional `actionUrl` sets the click-through target (`/#/...`, `#/...`, or `https?://...` up to 2048 chars; defaults to the current run detail page).
 
 ### `ctx.interact.waitForApproval(request)` & `requestApproval(request)`
 

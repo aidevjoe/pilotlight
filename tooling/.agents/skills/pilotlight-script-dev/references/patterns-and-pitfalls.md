@@ -73,3 +73,8 @@ await ctx.device.click(btn.center.x, btn.center.y);
 1. **优先使用 `defineHeadlessScript` 且不要触碰设备 API**：`platforms: ["headless"]` 脚本推荐通过 `defineHeadlessScript` 定义（编译期即剔除 `ctx.device`、`ctx.screen`、`ctx.waitForHuman`）；在无设备模式下运行若调用设备/读屏 API 会直接抛出 `UNSUPPORTED_IN_HEADLESS`。若同一脚本同时兼容真机与无设备，可使用 `defineScript` 并通过 `ctx.run.targetKind === "headless"` 分支处理。
 2. **凭据白名单、多账号遍历与受控写回**：凡申请 `env.read` / `env.status` / `env.write` 的脚本，**必须**在 `manifest.json` 中声明 `envAllowlist` 白名单（否则安装校验直接失败，运行期访问白名单外变量会被拒绝）。多账号任务在脚本内通过 `const entries = await ctx.env.list("MY_TOKEN")` 自行遍历各账号并按 `entry.id` 隔离状态，遇到失效时调用 `await ctx.env.markStatus(entry.id, "expired", reason)`；需要刷新凭据时可在 `status: "blocked"` 中返回 `recovery` 触发实体设备登录刷新脚本，并在恢复脚本中声明 `env.write` 通过 `await ctx.env.set("MY_TOKEN", freshValue, { id })` 将新凭据受控写回并重置为 `active`。
 3. **本地模拟提前校验**：运行 `npm run dev:run -- scripts/<dir> --headless --env '{"API_TOKEN":"demo"}'` 会在本地同步拦截 `ctx.device` / `ctx.screen` 误用，并用真实 Node `crypto` 执行 `ctx.crypto.*`。
+
+## 8. 脚本结果三出口分工（避免通知重复与四处展示分裂）
+- **给人看的一句话结论 → `return { summary }`**（缺省回退 `reason`）：平台会将其作为唯一真源，统一展示在 **消息推送（`run.finished` 正文及 `{{summary}}`）、定时计划冷却状态说明、运行记录摘要、运行复盘顶部「运行结论」**。
+- **给机器/统计用的结构化指标 → `ctx.run.setOutput(kv)` / `return { output }`**: 用于运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传与通知模板变量 `{{output.key}}`；不要在里面塞长段人类提示文案。
+- **实时业务告警 → `ctx.notify.send(...)`**：仅在命中业务事件（如降价、余量告急、凭据失效）时主动发送 `script.notify`；**不要在普通脚本结尾调用 `ctx.notify.send()` 重复汇报“运行完成”**，常规汇报交给 `return { summary }` 即可。
