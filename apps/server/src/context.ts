@@ -207,9 +207,23 @@ export function createControlPlaneContext(options: {
   const aiService = new AiService({
     repo: aiProviderRepo,
     onInvoke: (ev) => {
+      const scriptId = ev.scriptId?.trim() || undefined;
+      const isSnippetEval = scriptId === "__eval_snippet";
+      const isDraftEval = scriptId === "__eval_draft";
+      const scriptName =
+        scriptId && !isSnippetEval && !isDraftEval
+          ? scriptRepo.getById(scriptId)?.name?.trim()
+          : undefined;
       auditRepo.append({
         actorType: "system",
-        actorLabel: ev.scriptId ? `Script · ${ev.scriptId}` : "AI Service",
+        ...(scriptId ? { actorId: scriptId } : {}),
+        actorLabel: isSnippetEval
+          ? "Snippet Eval"
+          : isDraftEval
+            ? "Draft Script"
+            : scriptId
+              ? `Script · ${scriptName || scriptId}`
+              : "AI Service",
         category: "ai",
         action: `ai.${ev.method}`,
         resourceType: "ai_provider",

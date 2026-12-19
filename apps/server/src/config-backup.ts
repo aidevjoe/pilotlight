@@ -739,9 +739,24 @@ export async function importConfigBackup(
   }
 
   // 5. notificationChannels
-  const existingChannelIds = new Set(ctx.notificationRepo.listChannels().map((ch) => ch.channelId));
-  const plannedChannels: Array<Omit<NotificationChannelConfig, "updatedAt">> = [];
+  const existingChannels = ctx.notificationRepo.listChannels();
+  const existingChannelIds = new Set(existingChannels.map((ch) => ch.channelId));
   const rawChannels = Array.isArray(data.notificationChannels) ? data.notificationChannels : [];
+  const existingWebPushChannelId = existingChannels.find((ch) => ch.type === "web_push")?.channelId;
+  const webPushReplacedByOtherType =
+    strategy !== "skip-existing" &&
+    existingWebPushChannelId !== undefined &&
+    rawChannels.some(
+      (item) =>
+        isPlainObject(item) &&
+        typeof item.channelId === "string" &&
+        item.channelId.trim() === existingWebPushChannelId &&
+        typeof item.type === "string" &&
+        item.type.trim() !== "" &&
+        item.type.trim() !== "web_push",
+    );
+  let activeWebPushChannelId = webPushReplacedByOtherType ? undefined : existingWebPushChannelId;
+  const plannedChannels: Array<Omit<NotificationChannelConfig, "updatedAt">> = [];
   for (const item of rawChannels) {
     if (
       !isPlainObject(item) ||
@@ -754,10 +769,25 @@ export async function importConfigBackup(
       continue;
     }
     const channelId = item.channelId.trim();
+    const channelType = item.type.trim() as NotificationChannelConfig["type"];
     const exists = existingChannelIds.has(channelId);
     if (exists && strategy === "skip-existing") {
       counts.notificationChannels.skipped += 1;
       continue;
+    }
+    if (
+      channelType === "web_push" &&
+      activeWebPushChannelId &&
+      activeWebPushChannelId !== channelId
+    ) {
+      warnings.push(
+        `Skipped duplicate PWA Web Push channel '${channelId}' (already have '${activeWebPushChannelId}')`,
+      );
+      counts.notificationChannels.skipped += 1;
+      continue;
+    }
+    if (channelType === "web_push") {
+      activeWebPushChannelId = channelId;
     }
     if (exists) {
       counts.notificationChannels.updated += 1;
@@ -766,7 +796,7 @@ export async function importConfigBackup(
     }
     plannedChannels.push({
       channelId,
-      type: item.type as NotificationChannelConfig["type"],
+      type: channelType,
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : channelId,
       enabled: typeof item.enabled === "boolean" ? item.enabled : true,
       config: isPlainObject(item.config) ? item.config : {},

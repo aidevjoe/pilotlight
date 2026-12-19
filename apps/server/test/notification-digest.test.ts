@@ -267,4 +267,66 @@ describe("@pilot/server notification digest routes & failure screenshot wiring",
     expect(captured[1]?.attachments?.[0]?.mimeType).toBe("image/jpeg");
     expect(Buffer.from(captured[1]?.attachments?.[0]?.bytes ?? [])).toEqual(SAMPLE_JPG);
   });
+
+  it("enforces a single web_push channel across create and type update", async () => {
+    const ctx = setupContext();
+
+    // First web_push channel succeeds
+    const first = createMockReqRes("POST", "/api/notifications/channels", {
+      channelId: "ch-web-push",
+      type: "web_push",
+      name: "PWA Push",
+      enabled: true,
+      config: {},
+    });
+    expect(await routeNotificationRequests(first.req, first.res, ctx, "POST", first.url)).toBe(
+      true,
+    );
+    expect(first.getResult().statusCode).toBe(200);
+
+    // Updating the same web_push channel succeeds
+    const updateSame = createMockReqRes("POST", "/api/notifications/channels", {
+      channelId: "ch-web-push",
+      type: "web_push",
+      name: "PWA Push Renamed",
+      enabled: false,
+      config: {},
+    });
+    expect(
+      await routeNotificationRequests(updateSame.req, updateSame.res, ctx, "POST", updateSame.url),
+    ).toBe(true);
+    expect(updateSame.getResult().statusCode).toBe(200);
+
+    // Creating a second web_push channel is rejected
+    const second = createMockReqRes("POST", "/api/notifications/channels", {
+      channelId: "ch-web-push-2",
+      type: "web_push",
+      name: "Duplicate PWA",
+      enabled: true,
+      config: {},
+    });
+    await expect(
+      routeNotificationRequests(second.req, second.res, ctx, "POST", second.url),
+    ).rejects.toThrow(/Only one PWA Web Push/i);
+
+    // Switching another existing channel to web_push is also rejected
+    const bark = createMockReqRes("POST", "/api/notifications/channels", {
+      channelId: "ch-bark-1",
+      type: "bark",
+      name: "Bark",
+      enabled: true,
+      config: { deviceKey: "demo-key" },
+    });
+    expect(await routeNotificationRequests(bark.req, bark.res, ctx, "POST", bark.url)).toBe(true);
+    const switchType = createMockReqRes("POST", "/api/notifications/channels", {
+      channelId: "ch-bark-1",
+      type: "web_push",
+      name: "Bark to PWA",
+      enabled: true,
+      config: {},
+    });
+    await expect(
+      routeNotificationRequests(switchType.req, switchType.res, ctx, "POST", switchType.url),
+    ).rejects.toThrow(/Only one PWA Web Push/i);
+  });
 });

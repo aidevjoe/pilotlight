@@ -350,7 +350,10 @@ export async function routeScheduleRequests(
     const items = targetId
       ? ctx.patrolRepo.listByTarget(targetId)
       : ctx.patrolRepo.listAll(targetKind);
-    sendJson(res, 200, { items });
+    sendJson(res, 200, {
+      items,
+      patrolEnabled: ctx.configRepo.getConfig().patrol.enabled,
+    });
     return true;
   }
 

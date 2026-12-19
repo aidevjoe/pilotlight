@@ -112,8 +112,16 @@ const notificationRouter = new Router()
     if (typeof type !== "string" || !type.trim()) {
       throw new ValidationError("Notification channel is missing required field: type");
     }
+    const normalizedType = type.trim() as NotificationChannelConfig["type"];
     const channelId = assertStringField(body.channelId, "channelId", 128);
-    const prev = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
+    const existingChannels = ctx.notificationRepo.listChannels();
+    const prev = existingChannels.find((c) => c.channelId === channelId);
+    if (
+      normalizedType === "web_push" &&
+      existingChannels.some((c) => c.type === "web_push" && c.channelId !== channelId)
+    ) {
+      throw new ValidationError("Only one PWA Web Push notification channel is allowed");
+    }
     const incomingConfig = assertOptionalPlainObject(body.config, "config") ?? {};
     const mergedConfig = mergePreservedSecrets(incomingConfig, prev?.config);
     for (const urlField of [
@@ -133,7 +141,7 @@ const notificationRouter = new Router()
     }
     const saved = ctx.notificationRepo.upsertChannel({
       channelId,
-      type: type.trim() as NotificationChannelConfig["type"],
+      type: normalizedType,
       name: assertStringField(body.name, "name", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
       config: mergedConfig,
