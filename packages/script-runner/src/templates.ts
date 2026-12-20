@@ -17,7 +17,7 @@ const HELLO_DEVICE_MANIFEST: ScriptManifest = {
   triggerMode: "standard",
   author: "Pilotlight",
   description:
-    "No specific app or OCR service required. Reads device resolution, foreground app, and UI tree text/coordinates — ideal for first-time setup and diagnostics.",
+    "Reads device resolution, foreground app, and UI tree text with coordinates — no specific app or OCR service required, ideal for first-time diagnostics.",
   timeoutMs: 15_000,
 };
 
@@ -106,7 +106,7 @@ const OCR_FIND_AND_TAP_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "Optionally launches a target app, dismisses common splash/dialog popups, waits for a target button via OCR and taps it; safely skips if not found.",
+    "Optionally launches a target app, dismisses common splash or dialog popups, waits for a target button via OCR, and taps it — safely skipping if not found.",
   timeoutMs: 30_000,
 };
 
@@ -241,7 +241,7 @@ const FEED_BROWSE_LOOP_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "Works on any scrollable screen: demonstrates randomized swipe distances, human-like pauses, abort-signal checks, and mid-loop popup dismissal.",
+    "Works on any scrollable screen with randomized swipe distances, human-like pauses, abort-signal checks, and automatic mid-loop popup dismissal.",
   timeoutMs: 120_000,
 };
 
@@ -326,92 +326,312 @@ export default defineScript<Params>({
 });
 `;
 
-const SCHEDULED_NOTIFY_CHECK_MANIFEST: ScriptManifest = {
-  id: "scheduled-notify-check",
-  name: "Scheduled Patrol & Deduplicated Alerts",
+const DEVICE_VISION_PATROL_MANIFEST: ScriptManifest = {
+  id: "device-vision-patrol",
+  name: "Vision Fallback & Screenshot Patrol",
   version: "1.0.0",
   entry: "index.ts",
-  permissions: ["device.read", "ocr.read", "kv.rw", "notify.send"],
+  permissions: ["device.read", "ocr.read", "ai.invoke", "device.input"],
   platforms: ["android", "ios"],
-  triggerMode: "cooldown",
+  triggerMode: "standard",
   params: {
     type: "object",
     properties: {
-      keyword: {
+      targetText: {
         type: "string",
-        title: "Trigger Keyword",
-        placeholder: "e.g. Reward",
-        default: "Reward",
+        title: "OCR / UI Text to Match",
+        placeholder: "e.g. Confirm",
+        default: "Confirm",
       },
-      cooldownSec: {
-        type: "integer",
-        title: "Next Patrol Interval (sec)",
-        default: 900,
-        minimum: 60,
-        maximum: 86400,
+      targetDesc: {
+        type: "string",
+        title: "Vision Fallback Target Description",
+        placeholder: "e.g. primary confirm button at the bottom",
+        default: "primary confirm button at the bottom",
       },
-      notifyCooldownSec: {
-        type: "integer",
-        title: "Alert Deduplication Window (sec)",
-        default: 3600,
-        minimum: 0,
-        maximum: 86400,
+      saveScreenshot: {
+        type: "boolean",
+        title: "Save Screenshot Artifact",
+        default: true,
+      },
+      dryRun: {
+        type: "boolean",
+        title: "Dry Run (locate only, do not tap)",
+        default: true,
       },
     },
-    required: ["keyword"],
+    required: ["targetText"],
   },
   author: "Pilotlight",
   description:
-    "Scans the current screen for keywords, tracks run counts in isolated KV storage with time-window alert deduplication, and returns waiting cooldown on miss.",
-  timeoutMs: 15_000,
+    "Tries fast UI tree and OCR matching first, falls back to vision AI localization when configured, saves a screenshot artifact, and defaults to dry run for safe verification.",
+  timeoutMs: 45_000,
 };
 
-const SCHEDULED_NOTIFY_CHECK_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+const DEVICE_VISION_PATROL_ENTRY = `import { defineScript } from "@pilot/script-sdk";
 
 interface Params extends Record<string, unknown> {
-  keyword: string;
-  cooldownSec?: number;
-  notifyCooldownSec?: number;
+  targetText: string;
+  targetDesc?: string;
+  saveScreenshot?: boolean;
+  dryRun?: boolean;
 }
 
 export default defineScript<Params>({
   async run(ctx) {
-    const prevRuns = (await ctx.store.get<number>("runCount")) ?? 0;
-    const nextRuns = prevRuns + 1;
-    await ctx.store.set("runCount", nextRuns);
+    const isDryRun = ctx.run.dryRun || Boolean(ctx.params.dryRun);
+    const currentApp = await ctx.device.currentApp();
 
-    const matches = await ctx.screen.findAll({ textContains: ctx.params.keyword });
-    const now = Date.now();
-    const lastNotifiedAt = (await ctx.store.get<number>("lastNotifiedAt")) ?? 0;
-    const notifyCooldownMs = Math.max(0, (ctx.params.notifyCooldownSec ?? 3600) * 1000);
-    let notified = false;
-
-    if (matches.length > 0) {
-      if (now - lastNotifiedAt >= notifyCooldownMs) {
-        ctx.log.decide(
-          \`Matched keyword "\${ctx.params.keyword}" (\${matches.length} hits)\`,
-          "Outside alert dedupe window; sending notification",
-        );
-        await ctx.notify.send({
-          title: "Patrol Keyword Matched",
-          body: \`Patrol #\${nextRuns} matched "\${ctx.params.keyword}" (\${matches.length} hits)\`,
-          level: "info",
-        });
-        await ctx.store.set("lastNotifiedAt", now);
-        notified = true;
-      } else {
-        ctx.log.info(\`Matched "\${ctx.params.keyword}", but still within dedupe window; skipping duplicate alert\`);
-      }
-    } else {
-      ctx.log.info(\`Patrol #\${nextRuns} did not match "\${ctx.params.keyword}"; waiting for next cooldown\`);
+    let screenshot: Uint8Array | undefined;
+    let artifactId: string | undefined;
+    if (ctx.params.saveScreenshot !== false) {
+      screenshot = await ctx.device.screenshot();
+      const saved = await ctx.run.saveArtifact("patrol-screen.png", screenshot, "image/png");
+      artifactId = saved.artifactId;
     }
 
-    const nextRunAfterSec = ctx.params.cooldownSec ?? 900;
+    // 1. Fast path: UI tree / OCR match
+    const matchedNode = await ctx.screen.find(
+      { textContains: ctx.params.targetText },
+      { source: "auto" },
+    );
+
+    let method: "screen" | "ai.locate" | "none" = "none";
+    let point: { x: number; y: number } | undefined;
+    let confidence: number | undefined;
+
+    if (matchedNode) {
+      method = "screen";
+      point = matchedNode.center;
+      confidence = matchedNode.score;
+      ctx.log.decide(
+        \`Matched "\${matchedNode.text}" via \${matchedNode.source}\`,
+        "Fast screen search succeeded without invoking AI",
+        { center: point, currentApp },
+      );
+    } else {
+      // 2. Fallback path: platform vision model (gracefully skipped if unconfigured)
+      const aiCaps = await ctx.ai.capabilities();
+      const targetDesc = ctx.params.targetDesc?.trim() || ctx.params.targetText;
+      if (aiCaps.vision && aiCaps.remainingCalls > 0) {
+        const located = await ctx.ai.locate(targetDesc, {
+          minConfidence: 0.6,
+          image: screenshot,
+        });
+        if (located.found && located.x !== undefined && located.y !== undefined) {
+          method = "ai.locate";
+          point = { x: located.x, y: located.y };
+          confidence = located.confidence;
+          ctx.log.decide(
+            \`Located "\${targetDesc}" via vision model\`,
+            \`Provider \${located.providerName} (\${located.model})\`,
+            { point, confidence: located.confidence },
+          );
+        } else {
+          ctx.log.warn("Vision fallback did not find target with sufficient confidence", {
+            targetDesc,
+            confidence: located.confidence,
+            reason: located.reason,
+          });
+        }
+      } else {
+        ctx.log.info(
+          "Target not found via UI/OCR and no vision AI provider is configured; skipping fallback",
+          { targetText: ctx.params.targetText },
+        );
+      }
+    }
+
+    ctx.run.setOutput({
+      currentApp,
+      method,
+      found: Boolean(point),
+      point,
+      confidence,
+      artifactId,
+      dryRun: isDryRun,
+    });
+
+    if (!point) {
+      return {
+        status: "skipped",
+        reason: \`Target "\${ctx.params.targetText}" not found on current screen\`,
+        data: { currentApp, method, artifactId },
+      };
+    }
+
+    ctx.log.act(
+      isDryRun ? \`[Dry Run] Would tap (\${point.x}, \${point.y})\` : \`Tapping (\${point.x}, \${point.y})\`,
+      \`Located via \${method}\`,
+      { point, method },
+    );
+    if (!isDryRun) {
+      await ctx.device.click(point.x, point.y);
+    }
+
     return {
-      status: matches.length > 0 ? "claimed" : "waiting",
-      nextRunAfterSec,
-      summary: \`Patrol #\${nextRuns} · \${matches.length} hits\${notified ? " · notified" : ""}\`,
-      data: { runCount: nextRuns, matchedCount: matches.length, notified },
+      status: "done",
+      summary: isDryRun
+        ? \`Dry run located target via \${method}\`
+        : \`Tapped target via \${method}\`,
+      data: { currentApp, method, point, confidence, artifactId, dryRun: isDryRun },
+    };
+  },
+});
+`;
+
+const DEVICE_FORM_HUMAN_HANDOFF_MANIFEST: ScriptManifest = {
+  id: "device-form-human-handoff",
+  name: "Form Input & Human Handoff",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["device.read", "ocr.read", "device.input", "notify.send"],
+  platforms: ["android", "ios"],
+  triggerMode: "standard",
+  params: {
+    type: "object",
+    properties: {
+      fieldText: {
+        type: "string",
+        title: "Input Field Hint Text",
+        placeholder: "e.g. Search",
+        default: "Search",
+      },
+      inputValue: {
+        type: "string",
+        title: "Text to Enter",
+        placeholder: "e.g. pilotlight",
+        default: "pilotlight",
+      },
+      successText: {
+        type: "string",
+        title: "Expected Result Keyword",
+        placeholder: "e.g. Results",
+        default: "Results",
+      },
+      challengeText: {
+        type: "string",
+        title: "Challenge / Captcha Keyword (triggers waitForHuman)",
+        placeholder: "e.g. Verify",
+        default: "Verify",
+      },
+      waitTimeoutMs: {
+        type: "integer",
+        title: "Branch Wait Timeout (ms)",
+        default: 5000,
+        minimum: 200,
+        maximum: 30000,
+      },
+      dryRun: {
+        type: "boolean",
+        title: "Dry Run (detect only, do not type or tap)",
+        default: true,
+      },
+    },
+    required: ["fieldText", "inputValue"],
+  },
+  author: "Pilotlight",
+  description:
+    "Locates an input field, enters text and submits with pressKey, waits across multiple outcome branches via screen.waitAny, and pauses for live user takeover via waitForHuman if a verification challenge appears.",
+  timeoutMs: 90_000,
+};
+
+const DEVICE_FORM_HUMAN_HANDOFF_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+
+interface Params extends Record<string, unknown> {
+  fieldText: string;
+  inputValue: string;
+  successText?: string;
+  challengeText?: string;
+  waitTimeoutMs?: number;
+  dryRun?: boolean;
+}
+
+export default defineScript<Params>({
+  async run(ctx) {
+    const isDryRun = ctx.run.dryRun || Boolean(ctx.params.dryRun);
+    const successText = ctx.params.successText?.trim() || "Results";
+    const challengeText = ctx.params.challengeText?.trim() || "Verify";
+    const waitTimeoutMs = Math.max(200, Math.min(30_000, ctx.params.waitTimeoutMs ?? 5000));
+
+    const fieldNode = await ctx.log.step("locate-input-field", () =>
+      ctx.screen.find({ textContains: ctx.params.fieldText }, { source: "auto" }),
+    );
+
+    if (!fieldNode) {
+      ctx.log.warn("Input field not found on current screen; safely skipped", {
+        fieldText: ctx.params.fieldText,
+      });
+      return {
+        status: "skipped",
+        reason: \`Input field "\${ctx.params.fieldText}" not found on current screen\`,
+      };
+    }
+
+    await ctx.log.step("fill-and-submit", async () => {
+      ctx.log.act(
+        isDryRun
+          ? \`[Dry Run] Would tap "\${fieldNode.text}" and enter text\`
+          : \`Entering text into "\${fieldNode.text}"\`,
+        "Submit form input",
+        fieldNode.center,
+      );
+      if (!isDryRun) {
+        await ctx.device.click(fieldNode.center.x, fieldNode.center.y);
+        await ctx.sleep(250);
+        await ctx.device.inputText(ctx.params.inputValue, { clear: true });
+        await ctx.device.pressKey("return");
+      }
+    });
+
+    if (isDryRun) {
+      return {
+        status: "done",
+        summary: \`Dry run matched input field "\${fieldNode.text}"\`,
+        data: { fieldText: fieldNode.text, center: fieldNode.center, dryRun: true },
+      };
+    }
+
+    const branch = await ctx.log.step("wait-outcome-branch", () =>
+      ctx.screen.waitAny(
+        {
+          success: { textContains: successText },
+          challenge: { textContains: challengeText },
+        },
+        { timeoutMs: waitTimeoutMs, intervalMs: 300, source: "auto" },
+      ),
+    );
+
+    if (!branch) {
+      return {
+        status: "skipped",
+        reason: \`Timed out waiting for "\${successText}" or "\${challengeText}"\`,
+      };
+    }
+
+    if (branch.key === "challenge") {
+      ctx.log.decide(
+        \`Detected verification prompt "\${branch.node.text}"\`,
+        "Pausing automation for live human takeover",
+      );
+      const handoff = await ctx.waitForHuman(
+        \`Detected "\${branch.node.text}". Complete verification on the live screen, then resume.\`,
+        { title: "Verification Needed", timeoutMs: 60_000, notify: true },
+      );
+      if (!handoff.resumed) {
+        return {
+          status: "blocked",
+          reason: \`Human handoff ended with action: \${handoff.action}\`,
+          data: { action: handoff.action, waitedMs: handoff.waitedMs },
+        };
+      }
+      ctx.log.info("Human verification completed; continuing", { waitedMs: handoff.waitedMs });
+    }
+
+    return {
+      status: "done",
+      summary: \`Form submitted (branch: \${branch.key})\`,
+      data: { branch: branch.key, matchedText: branch.node.text },
     };
   },
 });
@@ -419,7 +639,7 @@ export default defineScript<Params>({
 
 const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
   id: "headless-protocol-starter",
-  name: "Headless Protocol Starter",
+  name: "Protocol Starter",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
@@ -452,7 +672,7 @@ const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "Runs without a physical device: demonstrates multi-account ctx.env reads and status updates, ctx.crypto signing, ctx.http.createSession requests, and blocked cross-modal device recovery hints.",
+    "Shows multi-account credential reads and status updates, HMAC request signing, stateful cookie HTTP sessions, and optional recovery script triggers when credentials expire.",
   timeoutMs: 30_000,
 };
 
@@ -535,7 +755,7 @@ export default defineHeadlessScript<Params>({
 
 const HEADLESS_HEALTH_MONITOR_MANIFEST: ScriptManifest = {
   id: "headless-health-monitor",
-  name: "Headless Endpoint Health Monitor",
+  name: "Endpoint Health Monitor",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["http.outbound", "kv.rw", "notify.send"],
@@ -579,7 +799,7 @@ const HEADLESS_HEALTH_MONITOR_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "Device-free background patrol example: periodically probes HTTP endpoint availability or content digest changes with isolated KV alert deduplication and dynamic cooldown.",
+    "Periodically checks HTTP endpoint availability, response keywords, and content digest changes with isolated KV alert deduplication and dynamic cooldown intervals.",
   timeoutMs: 20_000,
 };
 
@@ -670,6 +890,632 @@ export default defineHeadlessScript<Params>({
 });
 `;
 
+const HEADLESS_AI_FEED_DIGEST_MANIFEST: ScriptManifest = {
+  id: "headless-ai-feed-digest",
+  name: "AI Feed Digest & Daily Brief",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["http.outbound", "kv.rw", "ai.invoke", "notify.send"],
+  platforms: ["headless"],
+  triggerMode: "standard",
+  params: {
+    type: "object",
+    properties: {
+      feedUrl: {
+        type: "string",
+        title: "RSS / Atom / JSON Feed URL (leave empty for sample items)",
+        placeholder: "Paste an RSS, Atom, or JSON Feed URL",
+        default: "",
+      },
+      maxItems: {
+        type: "integer",
+        title: "Max New Items Per Run",
+        default: 8,
+        minimum: 1,
+        maximum: 30,
+      },
+      notifyAlways: {
+        type: "boolean",
+        title: "Send Digest Notification",
+        default: true,
+      },
+    },
+  },
+  author: "Pilotlight",
+  description:
+    "Fetches an RSS, Atom, or JSON feed (using built-in sample items when blank), deduplicates via KV, generates structured AI summaries with graceful fallback, saves a Markdown brief, and sends a notification.",
+  timeoutMs: 60_000,
+};
+
+const HEADLESS_AI_FEED_DIGEST_ENTRY = `import { defineHeadlessScript } from "@pilot/script-sdk";
+
+interface Params extends Record<string, unknown> {
+  feedUrl?: string;
+  maxItems?: number;
+  notifyAlways?: boolean;
+}
+
+interface FeedItem {
+  id: string;
+  title: string;
+  link?: string;
+  snippet?: string;
+}
+
+interface DigestPayload {
+  headline: string;
+  bullets: string[];
+  tags: string[];
+}
+
+const SAMPLE_ITEMS: FeedItem[] = [
+  {
+    id: "sample-1",
+    title: "Sandbox Isolation Guide for L2 Subprocess Scripts",
+    snippet: "How Node --permission and CapabilityGateway enforce least-privilege automation.",
+  },
+  {
+    id: "sample-2",
+    title: "Headless Cooldown Patrols & Alert Deduplication",
+    snippet: "Combining isolated KV cursors with dynamic cooldown intervals to reduce alert noise.",
+  },
+  {
+    id: "sample-3",
+    title: "Human-in-the-Loop Approvals for Operations",
+    snippet: "Using async requestApproval cards and onApproval callbacks for safe remediation.",
+  },
+];
+
+function stripTags(input: string): string {
+  return input
+    .replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\\s+/g, " ")
+    .trim();
+}
+
+function parseFeedText(raw: string): FeedItem[] {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { items?: Array<Record<string, unknown>> };
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.items) ? parsed.items : [];
+      return list
+        .map((it, idx) => ({
+          id: String(it.id ?? it.url ?? it.link ?? idx),
+          title: String(it.title ?? "").trim(),
+          link: typeof it.url === "string" ? it.url : typeof it.link === "string" ? it.link : undefined,
+          snippet: typeof it.summary === "string" ? it.summary : typeof it.content_text === "string" ? it.content_text : undefined,
+        }))
+        .filter((it) => it.title.length > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  const items: FeedItem[] = [];
+  const blocks = raw.match(/<(?:item|entry)\\b[\\s\\S]*?<\\/(?:item|entry)>/gi) ?? [];
+  for (const block of blocks) {
+    const titleMatch = block.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title>/i);
+    const linkMatch =
+      block.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*\\/?>/i) ??
+      block.match(/<link\\b[^>]*>([\\s\\S]*?)<\\/link>/i);
+    const idMatch = block.match(/<(?:guid|id)\\b[^>]*>([\\s\\S]*?)<\\/(?:guid|id)>/i);
+    const descMatch = block.match(/<(?:description|summary)\\b[^>]*>([\\s\\S]*?)<\\/(?:description|summary)>/i);
+    const title = titleMatch ? stripTags(titleMatch[1] ?? "") : "";
+    if (!title) continue;
+    const link = linkMatch ? stripTags(linkMatch[1] ?? "") : undefined;
+    const id = (idMatch ? stripTags(idMatch[1] ?? "") : link) || title;
+    const snippet = descMatch ? stripTags(descMatch[1] ?? "").slice(0, 240) : undefined;
+    items.push({ id, title, link, snippet });
+  }
+  return items;
+}
+
+export default defineHeadlessScript<Params>({
+  async run(ctx) {
+    const feedUrl = ctx.params.feedUrl?.trim();
+    const maxItems = Math.max(1, Math.min(30, ctx.params.maxItems ?? 8));
+
+    let fetched: FeedItem[];
+    let sourceLabel: string;
+    if (feedUrl) {
+      const res = await ctx.http.fetch(feedUrl, { method: "GET", timeoutMs: 15_000, retries: 1 });
+      if (!res.ok) {
+        throw new Error(\`Feed request failed with HTTP \${res.status}\`);
+      }
+      fetched = parseFeedText(res.text);
+      sourceLabel = feedUrl;
+    } else {
+      fetched = SAMPLE_ITEMS;
+      sourceLabel = "sample-feed";
+      ctx.log.info("feedUrl is empty; running with built-in sample feed items");
+    }
+
+    const seenList = (await ctx.store.get<string[]>("seenIds")) ?? [];
+    const seenSet = new Set(seenList);
+    const freshItems = fetched.filter((item) => !seenSet.has(item.id)).slice(0, maxItems);
+
+    if (freshItems.length === 0) {
+      ctx.run.setOutput({ source: sourceLabel, fetchedCount: fetched.length, newCount: 0, aiUsed: false });
+      return {
+        status: "skipped",
+        reason: "No new feed items since last run",
+        data: { source: sourceLabel, fetchedCount: fetched.length, newCount: 0 },
+      };
+    }
+
+    const nextSeen = [...seenList, ...freshItems.map((it) => it.id)].slice(-200);
+    await ctx.store.set("seenIds", nextSeen);
+
+    let digest: DigestPayload = {
+      headline: \`Feed Digest (\${freshItems.length} new item\${freshItems.length > 1 ? "s" : ""})\`,
+      bullets: freshItems.map((it) => it.title),
+      tags: ["feed", "digest"],
+    };
+    let aiUsed = false;
+
+    const aiCaps = await ctx.ai.capabilities();
+    if (aiCaps.text && aiCaps.remainingCalls > 0) {
+      const itemLines = freshItems
+        .map((it, i) => \`\${i + 1}. \${it.title}\${it.snippet ? \` — \${it.snippet}\` : ""}\`)
+        .join("\\n");
+      const aiRes = await ctx.ai.ask<DigestPayload>(
+        \`Summarize the following \${freshItems.length} feed items into a concise brief:\\n\${itemLines}\`,
+        {
+          tier: "fast",
+          jsonSchema: {
+            type: "object",
+            properties: {
+              headline: { type: "string" },
+              bullets: { type: "array", items: { type: "string" } },
+              tags: { type: "array", items: { type: "string" } },
+            },
+            required: ["headline", "bullets", "tags"],
+          },
+        },
+      );
+      if (aiRes.json?.headline && Array.isArray(aiRes.json.bullets)) {
+        digest = aiRes.json;
+        aiUsed = true;
+      }
+    } else {
+      ctx.log.info("No text AI provider configured; using deterministic title digest");
+    }
+
+    const mdLines = [
+      \`# \${digest.headline}\`,
+      "",
+      \`- Source: \${sourceLabel}\`,
+      \`- Items: \${freshItems.length}\`,
+      \`- Mode: \${aiUsed ? "AI Summary" : "Title Digest"}\`,
+      "",
+      "## Highlights",
+      ...digest.bullets.map((b) => \`- \${b}\`),
+      "",
+      "## Items",
+      ...freshItems.map((it) => (it.link ? \`- [\${it.title}](\${it.link})\` : \`- \${it.title}\`)),
+    ];
+    const artifact = await ctx.run.saveArtifact("feed-digest.md", mdLines.join("\\n"), "text/markdown");
+
+    ctx.run.setOutput({
+      source: sourceLabel,
+      fetchedCount: fetched.length,
+      newCount: freshItems.length,
+      aiUsed,
+      tags: digest.tags,
+      artifactId: artifact.artifactId,
+    });
+
+    if (ctx.params.notifyAlways !== false) {
+      await ctx.notify.send({
+        title: digest.headline,
+        body: digest.bullets.map((b) => \`• \${b}\`).join("\\n"),
+        level: "info",
+      });
+    }
+
+    return {
+      status: "done",
+      summary: \`\${digest.headline} (\${aiUsed ? "AI" : "fallback"})\`,
+      data: {
+        source: sourceLabel,
+        newCount: freshItems.length,
+        aiUsed,
+        artifactId: artifact.artifactId,
+      },
+    };
+  },
+});
+`;
+
+const HEADLESS_SSH_OPS_APPROVAL_MANIFEST: ScriptManifest = {
+  id: "headless-ssh-ops-approval",
+  name: "SSH Inspection & Approval Ops",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["ssh.exec", "notify.send"],
+  platforms: ["headless"],
+  triggerMode: "standard",
+  params: {
+    type: "object",
+    properties: {
+      sshTarget: {
+        type: "string",
+        title: "Managed SSH Host Name (leave empty for simulated demo)",
+        placeholder: "e.g. prod-nas",
+        default: "",
+      },
+      mountPath: {
+        type: "string",
+        title: "Mount Path to Inspect",
+        placeholder: "/",
+        default: "/",
+      },
+      warnUsagePct: {
+        type: "integer",
+        title: "Alert Threshold (%)",
+        default: 80,
+        minimum: 10,
+        maximum: 99,
+      },
+    },
+  },
+  author: "Pilotlight",
+  description:
+    "Inspects remote host disk usage via managed SSH (or simulated metrics when blank), requests async approval with dynamic form options on threshold breach, and completes remediation in onApproval.",
+  timeoutMs: 30_000,
+};
+
+const HEADLESS_SSH_OPS_APPROVAL_ENTRY = `import { defineHeadlessScript } from "@pilot/script-sdk";
+
+interface Params extends Record<string, unknown> {
+  sshTarget?: string;
+  mountPath?: string;
+  warnUsagePct?: number;
+}
+
+const SAFE_PATH_RE = /^\\/[a-zA-Z0-9._/-]*$/;
+
+function parseDiskUsagePct(dfOutput: string): { usedPct: number; available: string } {
+  const lines = dfOutput
+    .split(/\\r?\\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const dataLine = lines[lines.length - 1] ?? "";
+  const parts = dataLine.split(/\\s+/);
+  const pctToken = parts.find((p) => /^\\d+%$/.test(p));
+  const usedPct = pctToken ? Number.parseInt(pctToken.replace("%", ""), 10) : 0;
+  const available = parts[3] ?? "unknown";
+  return { usedPct, available };
+}
+
+export default defineHeadlessScript<Params>({
+  async run(ctx) {
+    const target = ctx.params.sshTarget?.trim() ?? "";
+    const mountPath = ctx.params.mountPath?.trim() || "/";
+    const warnUsagePct = Math.max(10, Math.min(99, ctx.params.warnUsagePct ?? 80));
+
+    if (!SAFE_PATH_RE.test(mountPath)) {
+      throw new Error(\`Invalid mountPath: \${mountPath}\`);
+    }
+
+    let usedPct: number;
+    let available: string;
+    let simulated = false;
+
+    if (target) {
+      const res = await ctx.ssh.exec(target, \`df -hP -- \${mountPath}\`, { timeoutMs: 10_000 });
+      if (res.exitCode !== 0) {
+        throw new Error(\`SSH inspection failed (exit \${res.exitCode}): \${res.stderr.trim()}\`);
+      }
+      const parsed = parseDiskUsagePct(res.stdout);
+      usedPct = parsed.usedPct;
+      available = parsed.available;
+    } else {
+      simulated = true;
+      usedPct = Math.max(warnUsagePct + 6, 86);
+      available = "18G";
+      ctx.log.info("sshTarget is empty; running simulated disk inspection to demonstrate approval flow");
+    }
+
+    ctx.run.setOutput({
+      target: target || "simulated-host",
+      mountPath,
+      usedPct,
+      available,
+      thresholdPct: warnUsagePct,
+      simulated,
+    });
+
+    if (usedPct < warnUsagePct) {
+      return {
+        status: "done",
+        summary: \`\${target || "simulated-host"} \${mountPath} healthy (\${usedPct}% < \${warnUsagePct}%)\`,
+        data: { target: target || "simulated-host", mountPath, usedPct, available, simulated },
+      };
+    }
+
+    const receipt = await ctx.interact.requestApproval({
+      title: \`Disk Usage Alert: \${target || "simulated-host"} (\${usedPct}%)\`,
+      body: \`Mount \${mountPath} reached \${usedPct}% usage (available: \${available}, threshold: \${warnUsagePct}%). Choose how to proceed.\`,
+      level: "warn",
+      actions: [
+        { id: "cleanup", label: "Run Cleanup", style: "primary", callback: true },
+        {
+          id: "ack",
+          label: "Acknowledge Only",
+          style: "default",
+          skipValidation: true,
+          callback: true,
+        },
+      ],
+      fields: [
+        {
+          id: "strategy",
+          label: "Remediation Strategy",
+          type: "select",
+          required: true,
+          default: "report-only",
+          options: [
+            { value: "report-only", label: "Collect top-10 largest directories (read-only)" },
+            { value: "prune-tmp", label: "Prune stale temporary files (>7 days)" },
+          ],
+        },
+        {
+          id: "note",
+          label: "Operator Note",
+          type: "text",
+          placeholder: "Optional ticket ID or remark",
+        },
+      ],
+      payload: {
+        target,
+        mountPath,
+        usedPct,
+        simulated,
+      },
+    });
+
+    ctx.log.decide(
+      \`Requested async approval (\${receipt.approvalId})\`,
+      \`Disk usage \${usedPct}% exceeded threshold \${warnUsagePct}%\`,
+    );
+
+    return {
+      status: "done",
+      summary: \`\${usedPct}% exceeds \${warnUsagePct}% · approval requested\`,
+      data: { approvalId: receipt.approvalId, usedPct, available, simulated },
+    };
+  },
+
+  async onApproval(ctx, approval) {
+    const payload = (approval.payload ?? {}) as {
+      target?: string;
+      mountPath?: string;
+      usedPct?: number;
+      simulated?: boolean;
+    };
+    const strategy = String(approval.values?.strategy ?? "report-only");
+    const note = typeof approval.values?.note === "string" ? approval.values.note.trim() : "";
+    const target = payload.target?.trim() ?? "";
+    const mountPath = payload.mountPath?.trim() || "/";
+    const simulated = Boolean(payload.simulated || !target);
+
+    if (approval.action !== "cleanup") {
+      ctx.log.info("Operator acknowledged disk alert without remediation", {
+        approvalId: approval.approvalId,
+        resolvedBy: approval.resolvedBy,
+        note,
+      });
+      return {
+        status: "done",
+        summary: "Disk alert acknowledged without remediation",
+        data: { action: approval.action, note },
+      };
+    }
+
+    const command =
+      strategy === "prune-tmp"
+        ? "find /tmp -maxdepth 1 -type f -mtime +7 -print"
+        : \`du -xhd 1 -- \${mountPath} | sort -hr | head -n 10\`;
+
+    if (simulated || ctx.run.dryRun) {
+      ctx.log.act(\`[Simulated] Would execute on \${target || "simulated-host"}: \${command}\`, "Approval callback dry run", {
+        strategy,
+        note,
+      });
+      return {
+        status: "done",
+        summary: \`Simulated remediation (\${strategy}) completed\`,
+        data: { strategy, command, simulated: true, note },
+      };
+    }
+
+    const execRes = await ctx.ssh.exec(target, command, { timeoutMs: 15_000 });
+    await ctx.notify.send({
+      title: \`SSH Remediation Finished (\${target})\`,
+      body: \`Strategy: \${strategy}\\nExit: \${execRes.exitCode}\\n\${execRes.stdout.slice(0, 400)}\`,
+      level: execRes.exitCode === 0 ? "info" : "warn",
+    });
+
+    return {
+      status: "done",
+      summary: \`Remediation (\${strategy}) exited with \${execRes.exitCode}\`,
+      data: { target, strategy, exitCode: execRes.exitCode, note },
+    };
+  },
+});
+`;
+
+const HEADLESS_MULTI_ENTRY_SUITE_MANIFEST: ScriptManifest = {
+  id: "headless-multi-entry-suite",
+  name: "Multi-Entry Suite & Shared Utils",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["http.outbound", "kv.rw", "notify.send"],
+  platforms: ["headless"],
+  entries: [
+    {
+      id: "daily-sync",
+      name: "Daily Sync",
+      exportName: "dailySync",
+      description: "Standard task that runs a daily sync step and updates shared KV state.",
+      triggerMode: "standard",
+      defaultEnabled: true,
+      defaultInQueue: true,
+      params: {
+        type: "object",
+        properties: {
+          serviceLabel: {
+            type: "string",
+            title: "Service Label",
+            placeholder: "e.g. demo-service",
+            default: "demo-service",
+          },
+        },
+      },
+    },
+    {
+      id: "status-patrol",
+      name: "Status Patrol",
+      exportName: "statusPatrol",
+      description: "Cooldown patrol entry that checks shared sync freshness and alerts when stale.",
+      triggerMode: "cooldown",
+      defaultEnabled: true,
+      params: {
+        type: "object",
+        properties: {
+          maxAgeSec: {
+            type: "integer",
+            title: "Max Sync Age Before Alert (sec)",
+            default: 86400,
+            minimum: 60,
+            maximum: 604800,
+          },
+          cooldownSec: {
+            type: "integer",
+            title: "Patrol Cooldown Interval (sec)",
+            default: 1800,
+            minimum: 60,
+            maximum: 86400,
+          },
+        },
+      },
+    },
+  ],
+  author: "Pilotlight",
+  description:
+    "Multi-file script suite exposing two independently scheduled entries (dailySync and statusPatrol) that share helper modules, structured step logging, and a common KV namespace.",
+  timeoutMs: 30_000,
+};
+
+const HEADLESS_MULTI_ENTRY_SUITE_UTILS = `export interface SuiteState {
+  lastSyncAt: number;
+  serviceLabel: string;
+  syncCount: number;
+}
+
+export const STATE_KEY = "suite:state";
+
+export function formatAgeMinutes(ms: number): number {
+  return Math.max(0, Math.round(ms / 60_000));
+}
+`;
+
+const HEADLESS_MULTI_ENTRY_SUITE_ENTRY = `import { defineHeadlessScript } from "@pilot/script-sdk";
+import { formatAgeMinutes, STATE_KEY, type SuiteState } from "./utils.js";
+
+interface SyncParams extends Record<string, unknown> {
+  serviceLabel?: string;
+}
+
+interface PatrolParams extends Record<string, unknown> {
+  maxAgeSec?: number;
+  cooldownSec?: number;
+}
+
+export const dailySync = defineHeadlessScript<SyncParams>({
+  async run(ctx) {
+    const log = ctx.log.child({ entry: "daily-sync" });
+    const serviceLabel = ctx.params.serviceLabel?.trim() || "demo-service";
+
+    const nextState = await log.step("update-shared-state", async () => {
+      const prev = await ctx.store.get<SuiteState>(STATE_KEY);
+      const updated: SuiteState = {
+        lastSyncAt: Date.now(),
+        serviceLabel,
+        syncCount: (prev?.syncCount ?? 0) + 1,
+      };
+      await ctx.store.set(STATE_KEY, updated);
+      return updated;
+    });
+
+    ctx.run.setOutput({
+      entry: "daily-sync",
+      serviceLabel: nextState.serviceLabel,
+      syncCount: nextState.syncCount,
+    });
+    log.info(\`Completed sync #\${nextState.syncCount} for \${serviceLabel}\`);
+
+    return {
+      status: "done",
+      summary: \`Synced \${serviceLabel} (#\${nextState.syncCount})\`,
+      data: { ...nextState },
+    };
+  },
+});
+
+export const statusPatrol = defineHeadlessScript<PatrolParams>({
+  async run(ctx) {
+    const log = ctx.log.child({ entry: "status-patrol" });
+    const maxAgeSec = Math.max(60, ctx.params.maxAgeSec ?? 86400);
+    const cooldownSec = Math.max(60, ctx.params.cooldownSec ?? 1800);
+
+    const state = await ctx.store.get<SuiteState>(STATE_KEY);
+    if (!state) {
+      log.info("No sync recorded yet; waiting for first daily-sync run");
+      return {
+        status: "waiting",
+        nextRunAfterSec: cooldownSec,
+        summary: "Waiting for initial sync record",
+        data: { initialized: false },
+      };
+    }
+
+    const ageMs = Date.now() - state.lastSyncAt;
+    const stale = ageMs > maxAgeSec * 1000;
+    const ageMin = formatAgeMinutes(ageMs);
+
+    ctx.run.setOutput({
+      entry: "status-patrol",
+      serviceLabel: state.serviceLabel,
+      ageMin,
+      stale,
+    });
+
+    if (stale) {
+      await ctx.notify.send({
+        title: \`Sync Stale: \${state.serviceLabel}\`,
+        body: \`Last sync was \${ageMin} minute(s) ago (threshold: \${Math.round(maxAgeSec / 60)} min).\`,
+        level: "warn",
+      });
+    }
+
+    return {
+      status: stale ? "claimed" : "waiting",
+      nextRunAfterSec: cooldownSec,
+      summary: stale
+        ? \`\${state.serviceLabel} stale (\${ageMin}m ago) · alerted\`
+        : \`\${state.serviceLabel} fresh (\${ageMin}m ago)\`,
+      data: { serviceLabel: state.serviceLabel, ageMin, stale },
+    };
+  },
+});
+
+export default dailySync;
+`;
+
 export const BUILTIN_TEMPLATES: readonly ScriptTemplate[] = [
   {
     id: HELLO_DEVICE_MANIFEST.id,
@@ -696,11 +1542,19 @@ export const BUILTIN_TEMPLATES: readonly ScriptTemplate[] = [
     },
   },
   {
-    id: SCHEDULED_NOTIFY_CHECK_MANIFEST.id,
-    manifest: SCHEDULED_NOTIFY_CHECK_MANIFEST,
+    id: DEVICE_VISION_PATROL_MANIFEST.id,
+    manifest: DEVICE_VISION_PATROL_MANIFEST,
     files: {
-      "manifest.json": JSON.stringify(SCHEDULED_NOTIFY_CHECK_MANIFEST, null, 2),
-      "index.ts": SCHEDULED_NOTIFY_CHECK_ENTRY,
+      "manifest.json": JSON.stringify(DEVICE_VISION_PATROL_MANIFEST, null, 2),
+      "index.ts": DEVICE_VISION_PATROL_ENTRY,
+    },
+  },
+  {
+    id: DEVICE_FORM_HUMAN_HANDOFF_MANIFEST.id,
+    manifest: DEVICE_FORM_HUMAN_HANDOFF_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(DEVICE_FORM_HUMAN_HANDOFF_MANIFEST, null, 2),
+      "index.ts": DEVICE_FORM_HUMAN_HANDOFF_ENTRY,
     },
   },
   {
@@ -717,6 +1571,31 @@ export const BUILTIN_TEMPLATES: readonly ScriptTemplate[] = [
     files: {
       "manifest.json": JSON.stringify(HEADLESS_HEALTH_MONITOR_MANIFEST, null, 2),
       "index.ts": HEADLESS_HEALTH_MONITOR_ENTRY,
+    },
+  },
+  {
+    id: HEADLESS_AI_FEED_DIGEST_MANIFEST.id,
+    manifest: HEADLESS_AI_FEED_DIGEST_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(HEADLESS_AI_FEED_DIGEST_MANIFEST, null, 2),
+      "index.ts": HEADLESS_AI_FEED_DIGEST_ENTRY,
+    },
+  },
+  {
+    id: HEADLESS_SSH_OPS_APPROVAL_MANIFEST.id,
+    manifest: HEADLESS_SSH_OPS_APPROVAL_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(HEADLESS_SSH_OPS_APPROVAL_MANIFEST, null, 2),
+      "index.ts": HEADLESS_SSH_OPS_APPROVAL_ENTRY,
+    },
+  },
+  {
+    id: HEADLESS_MULTI_ENTRY_SUITE_MANIFEST.id,
+    manifest: HEADLESS_MULTI_ENTRY_SUITE_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(HEADLESS_MULTI_ENTRY_SUITE_MANIFEST, null, 2),
+      "utils.ts": HEADLESS_MULTI_ENTRY_SUITE_UTILS,
+      "index.ts": HEADLESS_MULTI_ENTRY_SUITE_ENTRY,
     },
   },
 ];

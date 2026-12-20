@@ -410,30 +410,45 @@ export const scriptsEnUS = {
   // ScriptsPage — Dev Templates
   "scripts.dev.templatesModalTitle": "Starter Templates",
   "scripts.dev.templatesModalSubtitle":
-    "Install an official starter script into your Script Library with one click",
+    "Install an official starter into your Script Library to verify your setup or use as a scaffold",
   "scripts.dev.installTemplate": "Install Template",
   "scripts.dev.reinstallTemplate": "Reinstall",
   "scripts.dev.installedBadge": "Installed",
   "scripts.dev.templateInstalled": 'Installed template "{name}"',
   "scripts.dev.templateInstallFailed": "Failed to install template",
+  "scripts.dev.tplGroupDevice": "Device Automation",
+  "scripts.dev.tplGroupHeadless": "Headless Automation",
+  "scripts.dev.tplGroupCount": "{count} templates",
   "scripts.dev.tpl.helloDevice.name": "Device & Screen Health Check",
   "scripts.dev.tpl.helloDevice.desc":
-    "No specific app or OCR service required. Reads device resolution, foreground app, and UI tree text/coordinates — ideal for first-time setup and diagnostics.",
+    "Reads device resolution, foreground app, and UI tree text with coordinates — no specific app or OCR service required, ideal for first-time diagnostics.",
   "scripts.dev.tpl.ocrFindAndTap.name": "Popup Dismissal & OCR Tap",
   "scripts.dev.tpl.ocrFindAndTap.desc":
-    "Optionally launches a target app, dismisses common splash/dialog popups, waits for a target button via OCR and taps it; safely skips if not found.",
+    "Optionally launches a target app, dismisses common splash or dialog popups, waits for a target button via OCR, and taps it — safely skipping if not found.",
   "scripts.dev.tpl.feedBrowseLoop.name": "Randomized Feed Browsing",
   "scripts.dev.tpl.feedBrowseLoop.desc":
-    "Works on any scrollable screen: demonstrates randomized swipe distances, human-like pauses, abort-signal checks, and mid-loop popup dismissal.",
-  "scripts.dev.tpl.scheduledNotifyCheck.name": "Scheduled Patrol & Deduplicated Alerts",
-  "scripts.dev.tpl.scheduledNotifyCheck.desc":
-    "Scans the current screen for keywords, tracks run counts in isolated KV storage with time-window alert deduplication, and returns waiting cooldown on miss.",
-  "scripts.dev.tpl.headlessProtocolStarter.name": "Headless Protocol Starter",
+    "Works on any scrollable screen with randomized swipe distances, human-like pauses, abort-signal checks, and automatic mid-loop popup dismissal.",
+  "scripts.dev.tpl.deviceVisionPatrol.name": "Vision Fallback & Screenshot Patrol",
+  "scripts.dev.tpl.deviceVisionPatrol.desc":
+    "Tries fast UI tree and OCR matching first, falls back to vision AI localization when configured, saves a screenshot artifact, and defaults to dry run for safe verification.",
+  "scripts.dev.tpl.deviceFormHumanHandoff.name": "Form Input & Human Handoff",
+  "scripts.dev.tpl.deviceFormHumanHandoff.desc":
+    "Locates an input field, enters text and submits with pressKey, waits across multiple outcome branches via screen.waitAny, and pauses for live user takeover via waitForHuman if a verification challenge appears.",
+  "scripts.dev.tpl.headlessProtocolStarter.name": "Protocol Starter",
   "scripts.dev.tpl.headlessProtocolStarter.desc":
-    "Runs without a physical device: demonstrates multi-account ctx.env reads and status updates, ctx.crypto signing, ctx.http.createSession requests, and blocked cross-modal device recovery hints.",
-  "scripts.dev.tpl.headlessHealthMonitor.name": "Headless Endpoint Health Monitor",
+    "Shows multi-account credential reads and status updates, HMAC request signing, stateful cookie HTTP sessions, and optional recovery script triggers when credentials expire.",
+  "scripts.dev.tpl.headlessHealthMonitor.name": "Endpoint Health Monitor",
   "scripts.dev.tpl.headlessHealthMonitor.desc":
-    "Device-free background patrol example: periodically probes HTTP endpoint availability or content digest changes with isolated KV alert deduplication and dynamic cooldown.",
+    "Periodically checks HTTP endpoint availability, response keywords, and content digest changes with isolated KV alert deduplication and dynamic cooldown intervals.",
+  "scripts.dev.tpl.headlessAiFeedDigest.name": "AI Feed Digest & Daily Brief",
+  "scripts.dev.tpl.headlessAiFeedDigest.desc":
+    "Fetches an RSS, Atom, or JSON feed (using built-in sample items when blank), deduplicates via KV, generates structured AI summaries with graceful fallback, saves a Markdown brief, and sends a notification.",
+  "scripts.dev.tpl.headlessSshOpsApproval.name": "SSH Inspection & Approval Ops",
+  "scripts.dev.tpl.headlessSshOpsApproval.desc":
+    "Inspects remote host disk usage via managed SSH (or simulated metrics when blank), requests async approval with dynamic form options on threshold breach, and completes remediation in onApproval.",
+  "scripts.dev.tpl.headlessMultiEntrySuite.name": "Multi-Entry Suite & Shared Utils",
+  "scripts.dev.tpl.headlessMultiEntrySuite.desc":
+    "Multi-file script suite exposing two independently scheduled entries (dailySync and statusPatrol) that share helper modules, structured step logging, and a common KV namespace.",
 
   // ScriptsPage — Detail Drawer
   "scripts.detail.title": "Script Details · {name}",

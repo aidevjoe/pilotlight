@@ -312,17 +312,29 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(elapsed).toBeLessThan(3000);
   });
 
-  it("runs all 6 built-in templates cleanly in L2SubprocessDriver and supports rollback", async () => {
+  it("runs all 10 built-in templates cleanly in L2SubprocessDriver and supports rollback", async () => {
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const driver = new L2SubprocessDriver();
 
-    const templateCases: Array<{ id: string; params?: Record<string, unknown> }> = [
+    const templateCases: Array<{
+      id: string;
+      params?: Record<string, unknown>;
+      entryExport?: string;
+    }> = [
       { id: "hello-device" },
       { id: "ocr-find-and-tap", params: { targetText: "Check In", timeoutMs: 200 } },
       { id: "feed-browse-loop", params: { rounds: 2, minStayMs: 100, maxStayMs: 120 } },
-      { id: "scheduled-notify-check" },
+      { id: "device-vision-patrol", params: { targetText: "Confirm", dryRun: true } },
+      {
+        id: "device-form-human-handoff",
+        params: { fieldText: "Search", inputValue: "pilotlight", dryRun: true },
+      },
       { id: "headless-protocol-starter" },
       { id: "headless-health-monitor" },
+      { id: "headless-ai-feed-digest" },
+      { id: "headless-ssh-ops-approval" },
+      { id: "headless-multi-entry-suite", entryExport: "dailySync" },
+      { id: "headless-multi-entry-suite", entryExport: "statusPatrol" },
     ];
 
     for (const tpl of templateCases) {
@@ -342,6 +354,7 @@ describe("@pilot/script-runner security & sandbox", () => {
         manifest: installed.manifest,
         scriptDir: installed.installDir,
         bundlePath: installed.bundlePath,
+        entryExport: tpl.entryExport,
         params: tpl.params,
         gateway,
       });

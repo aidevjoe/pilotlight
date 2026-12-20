@@ -10,7 +10,7 @@ Pilotlight scripts come in two flavors:
 - **Headless Script (`defineHeadlessScript`)**: Runs inside the L2 sandbox with **no phone attached**—ideal for HTTP API check-ins, health monitors, AI summaries, or remote SSH tasks.
 
 ::: tip Fastest Way to Try Built-in Templates
-Open **Scripts → Developer Tools** in the console to install any of the 6 official starter templates in one click (such as `hello-device` for phones, or `headless-protocol-starter` / `headless-health-monitor` without a device).
+Open **Scripts → Developer Tools** in the console to install any of the 10 official starter templates in one click (such as `hello-device` for phones, or `headless-protocol-starter` / `headless-health-monitor` without a device).
 :::
 
 ## Walkthrough A: Your First Headless Script (No Phone Needed) {#first-headless}

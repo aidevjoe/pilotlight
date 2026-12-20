@@ -1,4 +1,4 @@
-import { Download } from "lucide-react";
+import { Download, Server, Smartphone } from "lucide-react";
 import { useMemo } from "react";
 import { Badge, Button, Modal } from "../../components/ui/index.js";
 import type { ScriptListItem, ScriptTemplateItem } from "../../lib/api/client.js";
@@ -17,6 +17,11 @@ export interface ScriptTemplatesModalProps {
     name: string;
     existing?: ScriptListItem;
   }) => void;
+}
+
+function isHeadlessTemplate(tpl: ScriptTemplateItem): boolean {
+  const platforms = tpl.manifest.platforms;
+  return Boolean(platforms && platforms.length > 0 && platforms.every((p) => p === "headless"));
 }
 
 export function ScriptTemplatesModal({
@@ -55,9 +60,13 @@ export function ScriptTemplatesModal({
       name: t("scripts.dev.tpl.feedBrowseLoop.name"),
       desc: t("scripts.dev.tpl.feedBrowseLoop.desc"),
     },
-    "scheduled-notify-check": {
-      name: t("scripts.dev.tpl.scheduledNotifyCheck.name"),
-      desc: t("scripts.dev.tpl.scheduledNotifyCheck.desc"),
+    "device-vision-patrol": {
+      name: t("scripts.dev.tpl.deviceVisionPatrol.name"),
+      desc: t("scripts.dev.tpl.deviceVisionPatrol.desc"),
+    },
+    "device-form-human-handoff": {
+      name: t("scripts.dev.tpl.deviceFormHumanHandoff.name"),
+      desc: t("scripts.dev.tpl.deviceFormHumanHandoff.desc"),
     },
     "headless-protocol-starter": {
       name: t("scripts.dev.tpl.headlessProtocolStarter.name"),
@@ -67,6 +76,84 @@ export function ScriptTemplatesModal({
       name: t("scripts.dev.tpl.headlessHealthMonitor.name"),
       desc: t("scripts.dev.tpl.headlessHealthMonitor.desc"),
     },
+    "headless-ai-feed-digest": {
+      name: t("scripts.dev.tpl.headlessAiFeedDigest.name"),
+      desc: t("scripts.dev.tpl.headlessAiFeedDigest.desc"),
+    },
+    "headless-ssh-ops-approval": {
+      name: t("scripts.dev.tpl.headlessSshOpsApproval.name"),
+      desc: t("scripts.dev.tpl.headlessSshOpsApproval.desc"),
+    },
+    "headless-multi-entry-suite": {
+      name: t("scripts.dev.tpl.headlessMultiEntrySuite.name"),
+      desc: t("scripts.dev.tpl.headlessMultiEntrySuite.desc"),
+    },
+  };
+
+  const deviceTemplates = visibleTemplates.filter((tpl) => !isHeadlessTemplate(tpl));
+  const headlessTemplates = visibleTemplates.filter((tpl) => isHeadlessTemplate(tpl));
+  const showGrouped = !isHeadlessMode && deviceTemplates.length > 0 && headlessTemplates.length > 0;
+
+  const renderCard = (tpl: ScriptTemplateItem) => {
+    const localized = tplKeyMap[tpl.id];
+    const tplName = localized?.name ?? tpl.manifest.name;
+    const tplDesc = localized?.desc ?? tpl.manifest.description ?? tpl.id;
+    const existingScript =
+      installedScriptMap.get(tpl.manifest.id) ?? installedScriptMap.get(tpl.id);
+    const headless = isHeadlessTemplate(tpl);
+    const platformLabel = headless ? "Headless" : "Android / iOS";
+
+    return (
+      <div key={tpl.id} className="pl-tpl-card">
+        <div className="pl-tpl-card-head">
+          <div className="pl-tpl-card-title-group">
+            <strong className="pl-tpl-card-name">{tplName}</strong>
+            <span className="pl-tpl-card-ver">v{tpl.manifest.version}</span>
+          </div>
+          {existingScript && <Badge tone="success">{t("scripts.dev.installedBadge")}</Badge>}
+        </div>
+
+        <p className="pl-tpl-card-desc" title={tplDesc}>
+          {tplDesc}
+        </p>
+
+        {tpl.manifest.permissions.length > 0 && (
+          <div className="pl-tpl-card-perms">
+            {tpl.manifest.permissions.map((p) => (
+              <span key={p} className="pl-tpl-perm-chip" title={p}>
+                {permissionLabelMap.get(p) ?? p}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="pl-tpl-card-foot">
+          <span className="pl-tpl-card-meta">
+            {headless ? <Server size={12} /> : <Smartphone size={12} />}
+            <span>{platformLabel}</span>
+          </span>
+          <Button
+            size="sm"
+            disabled={installingTemplateId !== null}
+            onClick={() => {
+              if (installingTemplateId) return;
+              onSelectTemplate({
+                tpl,
+                name: tplName,
+                existing: existingScript,
+              });
+            }}
+          >
+            <Download size={12} />{" "}
+            {installingTemplateId === tpl.id
+              ? t("market.btnInstalling")
+              : existingScript
+                ? t("scripts.dev.reinstallTemplate")
+                : t("scripts.dev.installTemplate")}
+          </Button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -77,72 +164,37 @@ export function ScriptTemplatesModal({
       title={t("scripts.dev.templatesModalTitle")}
       subtitle={t("scripts.dev.templatesModalSubtitle")}
     >
-      <div className="pl-grid pl-grid-2" style={{ alignItems: "stretch" }}>
-        {visibleTemplates.map((tpl) => {
-          const localized = tplKeyMap[tpl.id];
-          const tplName = localized?.name ?? tpl.manifest.name;
-          const tplDesc = localized?.desc ?? tpl.manifest.description ?? tpl.id;
-          const existingScript =
-            installedScriptMap.get(tpl.manifest.id) ?? installedScriptMap.get(tpl.id);
-          return (
-            <div
-              key={tpl.id}
-              style={{
-                padding: 12,
-                borderRadius: 10,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                height: "100%",
-              }}
-            >
-              <div className="pl-between pl-gap-1-5">
-                <strong>{tplName}</strong>
-                <div className="pl-row pl-gap-1-5">
-                  {existingScript && (
-                    <Badge tone="success">{t("scripts.dev.installedBadge")}</Badge>
-                  )}
-                  <Badge tone="amber">v{tpl.manifest.version}</Badge>
-                </div>
-              </div>
-              <div className="secondary pl-text-sm pl-flex-1">{tplDesc}</div>
-              <div
-                className="pl-between"
-                style={{ marginTop: "auto", gap: 8, flexWrap: "wrap", alignItems: "center" }}
-              >
-                <div className="pl-row pl-flex-wrap pl-gap-1-5">
-                  {tpl.manifest.permissions.map((p) => (
-                    <span key={p} title={p}>
-                      <Badge tone="neutral">{permissionLabelMap.get(p) ?? p}</Badge>
-                    </span>
-                  ))}
-                </div>
-                <Button
-                  size="sm"
-                  disabled={installingTemplateId !== null}
-                  onClick={() => {
-                    if (installingTemplateId) return;
-                    onSelectTemplate({
-                      tpl,
-                      name: tplName,
-                      existing: existingScript,
-                    });
-                  }}
-                >
-                  <Download size={12} />{" "}
-                  {installingTemplateId === tpl.id
-                    ? t("market.btnInstalling")
-                    : existingScript
-                      ? t("scripts.dev.reinstallTemplate")
-                      : t("scripts.dev.installTemplate")}
-                </Button>
-              </div>
+      {showGrouped ? (
+        <div className="pl-tpl-sections">
+          <section className="pl-tpl-section">
+            <div className="pl-tpl-section-head">
+              <span className="pl-tpl-section-title">
+                <Smartphone size={13} />
+                {t("scripts.dev.tplGroupDevice")}
+              </span>
+              <span className="pl-tpl-section-count">
+                {t("scripts.dev.tplGroupCount", { count: deviceTemplates.length })}
+              </span>
             </div>
-          );
-        })}
-      </div>
+            <div className="pl-grid pl-grid-2">{deviceTemplates.map(renderCard)}</div>
+          </section>
+
+          <section className="pl-tpl-section">
+            <div className="pl-tpl-section-head">
+              <span className="pl-tpl-section-title">
+                <Server size={13} />
+                {t("scripts.dev.tplGroupHeadless")}
+              </span>
+              <span className="pl-tpl-section-count">
+                {t("scripts.dev.tplGroupCount", { count: headlessTemplates.length })}
+              </span>
+            </div>
+            <div className="pl-grid pl-grid-2">{headlessTemplates.map(renderCard)}</div>
+          </section>
+        </div>
+      ) : (
+        <div className="pl-grid pl-grid-2">{visibleTemplates.map(renderCard)}</div>
+      )}
     </Modal>
   );
 }

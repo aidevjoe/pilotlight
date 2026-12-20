@@ -10,7 +10,7 @@ Pilotlight 脚本分为两种类型：
 - **无设备脚本（`defineHeadlessScript`）**：在 L2 沙箱内独立运行，**无需连接任何手机**——适合 HTTP 接口签到、服务巡检、AI 摘要或远程 SSH 运维。
 
 ::: tip 最快体验方式：一键安装内置模板
-进入控制台 **脚本中心 → 开发工具**，可直接一键安装 6 套官方起步模板（真机推荐 `hello-device`，无设备推荐 `headless-protocol-starter` 或 `headless-health-monitor`）。
+进入控制台 **脚本中心 → 开发工具**，可直接一键安装 10 套官方起步模板（真机推荐 `hello-device`，无设备推荐 `headless-protocol-starter` 或 `headless-health-monitor`）。
 :::
 
 ## 实战 A：运行第一个无设备脚本（无需手机） {#first-headless}

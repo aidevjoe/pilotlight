@@ -45,6 +45,10 @@ Secure packaging, installation, capability gateway, and L2/L3 sandbox execution 
 - `hello-device`: Reads device info, foreground app, and UI/OCR screen nodes.
 - `ocr-find-and-tap`: Optionally launches an app, dismisses common popups, waits for OCR text, and taps its center.
 - `feed-browse-loop`: Demonstrates randomized scroll distances, human-like dwells, abort-signal checks, and mid-loop popup dismissal.
-- `scheduled-notify-check`: Periodically scans screen text, persists run counts and dedupe timestamps in KV, and dispatches notifications.
-- `headless-protocol-starter`: Device-free protocol template demonstrating `ctx.env.list` / `markStatus`, `ctx.crypto` signing, `ctx.http.createSession`, and `blocked` cross-modal device recovery hints.
-- `headless-health-monitor`: Device-free background patrol probing HTTP availability and response digest changes with KV alert deduplication.
+- `device-vision-patrol`: Tries UI tree / OCR search first, falls back to `ctx.ai.locate` when a vision provider is configured, and saves a screenshot artifact.
+- `device-form-human-handoff`: Locates an input field, enters text and submits with `pressKey`, branches with `ctx.screen.waitAny`, and pauses for live user takeover via `ctx.waitForHuman` on verification prompts.
+- `headless-protocol-starter`: Protocol starter demonstrating `ctx.env.list` / `markStatus`, `ctx.crypto` signing, `ctx.http.createSession`, and optional recovery hints on credential expiry.
+- `headless-health-monitor`: Background patrol probing HTTP availability, response keywords, and digest changes with KV alert deduplication.
+- `headless-ai-feed-digest`: Fetches an RSS/Atom/JSON feed (or sample items), deduplicates via KV, summarizes with structured `ctx.ai.ask` JSON output (with graceful fallback), saves a Markdown artifact, and sends a brief.
+- `headless-ssh-ops-approval`: Inspects a managed SSH host (or simulated metrics), requests async approval with dynamic form fields on threshold breach, and handles remediation in `onApproval`.
+- `headless-multi-entry-suite`: Multi-file script suite exposing two independently scheduled entries (`dailySync` and `statusPatrol`) sharing `utils.ts`, structured step logging, and a common KV namespace.

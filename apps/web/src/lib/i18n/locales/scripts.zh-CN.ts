@@ -394,30 +394,45 @@ export const scriptsZhCN = {
   // ScriptsPage — Dev Templates
   "scripts.dev.templatesModalTitle": "官方示例模板",
   "scripts.dev.templatesModalSubtitle":
-    "一键安装官方入门示例到脚本库，适合快速验证环境或作为开发脚手架",
+    "一键安装官方示例到脚本库，快速验证运行环境或作为开发脚手架",
   "scripts.dev.installTemplate": "安装模板",
   "scripts.dev.reinstallTemplate": "重新安装",
   "scripts.dev.installedBadge": "已安装",
   "scripts.dev.templateInstalled": "已安装模板「{name}」",
   "scripts.dev.templateInstallFailed": "模板安装失败",
-  "scripts.dev.tpl.helloDevice.name": "设备与屏幕体检示例",
+  "scripts.dev.tplGroupDevice": "真机自动化",
+  "scripts.dev.tplGroupHeadless": "Headless 后台任务",
+  "scripts.dev.tplGroupCount": "{count} 个模板",
+  "scripts.dev.tpl.helloDevice.name": "设备与屏幕体检",
   "scripts.dev.tpl.helloDevice.desc":
-    "无需准备特定 App 或 OCR 服务，读取设备分辨率、前台应用并扫描当前页面控件树文本与坐标，适合首次联调与环境体检。",
-  "scripts.dev.tpl.ocrFindAndTap.name": "清弹窗与 OCR 点击示例",
+    "读取设备分辨率、前台应用及当前页面控件树文本与坐标，无需配置特定应用或 OCR 服务，适合首次连接与环境体检。",
+  "scripts.dev.tpl.ocrFindAndTap.name": "清弹窗与 OCR 点击",
   "scripts.dev.tpl.ocrFindAndTap.desc":
-    "演示可选启动指定 App、自动关闭常见开屏/提示弹窗、OCR 等待目标按钮并点击；若当前页无匹配目标将安全跳过。",
-  "scripts.dev.tpl.feedBrowseLoop.name": "信息流随机浏览示例",
+    "可选启动目标应用，自动关闭常见开屏或提示弹窗，通过 OCR 等待目标按钮出现并点击；未匹配到目标时安全跳过。",
+  "scripts.dev.tpl.feedBrowseLoop.name": "信息流拟人浏览",
   "scripts.dev.tpl.feedBrowseLoop.desc":
-    "适用于任意可滚动页面：演示带随机滑动幅度、随机拟人停顿、取消信号检查与中途弹窗关闭的循环浏览脚手架。",
-  "scripts.dev.tpl.scheduledNotifyCheck.name": "定时巡检与去重告警示例",
-  "scripts.dev.tpl.scheduledNotifyCheck.desc":
-    "在当前屏幕扫描关键词，通过隔离 KV 累计巡检次数并按时间窗口去重发送告警，未命中时返回 waiting 并进入冷却。",
-  "scripts.dev.tpl.headlessProtocolStarter.name": "Headless 协议脚本起步示例",
+    "适用于任意可滚动页面，支持随机滑动幅度、拟人化停顿、运行中止信号检查以及浏览中途自动关闭弹窗。",
+  "scripts.dev.tpl.deviceVisionPatrol.name": "视觉兜底与截图巡检",
+  "scripts.dev.tpl.deviceVisionPatrol.desc":
+    "优先通过控件树与 OCR 快速定位，未命中时自动探测视觉模型并回退至 AI 识图定位，同时保存截图附件，默认开启模拟运行方便安全验证。",
+  "scripts.dev.tpl.deviceFormHumanHandoff.name": "表单输入与人工接管",
+  "scripts.dev.tpl.deviceFormHumanHandoff.desc":
+    "定位输入框并完成文本输入与回车提交，使用 screen.waitAny 同时监听成功与验证弹窗分支，遇到验证码或登录校验时通过 waitForHuman 暂停交由人工接管并恢复执行。",
+  "scripts.dev.tpl.headlessProtocolStarter.name": "协议脚本起步",
   "scripts.dev.tpl.headlessProtocolStarter.desc":
-    "无需物理设备即可运行：演示 ctx.env 多账号读取与状态回写、ctx.crypto 签名、ctx.http.createSession 会话请求以及 blocked 跨模态真机恢复提示。",
-  "scripts.dev.tpl.headlessHealthMonitor.name": "Headless 接口监控与变更告警",
+    "展示多账号环境变量读取与健康状态回写、HMAC 签名计算、带 Cookie 会话的 HTTP 请求，以及凭据过期时触发关联恢复脚本的完整流程。",
+  "scripts.dev.tpl.headlessHealthMonitor.name": "接口监控与变更告警",
   "scripts.dev.tpl.headlessHealthMonitor.desc":
-    "无需物理设备的常驻巡检示例：定时探测 HTTP 接口可用性或内容指纹变更，结合隔离 KV 做去重告警与动态冷却。",
+    "定时探测 HTTP 接口可用性、关键字匹配与响应内容指纹变更，结合私有 KV 实现告警去重与动态冷却巡检。",
+  "scripts.dev.tpl.headlessAiFeedDigest.name": "AI 订阅摘要日报",
+  "scripts.dev.tpl.headlessAiFeedDigest.desc":
+    "拉取 RSS、Atom 或 JSON 订阅源（留空时自动使用内置示例数据），经 KV 去重后调用 AI 生成结构化摘要（未配置 AI 自动降级），保存 Markdown 附件并推送日报。",
+  "scripts.dev.tpl.headlessSshOpsApproval.name": "SSH 巡检与审批运维",
+  "scripts.dev.tpl.headlessSshOpsApproval.desc":
+    "通过托管 SSH 连接巡检远程主机磁盘使用率（留空时运行模拟巡检），超过阈值后发起带表单选项的异步审批，并在回调钩子中完成闭环处置。",
+  "scripts.dev.tpl.headlessMultiEntrySuite.name": "多入口套件与模块复用",
+  "scripts.dev.tpl.headlessMultiEntrySuite.desc":
+    "在一个多文件脚本包中通过 entries[] 暴露日常同步与状态巡检两个独立子任务，共享 utils.ts 工具模块、结构化步骤日志与私有 KV 状态。",
 
   // ScriptsPage — Detail Drawer
   "scripts.detail.title": "脚本详情 · {name}",

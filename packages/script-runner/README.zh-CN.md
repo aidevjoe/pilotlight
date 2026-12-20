@@ -45,6 +45,10 @@ Pilotlight 用户脚本的安全打包、安装、能力门禁与 L2/L3 沙箱�
 - `hello-device`：读取设备信息、前台应用与控件树/OCR 节点。
 - `ocr-find-and-tap`：可选启动目标应用、自动关闭常见弹窗、等待 OCR 文本出现并点击中心点。
 - `feed-browse-loop`：演示随机滑动距离、拟人停顿、中止信号检查与循环中弹窗处理。
-- `scheduled-notify-check`：周期性扫描屏幕文本、在 KV 中记录运行次数与告警去重窗口并发送通知。
-- `headless-protocol-starter`：无设备协议起步模板，演示多账号 `ctx.env.list` / `markStatus`、`ctx.crypto` 签名、`ctx.http.createSession` 以及凭据过期时返回 `blocked` 触发真机跨模态恢复。
-- `headless-health-monitor`：无设备后台巡检示例，定时探测 HTTP 接口可用性与响应摘要变更，并结合 KV 做告警去重。
+- `device-vision-patrol`：优先走控件树/OCR 查找，未命中时探测并回退至 `ctx.ai.locate` 视觉定位，同时保存截图附件并支持安全模拟运行。
+- `device-form-human-handoff`：演示输入框定位、文本输入与回车提交、`ctx.screen.waitAny` 多分支等待，以及遇到验证弹窗时调用 `ctx.waitForHuman` 暂停交由人工接管。
+- `headless-protocol-starter`：协议脚本起步模板，演示多账号 `ctx.env.list` / `markStatus`、`ctx.crypto` 签名、`ctx.http.createSession` 以及凭据过期时可选触发关联恢复脚本。
+- `headless-health-monitor`：定时探测 HTTP 接口可用性、关键字与响应摘要变更，结合 KV 实现告警去重与动态冷却。
+- `headless-ai-feed-digest`：拉取 RSS/Atom/JSON 订阅源（留空使用内置示例），通过 KV 去重、调用 `ctx.ai.ask` 结构化摘要（未配 AI 自动降级）、保存 Markdown 附件并推送日报。
+- `headless-ssh-ops-approval`：通过 `ctx.ssh.exec` 巡检托管主机（留空模拟巡检），超阈值后发起带动态表单的异步审批 `ctx.interact.requestApproval`，并在 `onApproval` 回调中完成闭环处理。
+- `headless-multi-entry-suite`：多文件多入口套件脚手架，通过 `manifest.entries[]` 暴露 `dailySync` 与 `statusPatrol` 两个独立子任务，共享 `utils.ts` 工具模块、结构化步骤日志与私有 KV。
