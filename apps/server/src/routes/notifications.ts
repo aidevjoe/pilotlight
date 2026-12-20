@@ -316,8 +316,12 @@ const notificationRouter = new Router()
   })
   .get("/api/notifications/logs", ({ res, ctx, url }) => {
     const limit = Number(url.searchParams.get("limit") ?? 100);
+    const runId = url.searchParams.get("runId")?.trim() || undefined;
     sendJson(res, 200, {
-      items: ctx.notificationRepo.listLogs(Number.isFinite(limit) ? limit : 100),
+      items: ctx.notificationRepo.listLogs(
+        Number.isFinite(limit) ? limit : 100,
+        runId ? { runId } : undefined,
+      ),
     });
   })
   .delete("/api/notifications/logs", ({ res, ctx }) => {

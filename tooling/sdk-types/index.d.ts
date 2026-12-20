@@ -74,12 +74,19 @@ export interface ScriptRunRecoveryHint {
 }
 
 export interface ScriptRunOutcome {
+  /** Terminal run status. For hard failures, `throw` directly so the platform marks the run failed and emits `run.failed` instead of returning `skipped` / `summary`. */
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAt?: number;
   nextRunAfterSec?: number;
+  /** Optional short reason (fallback display when `summary` is omitted). */
   reason?: string;
+  /**
+   * One-line human-readable conclusion (recommended <= 80 chars), shown across Run History, Run Review, Schedule cooldown notes, and `run.finished` (`info`) pushes.
+   * If no notification rule matches `run.finished`, it is recorded without sending a push — `throw` for hard failure alerts.
+   */
   summary?: string;
   data?: Record<string, unknown>;
+  /** Machine-readable metrics merged with `ctx.run.setOutput` (64 KB cap) for `{{output.xxx}}` templates and webhooks. */
   output?: Record<string, unknown>;
   recovery?: ScriptRunRecoveryHint;
 }
@@ -451,6 +458,12 @@ export interface ApprovalAsyncReceipt {
 }
 
 export interface NotifyApi {
+  /**
+   * Sends a real-time business alert (`script.notify`, requires `notify.send`).
+   * - Use for partial failures or actionable mid-run warnings (then return `{ summary }` normally).
+   * - Avoid double alerts: for hard failures, `throw` directly to trigger `run.failed` — do not call `send()` and rethrow.
+   * - Delivery: real-time events are not automatically retried and honor rules, quiet hours, cooldown, and deduplication (only `ctx.interact.*` approvals bypass rules by default).
+   */
   send(message: string | NotifyMessage): Promise<void>;
 }
 

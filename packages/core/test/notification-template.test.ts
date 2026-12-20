@@ -14,6 +14,7 @@ describe("notification templates & run.finished routing", () => {
       runId: "run-42",
       metadata: {
         eventType: "run.finished",
+        error: "timeout",
         summary: "Signed in (+50 pts)",
         target: {
           id: "android:test-1",
@@ -28,6 +29,7 @@ describe("notification templates & run.finished routing", () => {
           label: "Daily Sync",
           status: "success",
           durationMs: 320,
+          duration: "320ms",
           summary: "Signed in (+50 pts)",
         },
       },
@@ -41,6 +43,10 @@ describe("notification templates & run.finished routing", () => {
       ),
     ).toBe(
       "[Test-Tablet 192.168.1.100:38491] (3/7) Daily Sync: Signed in (+50 pts) | Signed in (+50 pts) | +50 (balance=1280, tier=gold)",
+    );
+
+    expect(renderNotificationTemplate("{{eventType}}|{{duration}}|{{error}}", event)).toBe(
+      "run.finished|320ms|timeout",
     );
 
     // Missing keys and prototype traversal degrade safely to empty string

@@ -1,6 +1,6 @@
 import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId } from "@pilot/contracts";
 import { Camera, ChevronRight, Paperclip, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
 import { extractInlineOutputEntries } from "../components/history/RunOutputPanel.js";
 import {
@@ -40,6 +40,8 @@ export function HistoryPage() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const [activeRun, setActiveRun] = useState<RunSummaryItem | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  activeRunIdRef.current = activeRun?.runId ?? null;
   const [drawerTab, setDrawerTab] = useState<RunDetailDrawerTab>("overview");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -84,25 +86,34 @@ export function HistoryPage() {
     const matched = runs.find((r) => r.runId === subTab);
     if (matched) {
       setActiveRun(matched);
-      setDrawerTab("overview");
+      if (activeRunIdRef.current !== subTab) {
+        setDrawerTab("overview");
+      }
       return;
     }
-    if (loading) return;
+    if (loading || activeRunIdRef.current === subTab) return;
     let cancelled = false;
     void api
       .getRun(subTab)
       .then((res) => {
-        if (cancelled || !res.item) return;
+        if (cancelled) return;
+        if (!res.item) {
+          navigate("history", null, { query: readHashQuery().toString() });
+          pushToast(t("history.runNotFoundToast"), { tone: "info" });
+          return;
+        }
         setActiveRun(res.item);
         setDrawerTab("overview");
       })
       .catch(() => {
-        // 运行可能已清理，忽略静默失败
+        if (cancelled) return;
+        navigate("history", null, { query: readHashQuery().toString() });
+        pushToast(t("history.runNotFoundToast"), { tone: "info" });
       });
     return () => {
       cancelled = true;
     };
-  }, [subTab, runs, loading]);
+  }, [subTab, runs, loading, navigate, pushToast, t]);
 
   const isHeadlessRun = useCallback(
     (r: RunSummaryItem) => r.targetKind === "headless" || isHeadlessTargetId(r.targetId),
@@ -442,8 +453,13 @@ export function HistoryPage() {
         runId={activeRun?.runId ?? null}
         initialRun={activeRun}
         initialTab={drawerTab}
-        onClose={() => setActiveRun(null)}
-        onSelectRunId={(id) => navigate("history", id)}
+        onClose={() => {
+          setActiveRun(null);
+          if (subTab) {
+            navigate("history", null, { query: readHashQuery().toString() });
+          }
+        }}
+        onSelectRunId={(id) => navigate("history", id, { query: readHashQuery().toString() })}
         onAfterRerun={loadRuns}
       />
 

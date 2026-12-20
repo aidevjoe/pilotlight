@@ -100,7 +100,8 @@ export interface ScriptRunOutcome {
   nextRunAfterSec?: number;
   /**
    * 面向人类的一句话运行结论（建议 ≤ 80 字）。
-   * 平台统一将其展示在：执行历史列表、运行复盘顶部「运行结论」、定时计划巡检状态说明、以及平台 `run.finished` 推送正文。
+   * 平台统一将其展示在：执行历史列表、运行复盘顶部「运行结论」、定时计划巡检状态说明、以及平台 `run.finished`（`info`）推送正文。
+   * 注意：若无规则匹配 `run.finished`，仅记录不推送——彻底失败请直接 `throw`（触发 `run.failed`），不要只靠 `summary` 报警。
    */
   summary?: string;
   /** 可选：冷却/受阻/跳过原因说明；当未提供 `summary` 时自动作为展示兜底。 */
@@ -610,7 +611,9 @@ export interface ApprovalAsyncReceipt {
 export interface NotifyApi {
   /**
    * 发送脚本主动通知（事件类型 `script.notify`，需要 `notify.send` 权限）。
-   * 适合条件触发的业务告警或自定义强提醒；常规运行结论请通过 `return { summary }` 返回，由平台统一展示与编排。
+   * - 适用场景：运行正常结束但有部分异常/风控/余额不足等需关注的业务告警；调完后正常 `return { summary }`。
+   * - 避免双发：彻底失败请直接 `throw`（由平台发出 `run.failed`），**不要在 `catch` 里调用 `send()` 后又重新 `throw`**。
+   * - 投递规则：常规实时通知失败不自动重发；受通知规则、静默期、冷却与去重约束（仅审批类 `ctx.interact.*` 默认绕过）。
    */
   send(message: string | NotifyMessage): Promise<void>;
 }

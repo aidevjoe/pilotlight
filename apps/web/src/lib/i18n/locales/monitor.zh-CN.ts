@@ -262,4 +262,6 @@ export const monitorZhCN = {
   "history.approvalsTitle": "关联审批 ({count})",
   "history.approvalsPendingBadge": "{count} 待处理",
   "history.approvalsTriggeredByBadge": "由此审批触发",
+  "history.runNotFoundToast": "该运行记录不存在或已被清理",
+  "history.notificationsTitle": "通知投递记录 ({count})",
 } as const satisfies Record<keyof typeof monitorEnUS, string>;

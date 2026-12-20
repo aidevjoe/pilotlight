@@ -19,36 +19,31 @@ const t = createMessageCatalog({
     "notify.run.durationMinutesSeconds": "{minutes}m {seconds}s",
     "notify.run.durationMinutes": "{minutes}m",
     "notify.run.headlessName": "Headless Pool",
-    "notify.run.targetHeadlessLine": "Target: {name}",
-    "notify.run.targetDeviceLine": "Device: {name}{addrSuffix}",
     "notify.run.connHintWithAddr":
       "Hint: Device connection error (current address {addr}); device may be powered off, offline, or wireless ADB port changed",
     "notify.run.connHintNoAddr":
       "Hint: Device connection error; check device power, network, or wireless ADB status",
     "notify.run.snapshotCaptured": "Failure snapshot: captured",
-    "notify.run.runIdLine": "Run ID: {runId}",
     "notify.run.durationLine": "Duration: {duration}{retryPart}",
     "notify.run.outputLine": "Output: {output}",
     "notify.run.resultLine": "Result: {result}",
-    "notify.run.summaryLine": "Summary: {summary}",
     "notify.run.errorLine": "Error: {error}",
     "notify.run.retryPart": " · Retries: {used}/{max}",
-    "notify.run.queueStepFailedTitle": "[{target}] Step failed: {stepLabel}",
+    "notify.run.queueStepFailedTitle": "Run failed: {stepLabel}",
     "notify.run.queueStepProgress": " · Step {index}/{total} (ok {ok} / failed {failed})",
     "notify.run.queueTaskLine": "Task: {label}{progressPart}",
-    "notify.run.queueFinishedTitle": "[{target}] Run finished: {label}",
+    "notify.run.queueFinishedTitle": "Run finished: {label}",
     "notify.run.queueFinishedProgress":
       "Progress: {ok}/{total} steps completed · Duration: {duration}",
-    "notify.run.patrolStepFailedTitle": "[{target}] Patrol failed: {stepLabel}",
+    "notify.run.patrolStepFailedTitle": "Patrol failed: {stepLabel}",
     "notify.run.patrolStepLine": "Patrol: {label} · Item {index}/{total}",
-    "notify.run.patrolFinishedTitle": "[{target}] Patrol finished: {label}",
+    "notify.run.patrolFinishedTitle": "Patrol finished: {label}",
     "notify.run.patrolFinishedResult":
-      "Result: checked {checked}, claimed {claimed} · Duration: {duration}",
-    "notify.run.scriptFailedTitle": "[{target}] Script failed: {displayName}",
-    "notify.run.scriptLine": "Script: {displayName}",
-    "notify.run.scriptFinishedTitle": "[{target}] Script finished: {displayName}",
-    "notify.run.scriptFinishedLine": "Script: {displayName} · Duration: {duration}",
-    "notify.run.recoverySkippedTitle": "[Headless Pool] Recovery skipped: {recoveryTarget}",
+      "Stats: checked {checked}, claimed {claimed} · Duration: {duration}",
+    "notify.run.scriptFailedTitle": "Script failed: {displayName}",
+    "notify.run.scriptFinishedTitle": "Script finished: {displayName}",
+    "notify.run.scriptFinishedLine": "Duration: {duration}",
+    "notify.run.recoverySkippedTitle": "Recovery skipped: {recoveryTarget}",
     "notify.run.recoverySkippedBody":
       "Headless script blocked ({reason}); no enabled physical device available for recovery {recoveryTarget}",
     "notify.run.interventionDefaultTitle": "Manual intervention required",
@@ -68,34 +63,29 @@ const t = createMessageCatalog({
     "notify.run.durationMinutesSeconds": "{minutes}分{seconds}秒",
     "notify.run.durationMinutes": "{minutes}分",
     "notify.run.headlessName": "无设备池",
-    "notify.run.targetHeadlessLine": "运行目标：{name}",
-    "notify.run.targetDeviceLine": "设备：{name}{addrSuffix}",
     "notify.run.connHintWithAddr":
       "提示：设备连接异常（当前登记地址 {addr}），可能因设备关机、断网或无线调试端口变更导致",
     "notify.run.connHintNoAddr": "提示：设备连接异常，请检查设备电源、网络或无线调试连接状态",
     "notify.run.snapshotCaptured": "现场快照：已自动保存",
-    "notify.run.runIdLine": "运行 ID：{runId}",
     "notify.run.durationLine": "耗时：{duration}{retryPart}",
     "notify.run.outputLine": "输出：{output}",
     "notify.run.resultLine": "结果：{result}",
-    "notify.run.summaryLine": "说明：{summary}",
     "notify.run.errorLine": "错误：{error}",
     "notify.run.retryPart": " · 重试：{used}/{max}",
-    "notify.run.queueStepFailedTitle": "[{target}] 步骤失败：{stepLabel}",
+    "notify.run.queueStepFailedTitle": "任务失败：{stepLabel}",
     "notify.run.queueStepProgress": " · 步骤 {index}/{total}（成功 {ok} / 失败 {failed}）",
     "notify.run.queueTaskLine": "任务：{label}{progressPart}",
-    "notify.run.queueFinishedTitle": "[{target}] 任务完成：{label}",
+    "notify.run.queueFinishedTitle": "任务完成：{label}",
     "notify.run.queueFinishedProgress": "进度：已完成 {ok}/{total} 步 · 耗时：{duration}",
-    "notify.run.patrolStepFailedTitle": "[{target}] 巡检失败：{stepLabel}",
+    "notify.run.patrolStepFailedTitle": "巡检失败：{stepLabel}",
     "notify.run.patrolStepLine": "巡检：{label} · 项 {index}/{total}",
-    "notify.run.patrolFinishedTitle": "[{target}] 巡检完成：{label}",
+    "notify.run.patrolFinishedTitle": "巡检完成：{label}",
     "notify.run.patrolFinishedResult":
-      "结果：检查 {checked} 项，触发 {claimed} 项 · 耗时：{duration}",
-    "notify.run.scriptFailedTitle": "[{target}] 脚本失败：{displayName}",
-    "notify.run.scriptLine": "脚本：{displayName}",
-    "notify.run.scriptFinishedTitle": "[{target}] 脚本完成：{displayName}",
-    "notify.run.scriptFinishedLine": "脚本：{displayName} · 耗时：{duration}",
-    "notify.run.recoverySkippedTitle": "[无设备池] 恢复脚本已跳过：{recoveryTarget}",
+      "统计：检查 {checked} 项，触发 {claimed} 项 · 耗时：{duration}",
+    "notify.run.scriptFailedTitle": "脚本失败：{displayName}",
+    "notify.run.scriptFinishedTitle": "脚本完成：{displayName}",
+    "notify.run.scriptFinishedLine": "耗时：{duration}",
+    "notify.run.recoverySkippedTitle": "恢复脚本已跳过：{recoveryTarget}",
     "notify.run.recoverySkippedBody":
       "无设备脚本触发受阻（{reason}），当前无可用的已启用物理设备执行恢复脚本 {recoveryTarget}",
     "notify.run.interventionDefaultTitle": "需要人工介入",
@@ -234,13 +224,11 @@ function resolveTargetDisplayName(target: NotificationTargetInfo, locale: AppLoc
   return target.name || target.id;
 }
 
-function formatTargetLine(target: NotificationTargetInfo, locale: AppLocale): string {
-  const displayName = resolveTargetDisplayName(target, locale);
+function formatTargetTitlePrefix(target: NotificationTargetInfo, locale: AppLocale): string {
   if (target.kind === "headless") {
-    return t(locale, "notify.run.targetHeadlessLine", { name: displayName });
+    return "";
   }
-  const addrSuffix = target.transportAddr ? ` (${target.transportAddr})` : "";
-  return t(locale, "notify.run.targetDeviceLine", { name: displayName, addrSuffix });
+  return `[${resolveTargetDisplayName(target, locale)}] `;
 }
 
 function formatConnectionHint(
@@ -288,7 +276,6 @@ export function buildQueueStepFailedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
   const retryPart =
     input.maxRetries > 0
@@ -308,27 +295,24 @@ export function buildQueueStepFailedNotification(input: {
       : "";
 
   const lines: string[] = [
-    formatTargetLine(target, loc),
+    t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }),
     t(loc, "notify.run.queueTaskLine", { label: input.runLabel, progressPart }),
+    t(loc, "notify.run.durationLine", { duration, retryPart }),
   ];
-  lines.push(t(loc, "notify.run.durationLine", { duration, retryPart }));
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
     lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
   }
-  lines.push(t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }));
   const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
     lines.push(t(loc, "notify.run.snapshotCaptured"));
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
   return {
-    title: t(loc, "notify.run.queueStepFailedTitle", {
-      target: targetName,
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.queueStepFailedTitle", {
       stepLabel: input.stepLabel,
-    }),
+    })}`,
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -337,6 +321,7 @@ export function buildQueueStepFailedNotification(input: {
     dedupKey: `run.failed:${input.activityId}:${target.id}`,
     metadata: {
       eventType: "run.failed",
+      error: truncateErrorText(input.errorText),
       scriptId: input.scriptId,
       entryId: input.entryId,
       target: buildTargetMetadata(target, loc),
@@ -354,6 +339,7 @@ export function buildQueueStepFailedNotification(input: {
         label: input.runLabel,
         status: "failed",
         durationMs: input.durationMs,
+        duration,
         scriptId: input.scriptId,
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
@@ -379,31 +365,29 @@ export function buildQueueFinishedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
-  const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.queueFinishedProgress", {
-      ok: input.completedCount,
-      total: input.totalSteps,
-      duration,
-    }),
-  ];
+  const lines: string[] = [];
   const summary = input.summaryText?.trim();
   if (summary) {
-    lines.push(t(loc, "notify.run.summaryLine", { summary }));
+    lines.push(t(loc, "notify.run.resultLine", { result: summary }));
   } else {
     const outputBrief = formatOutputBrief(input.output);
     if (outputBrief) {
       lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
     } else if (input.reason && input.reason !== "Queue completed") {
-      lines.push(t(loc, "notify.run.summaryLine", { summary: input.reason }));
+      lines.push(t(loc, "notify.run.resultLine", { result: input.reason }));
     }
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
+  lines.push(
+    t(loc, "notify.run.queueFinishedProgress", {
+      ok: input.completedCount,
+      total: input.totalSteps,
+      duration,
+    }),
+  );
 
   return {
-    title: t(loc, "notify.run.queueFinishedTitle", { target: targetName, label: input.runLabel }),
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.queueFinishedTitle", { label: input.runLabel })}`,
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -422,6 +406,7 @@ export function buildQueueFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        duration,
         ...(summary ? { summary } : {}),
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
@@ -450,30 +435,26 @@ export function buildPatrolStepFailedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, loc),
+    t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }),
     t(loc, "notify.run.patrolStepLine", {
       label: input.runLabel,
       index: input.stepIndex,
       total: input.totalSteps,
     }),
     t(loc, "notify.run.durationLine", { duration, retryPart: "" }),
-    t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }),
   ];
   const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
     lines.push(t(loc, "notify.run.snapshotCaptured"));
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
   return {
-    title: t(loc, "notify.run.patrolStepFailedTitle", {
-      target: targetName,
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.patrolStepFailedTitle", {
       stepLabel: input.stepLabel,
-    }),
+    })}`,
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -482,6 +463,7 @@ export function buildPatrolStepFailedNotification(input: {
     dedupKey: `run.failed:${input.activityId}:${target.id}`,
     metadata: {
       eventType: "run.failed",
+      error: truncateErrorText(input.errorText),
       target: buildTargetMetadata(target, loc),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
@@ -497,6 +479,7 @@ export function buildPatrolStepFailedNotification(input: {
         label: input.runLabel,
         status: "failed",
         durationMs: input.durationMs,
+        duration,
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
@@ -521,29 +504,27 @@ export function buildPatrolFinishedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
-  const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.patrolFinishedResult", {
-      checked: input.checkedCount,
-      claimed: input.claimedCount,
-      duration,
-    }),
-  ];
+  const lines: string[] = [];
   const summary = input.summaryText?.trim();
   if (summary) {
-    lines.push(t(loc, "notify.run.summaryLine", { summary }));
+    lines.push(t(loc, "notify.run.resultLine", { result: summary }));
   } else {
     const outputBrief = formatOutputBrief(input.output);
     if (outputBrief) {
       lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
     }
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
+  lines.push(
+    t(loc, "notify.run.patrolFinishedResult", {
+      checked: input.checkedCount,
+      claimed: input.claimedCount,
+      duration,
+    }),
+  );
 
   return {
-    title: t(loc, "notify.run.patrolFinishedTitle", { target: targetName, label: input.runLabel }),
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.patrolFinishedTitle", { label: input.runLabel })}`,
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -562,6 +543,7 @@ export function buildPatrolFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        duration,
         ...(summary ? { summary } : {}),
         ...(input.scriptId ? { scriptId: input.scriptId } : {}),
         ...(input.entryId ? { entryId: input.entryId } : {}),
@@ -588,30 +570,25 @@ export function buildScriptFailedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.scriptLine", { displayName: input.displayName }),
+    t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }),
     t(loc, "notify.run.durationLine", { duration, retryPart: "" }),
   ];
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
     lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
   }
-  lines.push(t(loc, "notify.run.errorLine", { error: truncateErrorText(input.errorText) }));
   const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
     lines.push(t(loc, "notify.run.snapshotCaptured"));
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
 
   return {
-    title: t(loc, "notify.run.scriptFailedTitle", {
-      target: targetName,
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.scriptFailedTitle", {
       displayName: input.displayName,
-    }),
+    })}`,
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -620,6 +597,7 @@ export function buildScriptFailedNotification(input: {
     dedupKey: `run.failed:${input.activityId}:${target.id}`,
     metadata: {
       eventType: "run.failed",
+      error: truncateErrorText(input.errorText),
       target: buildTargetMetadata(target, loc),
       scriptId: input.scriptId,
       entryId: input.entryId,
@@ -629,6 +607,7 @@ export function buildScriptFailedNotification(input: {
         label: input.runLabel,
         status: "failed",
         durationMs: input.durationMs,
+        duration,
         scriptId: input.scriptId,
         ...(input.entryId ? { entryId: input.entryId } : {}),
       },
@@ -652,12 +631,8 @@ export function buildScriptFinishedNotification(input: {
 }): NotificationEvent {
   const loc = normalizeAppLocale(input.locale);
   const { target } = input;
-  const targetName = resolveTargetDisplayName(target, loc);
   const duration = formatNotificationDuration(input.durationMs, loc);
-  const lines: string[] = [
-    formatTargetLine(target, loc),
-    t(loc, "notify.run.scriptFinishedLine", { displayName: input.displayName, duration }),
-  ];
+  const lines: string[] = [];
   const summary = input.summaryText?.trim();
   if (summary) {
     lines.push(t(loc, "notify.run.resultLine", { result: summary }));
@@ -667,13 +642,12 @@ export function buildScriptFinishedNotification(input: {
       lines.push(t(loc, "notify.run.outputLine", { output: outputBrief }));
     }
   }
-  lines.push(t(loc, "notify.run.runIdLine", { runId: input.runId }));
+  lines.push(t(loc, "notify.run.scriptFinishedLine", { duration }));
 
   return {
-    title: t(loc, "notify.run.scriptFinishedTitle", {
-      target: targetName,
+    title: `${formatTargetTitlePrefix(target, loc)}${t(loc, "notify.run.scriptFinishedTitle", {
       displayName: input.displayName,
-    }),
+    })}`,
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -692,6 +666,7 @@ export function buildScriptFinishedNotification(input: {
         label: input.runLabel,
         status: "success",
         durationMs: input.durationMs,
+        duration,
         ...(summary ? { summary } : {}),
         scriptId: input.scriptId,
         ...(input.entryId ? { entryId: input.entryId } : {}),
@@ -764,5 +739,91 @@ export function formatWatchdogAlertNotification(input: {
       elapsedSec: input.elapsedSec,
       abortedPart: input.aborted ? t(loc, "notify.run.watchdogAbortedPart") : "",
     }),
+  };
+}
+
+export interface RunNotificationOutcomeLog {
+  level: "info" | "warn";
+  message: string;
+  meta: Record<string, unknown>;
+}
+
+/**
+ * Formats a concise lifecycle/warn trace log summarizing where a script run's
+ * notifications went (or would go in dry-run), flagging double-alerts
+ * (`script.notify` + `run.failed`) and silent `blocked` outcomes.
+ */
+export function formatRunNotificationOutcomeLog(input: {
+  dryRun: boolean;
+  status: "success" | "failed" | "stopped";
+  scriptNotifyCount: number;
+  hasSummary: boolean;
+  hasOutput: boolean;
+  scriptStatus?: string;
+  hasRecovery?: boolean;
+}): RunNotificationOutcomeLog {
+  const { dryRun, status, scriptNotifyCount, hasSummary, hasOutput, scriptStatus, hasRecovery } =
+    input;
+  const meta: Record<string, unknown> = {
+    dryRun,
+    status,
+    scriptNotifyCount,
+    hasSummary,
+    hasOutput,
+    ...(scriptStatus ? { scriptStatus } : {}),
+  };
+
+  if (dryRun) {
+    const wouldEmit = status === "failed" ? "run.failed" : "run.finished";
+    return {
+      level: status === "failed" && scriptNotifyCount > 0 ? "warn" : "info",
+      message:
+        status === "failed" && scriptNotifyCount > 0
+          ? `[dry-run] Notifications suppressed: would emit both script.notify (${scriptNotifyCount}) and run.failed — pick one to avoid double alerts`
+          : `[dry-run] Notifications suppressed: would emit ${wouldEmit}${scriptNotifyCount > 0 ? ` (script.notify: ${scriptNotifyCount})` : ""}`,
+      meta: { ...meta, wouldEmit },
+    };
+  }
+
+  if (status === "failed") {
+    if (scriptNotifyCount > 0) {
+      return {
+        level: "warn",
+        message: `Double-alert detected: run emitted script.notify (${scriptNotifyCount}) and also failed (run.failed). Call ctx.notify.send() and return { summary }, or throw without calling send().`,
+        meta: { ...meta, emittedEvent: "run.failed", doubleAlert: true },
+      };
+    }
+    return {
+      level: "info",
+      message:
+        "Notification dispatched: run.failed (severity: error, no auto-retry, 10m dedup window)",
+      meta: { ...meta, emittedEvent: "run.failed" },
+    };
+  }
+
+  if (
+    status === "success" &&
+    scriptStatus === "blocked" &&
+    scriptNotifyCount === 0 &&
+    !hasRecovery
+  ) {
+    return {
+      level: "warn",
+      message:
+        'Script returned status "blocked" without recovery hint or ctx.notify.send(); notify rules only push run.finished if explicitly subscribed.',
+      meta: { ...meta, emittedEvent: "run.finished" },
+    };
+  }
+
+  const summaryNote = hasSummary
+    ? "summary provided"
+    : hasOutput
+      ? "no summary (fallback to output)"
+      : "no summary";
+  const notifyPart = scriptNotifyCount > 0 ? `; script.notify emitted: ${scriptNotifyCount}` : "";
+  return {
+    level: "info",
+    message: `Notification emitted: run.finished (info, ${summaryNote}${notifyPart}; delivered only if a notification rule subscribes to run.finished)`,
+    meta: { ...meta, emittedEvent: "run.finished" },
   };
 }

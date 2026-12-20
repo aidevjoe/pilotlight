@@ -77,7 +77,7 @@ describe("run-result single source of truth & finished notifications", () => {
       summaryText: "Claimed reward, next run in 4h",
       output: { result: "OK", credits_gained: 10 },
     });
-    expect(patrolEvt.body).toContain("Summary: Claimed reward, next run in 4h");
+    expect(patrolEvt.body).toContain("Result: Claimed reward, next run in 4h");
     expect(patrolEvt.body).not.toContain("credits_gained");
     expect(patrolEvt.metadata?.summary).toBe("Claimed reward, next run in 4h");
 
@@ -93,7 +93,7 @@ describe("run-result single source of truth & finished notifications", () => {
       summaryText: "Check-in: +50 · Patrol: OK",
       output: { step_count: 2 },
     });
-    expect(queueEvt.body).toContain("Summary: Check-in: +50 · Patrol: OK");
+    expect(queueEvt.body).toContain("Result: Check-in: +50 · Patrol: OK");
     expect(queueEvt.body).not.toContain("step_count");
     expect(queueEvt.metadata?.summary).toBe("Check-in: +50 · Patrol: OK");
   });

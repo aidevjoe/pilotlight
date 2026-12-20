@@ -375,6 +375,8 @@ export class NotificationService implements NotificationServiceContract {
       dedupKey: rendered.dedupKey,
       severity: rendered.severity,
       title: rendered.title,
+      body: rendered.body,
+      runId: rendered.runId,
       status: "queued",
       errorMessage: rule
         ? `Buffered during rule quiet hours (until ${rule.quietEnd ?? "end"})`
@@ -395,6 +397,8 @@ export class NotificationService implements NotificationServiceContract {
         dedupKey: event.dedupKey,
         severity: event.severity,
         title: event.title,
+        body: event.body,
+        runId: event.runId,
         status: "failed",
         errorMessage: `Unknown notification channel type: ${channel.type}`,
         createdAt: nowMs,
@@ -408,6 +412,8 @@ export class NotificationService implements NotificationServiceContract {
         dedupKey: event.dedupKey,
         severity: event.severity,
         title: event.title,
+        body: event.body,
+        runId: event.runId,
         status: "sent",
         createdAt: nowMs,
       });
@@ -418,6 +424,8 @@ export class NotificationService implements NotificationServiceContract {
         dedupKey: event.dedupKey,
         severity: event.severity,
         title: event.title,
+        body: event.body,
+        runId: event.runId,
         status: "failed",
         errorMessage: error instanceof Error ? error.message : String(error),
         createdAt: nowMs,
@@ -490,6 +498,8 @@ export class NotificationService implements NotificationServiceContract {
             dedupKey: event.dedupKey,
             severity: event.severity,
             title: event.title,
+            body: event.body,
+            runId: event.runId,
             status: "suppressed",
             errorMessage: "Suppressed by quiet hours",
             createdAt: nowMs,
@@ -518,6 +528,8 @@ export class NotificationService implements NotificationServiceContract {
           dedupKey: event.dedupKey,
           severity: event.severity,
           title: event.title,
+          body: event.body,
+          runId: event.runId,
           status: "suppressed",
           errorMessage: resolved.suppressedReason,
           createdAt: nowMs,
@@ -534,6 +546,8 @@ export class NotificationService implements NotificationServiceContract {
           dedupKey: event.dedupKey,
           severity: event.severity,
           title: event.title,
+          body: event.body,
+          runId: event.runId,
           status: "deduped",
           errorMessage: `Suppressed by ${Math.round(this.dedupWindowMs / 1000)}s dedup window`,
           createdAt: nowMs,
@@ -870,6 +884,7 @@ export class NotificationService implements NotificationServiceContract {
         channelId: channel.channelId,
         severity: event.severity,
         title: event.title,
+        body: event.body,
         status: "sent",
       });
     } catch (error) {
@@ -877,6 +892,7 @@ export class NotificationService implements NotificationServiceContract {
         channelId: channel.channelId,
         severity: event.severity,
         title: event.title,
+        body: event.body,
         status: "failed",
         errorMessage: error instanceof Error ? error.message : String(error),
       });

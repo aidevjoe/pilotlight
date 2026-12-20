@@ -266,4 +266,6 @@ export const monitorEnUS = {
   "history.approvalsTitle": "Approvals ({count})",
   "history.approvalsPendingBadge": "{count} pending",
   "history.approvalsTriggeredByBadge": "Triggered by this approval",
+  "history.runNotFoundToast": "Run record no longer exists or has been pruned",
+  "history.notificationsTitle": "Notification Deliveries ({count})",
 } as const;

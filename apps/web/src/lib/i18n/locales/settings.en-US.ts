@@ -29,7 +29,7 @@ export const settingsEnUS = {
   "settings.section.notifications.label": "Notifications",
   "settings.section.notifications.title": "Notifications",
   "settings.section.notifications.subtitle":
-    "Manage notification channels, event routing rules, and delivery history",
+    "Manage channels, notification rules, and delivery history",
   "settings.section.runtime.label": "Runtime & Network",
   "settings.section.runtime.title": "Runtime & Network",
   "settings.section.runtime.subtitle":
@@ -778,7 +778,7 @@ export const settingsEnUS = {
   "settings.audit.actorLabel.system": "System",
   "settings.audit.actorLabel.apiToken": "API Token",
   "settings.audit.actorLabel.snippetEval": "Snippet Eval",
-  "settings.audit.actorLabel.draftEval": "Draft Script",
+  "settings.audit.actorLabel.draftEval": "Unsaved Draft Run",
   "settings.audit.actorLabel.aiService": "AI Service",
   "settings.audit.actorLabel.anonymous": "Anonymous",
   "settings.audit.actorLabel.unknown": "Unknown",
@@ -988,6 +988,10 @@ export const settingsEnUS = {
   "settings.ai.usageRowCalls": "{count, plural, one {# call} other {# calls}}",
   "settings.ai.usageByProvider": "By Provider",
   "settings.ai.usageByScript": "By Script",
+  "settings.ai.usageSnippetEval": "Snippet Eval",
+  "settings.ai.usageSnippetEvalSub": "Unbound · Editor / API",
+  "settings.ai.usageDraftEval": "Unsaved Draft Run",
+  "settings.ai.usageDraftEvalSub": "Script Editor",
   "settings.ai.usageEmpty":
     "No AI invocations recorded yet. Token usage will appear here once scripts call ctx.ai.",
   "settings.ai.fieldPriority": "Priority (lower first)",

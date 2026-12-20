@@ -301,15 +301,21 @@ interface ScriptRunOutcome {
 | `"blocked"` | Needs human intervention (CAPTCHA, expired login); optionally pair with `recovery` or `ctx.notify.send` |
 | `"skipped"` | Preconditions not met or run cancelled |
 
-### Three-Exit Result Contract (Where Each Field Appears)
+### Three-Exit Result Contract (Success, Partial Warning & Failure)
 
-To keep every surface consistent without duplicating messages, Pilotlight separates script output into three distinct exits:
+To keep every surface consistent without duplicating messages, Pilotlight separates script outcomes into four clear paths (three explicit exits plus automatic failure alerts):
 
-| Exit | Purpose | Where It Appears |
-| --- | --- | --- |
-| `return { summary }` (falls back to `reason`) | **Human-readable conclusion** (1 concise line) | **1.** Push Notification (`run.finished` body & `{{summary}}`) · **2.** Schedules → Auto-Cooldown Status Note · **3.** Run History row subtitle · **4.** Top of Run Review drawer & Steps tab |
-| `ctx.run.setOutput(data)` / `return { output }` | **Machine-readable metrics** (numbers, booleans, structured KV) | Run Review → Run Output panel, Daily Digest aggregation, Webhook sync response, notification template `{{output.key}}` (and History fallback only when `summary` is omitted) |
-| `ctx.notify.send(...)` | **Real-time business alert** (`script.notify`) | Immediate push for business events (e.g. price drop, quota low, login expired). Avoid calling it just to repeat routine completion summaries — return `summary` instead. |
+| Pattern | Platform Event & Severity | Run Status | Where It Appears & When to Use |
+| --- | --- | --- | --- |
+| `return { summary }` (falls back to `reason`) | `run.finished` (`info`) | Finished | **1.** Push Notification (`run.finished` body & `{{summary}}`) · **2.** Schedules → Auto-Cooldown Status Note · **3.** Run History subtitle · **4.** Top of Run Review drawer. If no rule matches `run.finished`, the run is recorded without pushing a notification. |
+| `ctx.run.setOutput(data)` / `return { output }` | None | — | Run Review → Run Output panel, Daily Digest aggregation, Webhook sync response, notification template `{{output.key}}` (History fallback only when `summary` is omitted) |
+| `ctx.notify.send(...)` + `return { summary }` | `script.notify` (`info` / `warn` / `error`) | Finished | **Partial success or business warning** (e.g. 2/3 accounts succeeded, 1 hit risk control or low balance). Return normally after calling `send()` — do not rethrow. |
+| `throw new Error(...)` | `run.failed` (`error`, emitted automatically) | **Failed** | **Hard task failure** (e.g. check-in button missing, API error, timeout). Auto-attaches error text (truncated to 500 chars), optional `output` summary, ADB/transport hint, and failure screenshot (when `attachFailureScreenshots` is enabled). |
+
+::: tip Common Check-In Script Pitfalls
+- **Do not rely on `return { summary: "Check-in failed" }` for failure alerts**: the platform still marks the run as finished and emits `info`-level `run.finished`; users subscribed only to `run.failed` alerts will miss it silently.
+- **Do not call `ctx.notify.send()` inside `catch` and then rethrow**: they use different `eventType` and `dedupKey` values, causing users to receive both `script.notify` and `run.failed`.
+:::
 
 ## 6. Run Metadata, Lifecycle & Dry-Run (`ctx.run` / `ctx.sleep` / `ctx.signal`) {#lifecycle}
 
@@ -385,7 +391,13 @@ ctx.notify.send(
 ): Promise<void>
 ```
 
-Sends an immediate business alert (`script.notify`) through configured notification channels. Use it for actionable mid-run or threshold alerts (e.g. price drop, expired cookie, low balance); for routine run completion summaries, prefer returning `{ summary }` so the conclusion renders consistently across all surfaces. `script.notify` is included in the platform's pre-configured “Default Notifications” rule and can be customized or routed to dedicated channels in Settings → Notifications. Optional `actionUrl` sets the click-through target (`/#/...`, `#/...`, or `https?://...` up to 2048 chars; defaults to the current run detail page).
+Sends an immediate business alert (`script.notify`) through configured notification channels. Use it for actionable mid-run or threshold alerts (e.g. price drop, expired cookie, low balance); for routine run completion summaries, return `{ summary }`, and for hard failures, `throw` so the platform emits `run.failed`. `script.notify` is included in the platform's pre-configured “Default Notifications” rule and can be customized or routed to dedicated channels in Settings → Notifications. Optional `actionUrl` sets the click-through target (`/#/...`, `#/...`, or `https?://...` up to 2048 chars; defaults to the current run detail page).
+
+**Delivery, Retry & Deduplication**:
+- **No automatic retry for real-time events**: `run.failed`, `run.finished`, and `script.notify` are delivered once per matched channel; failed deliveries log `status: "failed"` with `errorMessage` and are not requeued.
+- **Buffered digests do retry**: Events deferred by quiet hours (when `bufferQuietHours` is enabled and severity is not `critical`) are queued and flushed as `quiet_digest` (retrying after **5 minutes** per channel on failure). `digest.daily` retries after **15 minutes** if all channels fail.
+- **Deduplication & cooldown**: `run.failed` uses `dedupKey` `run.failed:${activityId}:${target.id}` (default **10-minute** dedup window); `run.finished` uses `run.finished:${runId}`; rule `cooldownSeconds` is keyed by `ruleId + targetId + (dedupKey || title)`.
+- **Rule bypass**: `script.notify` and `run.failed` both honor notification rules, quiet hours, cooldown, and deduplication. Only interactive approval prompts (`ctx.interact.*`) bypass rules by default.
 
 ### `ctx.interact.waitForApproval(request)` & `requestApproval(request)`
 

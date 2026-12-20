@@ -135,3 +135,22 @@ export function formatActiveRunLabel(
   const resolved = baseLabel || stepLabel || (fallbackOwnerLabel?.trim() ?? "");
   return resolved || null;
 }
+
+export function formatDeliveryStatus(status: string): { label: string; tone: BadgeTone } {
+  switch (status) {
+    case "sent":
+      return { label: translate("notify.delivery.sent"), tone: "success" };
+    case "failed":
+      return { label: translate("notify.delivery.failed"), tone: "danger" };
+    case "deduped":
+      return { label: translate("notify.delivery.deduped"), tone: "neutral" };
+    case "suppressed":
+      return { label: translate("notify.delivery.suppressed"), tone: "neutral" };
+    case "queued":
+      return { label: translate("notify.delivery.queued"), tone: "info" };
+    case "skipped":
+      return { label: translate("notify.delivery.skipped"), tone: "neutral" };
+    default:
+      return { label: status, tone: "neutral" };
+  }
+}

@@ -1141,13 +1141,23 @@ export function AiSection() {
                             >
                               <div className="pl-row pl-gap-1-5 pl-min-w-0">
                                 {row.scriptId === "__eval_snippet" ? (
-                                  <span className="pl-font-medium" title={row.scriptId}>
-                                    {t("settings.audit.actorLabel.snippetEval")}
-                                  </span>
+                                  <>
+                                    <span className="pl-font-medium" title={row.scriptId}>
+                                      {t("settings.ai.usageSnippetEval")}
+                                    </span>
+                                    <span className="muted">
+                                      {t("settings.ai.usageSnippetEvalSub")}
+                                    </span>
+                                  </>
                                 ) : row.scriptId === "__eval_draft" ? (
-                                  <span className="pl-font-medium" title={row.scriptId}>
-                                    {t("settings.audit.actorLabel.draftEval")}
-                                  </span>
+                                  <>
+                                    <span className="pl-font-medium" title={row.scriptId}>
+                                      {t("settings.ai.usageDraftEval")}
+                                    </span>
+                                    <span className="muted">
+                                      {t("settings.ai.usageDraftEvalSub")}
+                                    </span>
+                                  </>
                                 ) : row.scriptName && row.scriptName !== row.scriptId ? (
                                   <>
                                     <span className="pl-font-medium">{row.scriptName}</span>

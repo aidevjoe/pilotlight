@@ -67,12 +67,29 @@ export function renderNotificationTemplate(
       : typeof metaRun?.summary === "string"
         ? metaRun.summary
         : "";
+  const eventType = typeof meta.eventType === "string" ? meta.eventType : "";
+  const errorText =
+    typeof meta.error === "string"
+      ? meta.error
+      : typeof metaRun?.error === "string"
+        ? metaRun.error
+        : "";
+  const durationText =
+    typeof metaRun?.duration === "string"
+      ? metaRun.duration
+      : typeof meta.duration === "string"
+        ? meta.duration
+        : "";
   const scope: Record<string, unknown> = {
     title: event.title,
     body: event.body,
     summary: summaryText,
+    error: errorText,
+    duration: durationText,
+    eventType,
     severity: event.severity,
     runId: event.runId ?? "",
+    ts: event.ts ?? 0,
     target: {
       id: event.targetId ?? "",
       kind: event.targetKind ?? "",

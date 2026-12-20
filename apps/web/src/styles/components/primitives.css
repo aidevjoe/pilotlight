@@ -1587,3 +1587,17 @@ tr[data-disabled="true"] > td:not(.pl-actions-cell) {
   opacity: 0.58;
   transition: opacity var(--transition-fast);
 }
+
+.pl-pre-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 200px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

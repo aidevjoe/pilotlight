@@ -118,6 +118,8 @@ export interface NotificationDeliveryLog {
   dedupKey?: string;
   severity: NotificationSeverity;
   title: string;
+  body?: string;
+  runId?: string;
   status: "sent" | "failed" | "deduped" | "suppressed" | "queued";
   errorMessage?: string;
   createdAt: number;

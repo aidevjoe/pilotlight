@@ -30,6 +30,7 @@ import {
   buildScriptFinishedNotification,
   formatDefaultQueueLabel,
   formatPatrolRunLabel,
+  formatRunNotificationOutcomeLog,
   isConnectionErrorMessage,
   type NotificationTargetInfo,
   normalizeAppLocale,
@@ -1389,21 +1390,32 @@ export class RunManager {
           skipOcrEnsure: !needsOcr,
           skipAutoUnlock: !needsDeviceAccess,
           execute: async ({ lease, control, trace, session }) => {
-            const res = await this.executeStepScript({
-              runId,
-              target,
-              lease,
-              scriptId: script.scriptId,
-              entryId: input.entryId,
-              dryRun,
-              session,
-              control,
-              trace,
-              params: input.params,
-              recovery: input.recovery,
-              redactSecrets: input.redactSecrets,
-              approval: input.approval,
+            let scriptNotifyCount = 0;
+            const detachNotifyWatch = this.opts.eventBus.on("notification:emit", (evt) => {
+              if (evt.runId === runId && evt.metadata?.eventType === "script.notify") {
+                scriptNotifyCount += 1;
+              }
             });
+            let res: Awaited<ReturnType<RunManager["executeStepScript"]>>;
+            try {
+              res = await this.executeStepScript({
+                runId,
+                target,
+                lease,
+                scriptId: script.scriptId,
+                entryId: input.entryId,
+                dryRun,
+                session,
+                control,
+                trace,
+                params: input.params,
+                recovery: input.recovery,
+                redactSecrets: input.redactSecrets,
+                approval: input.approval,
+              });
+            } finally {
+              detachNotifyWatch();
+            }
 
             const leaseLost = lease.isLeaseLost();
             const status = leaseLost
@@ -1494,6 +1506,26 @@ export class RunManager {
                   ts: finishedAt,
                 }),
               );
+            }
+            if (!stoppedByUser) {
+              const outObj =
+                res.output && typeof res.output === "object" && !Array.isArray(res.output)
+                  ? (res.output as { status?: unknown; recovery?: unknown })
+                  : undefined;
+              const notifyLog = formatRunNotificationOutcomeLog({
+                dryRun,
+                status,
+                scriptNotifyCount,
+                hasSummary: Boolean(stepSummary),
+                hasOutput: Boolean(finalOutput && Object.keys(finalOutput).length > 0),
+                scriptStatus: typeof outObj?.status === "string" ? outObj.status : undefined,
+                hasRecovery: Boolean(outObj?.recovery),
+              });
+              if (notifyLog.level === "warn") {
+                trace.warn(notifyLog.message, notifyLog.meta);
+              } else {
+                trace.lifecycle("info", notifyLog.message, notifyLog.meta);
+              }
             }
             this.opts.eventBus.emit("run:updated", {
               runId,

@@ -3,11 +3,15 @@ import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
   type LogEvent,
+  type NotificationDeliveryLog,
 } from "@pilot/contracts";
 import {
   AlertTriangle,
+  Bell,
   Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   ChevronUp,
   ClipboardCopy,
   Copy,
@@ -20,7 +24,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { RunArtifactItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatDuration, formatRunKind, formatRunStatus } from "../../lib/labels.js";
+import {
+  formatDeliveryStatus,
+  formatDuration,
+  formatRunKind,
+  formatRunStatus,
+} from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import {
   type ApprovalActionSubmitPayload,
@@ -76,6 +85,10 @@ export function RunDetailDrawer({
   const [fetchedRun, setFetchedRun] = useState<RunSummaryItem | null>(null);
   const [activeArtifacts, setActiveArtifacts] = useState<RunArtifactItem[]>([]);
   const [runApprovals, setRunApprovals] = useState<ApprovalPublicView[]>([]);
+  const [runNotifications, setRunNotifications] = useState<NotificationDeliveryLog[]>([]);
+  const [notifyChannelNames, setNotifyChannelNames] = useState<Map<string, string>>(new Map());
+  const notifyChannelsLoadedRef = useRef(false);
+  const [expandedNotifyId, setExpandedNotifyId] = useState<number | null>(null);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [confirmCancelApproval, setConfirmCancelApproval] = useState<ApprovalPublicView | null>(
     null,
@@ -197,10 +210,41 @@ export function RunDetailDrawer({
     void approvalVersion;
     if (!runId) {
       setRunApprovals([]);
+      setRunNotifications([]);
+      setExpandedNotifyId(null);
       return;
     }
     void loadRunApprovals(runId);
   }, [runId, approvalVersion, loadRunApprovals]);
+
+  useEffect(() => {
+    if (!runId) return;
+    let cancelled = false;
+    setExpandedNotifyId(null);
+    void api
+      .listNotifyLogs(20, runId)
+      .then(async (res) => {
+        if (cancelled) return;
+        setRunNotifications(res.items);
+        if (res.items.length > 0 && !notifyChannelsLoadedRef.current) {
+          try {
+            const chRes = await api.listChannels();
+            if (!cancelled) {
+              notifyChannelsLoadedRef.current = true;
+              setNotifyChannelNames(new Map(chRes.items.map((c) => [c.channelId, c.name])));
+            }
+          } catch {
+            // 渠道名加载失败时退回显示 channelId
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRunNotifications([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
 
   useEffect(() => {
     if (!runApprovals.some((a) => a.status === "pending")) return;
@@ -738,6 +782,108 @@ export function RunDetailDrawer({
                       });
                     })()}
                   </ul>
+                </section>
+              )}
+
+              {runNotifications.length > 0 && (
+                <section className="pl-drawer-section">
+                  <div className="pl-drawer-section-head">
+                    <div className="pl-row pl-gap-1-5 pl-items-center">
+                      <Bell size={13} className="muted" aria-hidden="true" />
+                      <strong>
+                        {t("history.notificationsTitle", { count: runNotifications.length })}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="pl-flex-col pl-gap-1-5">
+                    {runNotifications.map((n) => {
+                      const st = formatDeliveryStatus(n.status);
+                      const chName = notifyChannelNames.get(n.channelId) ?? n.channelId;
+                      const hasDetail = Boolean(n.body?.trim() || n.errorMessage?.trim());
+                      const isExpanded = expandedNotifyId === n.id;
+                      return (
+                        <div
+                          key={n.id}
+                          style={{
+                            padding: "8px 10px",
+                            borderRadius: 6,
+                            background: "var(--bg-elevated)",
+                            border: "1px solid var(--border-subtle)",
+                          }}
+                        >
+                          <div className="pl-between pl-gap-2" style={{ alignItems: "flex-start" }}>
+                            {hasDetail ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setExpandedNotifyId(isExpanded ? null : n.id)}
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  justifyContent: "flex-start",
+                                  height: "auto",
+                                  minHeight: 0,
+                                  padding: "2px 4px",
+                                  margin: "-2px -4px",
+                                }}
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown size={13} className="muted pl-shrink-0" />
+                                ) : (
+                                  <ChevronRight size={13} className="muted pl-shrink-0" />
+                                )}
+                                <span
+                                  className="truncate pl-text-sm pl-font-medium"
+                                  title={n.title}
+                                >
+                                  {n.title}
+                                </span>
+                              </Button>
+                            ) : (
+                              <span className="truncate pl-text-sm pl-font-medium" title={n.title}>
+                                {n.title}
+                              </span>
+                            )}
+                            <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-items-center">
+                              <span className="muted pl-text-xs">{chName}</span>
+                              <Badge tone={st.tone}>{st.label}</Badge>
+                            </div>
+                          </div>
+                          <div className="muted tabular pl-text-2xs" style={{ marginTop: 3 }}>
+                            {formatDateTime(n.createdAt)}
+                          </div>
+                          {isExpanded && (
+                            <div style={{ marginTop: 6 }}>
+                              {n.body?.trim() && (
+                                <pre
+                                  className="pl-pre-preview mono"
+                                  style={{ margin: 0, maxHeight: 180 }}
+                                >
+                                  {n.body}
+                                </pre>
+                              )}
+                              {n.errorMessage?.trim() && (
+                                <div
+                                  className="mono pl-text-xs"
+                                  style={{
+                                    marginTop: n.body?.trim() ? 6 : 0,
+                                    color:
+                                      n.status === "failed"
+                                        ? "var(--status-danger)"
+                                        : "var(--text-muted)",
+                                    whiteSpace: "pre-wrap",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {n.errorMessage}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </section>
               )}
 

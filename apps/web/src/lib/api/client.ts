@@ -1304,8 +1304,11 @@ export const api = {
     request<{ deleted: boolean }>(`/api/notifications/rules/${encodeURIComponent(ruleId)}`, {
       method: "DELETE",
     }),
-  listNotifyLogs: (limit = 100) =>
-    request<{ items: NotificationDeliveryLog[] }>(`/api/notifications/logs?limit=${limit}`),
+  listNotifyLogs: (limit = 100, runId?: string) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (runId) q.set("runId", runId);
+    return request<{ items: NotificationDeliveryLog[] }>(`/api/notifications/logs?${q.toString()}`);
+  },
   deleteNotifyLog: (id: number) =>
     request<{ deleted: boolean; id: number }>(
       `/api/notifications/logs/${encodeURIComponent(String(id))}`,

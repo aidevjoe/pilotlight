@@ -19,6 +19,7 @@ import {
   formatDefaultQueueLabel,
   formatInterventionNotification,
   formatPatrolRunLabel,
+  formatRunNotificationOutcomeLog,
   formatWatchdogAlertNotification,
   isConnectionErrorMessage,
 } from "../src/execution/run-notifications.js";
@@ -277,13 +278,18 @@ describe("Localized detailed run notifications", () => {
       hasFailureSnapshot: true,
     });
 
-    expect(evt.title).toBe("[Test-Tablet] 步骤失败：Sync Step");
-    expect(evt.body).toContain("设备：Test-Tablet (192.168.1.100:38491)");
+    expect(evt.title).toBe("[Test-Tablet] 任务失败：Sync Step");
+    expect(evt.body.split("\n")[0]).toBe(
+      "错误：adb push failed: device '192.168.1.100:41495' not found",
+    );
+    expect(evt.body).not.toContain("设备：");
     expect(evt.body).toContain("任务：Daily Queue · 步骤 4/7（成功 1 / 失败 3）");
     expect(evt.body).toContain("耗时：39.8s · 重试：1/1");
     expect(evt.body).toContain("提示：设备连接异常（当前登记地址 192.168.1.100:38491）");
     expect(evt.body).toContain("现场快照：已自动保存");
-    expect(evt.body).toContain("运行 ID：run-123");
+    expect(evt.body).not.toContain("运行 ID：");
+    expect(evt.metadata?.error).toContain("adb push failed");
+    expect((evt.metadata?.run as { duration?: string } | undefined)?.duration).toBe("39.8s");
     expect(evt.metadata?.target).toEqual({
       id: "android:test-tablet",
       kind: "device",
@@ -311,12 +317,12 @@ describe("Localized detailed run notifications", () => {
     });
 
     expect(failed.title).toBe("[Test-Tablet] Script failed: Daily Sync");
-    expect(failed.body).toContain("Device: Test-Tablet (192.168.1.100:38491)");
+    expect(failed.body).not.toContain("Device:");
     expect(failed.body).toContain("Duration: 2m 5s");
     expect(failed.body).toContain(
       "Hint: Device connection error (current address 192.168.1.100:38491)",
     );
-    expect(failed.body).toContain("Run ID: run-456");
+    expect(failed.body).not.toContain("Run ID:");
 
     const finished = buildQueueFinishedNotification({
       locale: "en-US",
@@ -326,13 +332,16 @@ describe("Localized detailed run notifications", () => {
       completedCount: 3,
       totalSteps: 3,
       durationMs: 4_500,
+      summaryText: "3/3 synced",
       output: { items: 100 },
     });
 
-    expect(finished.title).toBe("[Headless Pool] Run finished: API Batch");
-    expect(finished.body).toContain("Target: Headless Pool");
-    expect(finished.body).toContain("Progress: 3/3 steps completed · Duration: 4.5s");
-    expect(finished.body).toContain("Output: items: 100");
+    expect(finished.title).toBe("Run finished: API Batch");
+    expect(finished.body).not.toContain("Target:");
+    expect(finished.body).toBe(
+      "Result: 3/3 synced\nProgress: 3/3 steps completed · Duration: 4.5s",
+    );
+    expect(finished.body).not.toContain("Run ID:");
   });
 
   it("formats patrol and queue labels according to console locale", () => {
@@ -359,7 +368,7 @@ describe("Localized detailed run notifications", () => {
       recoveryTarget: "script:demo.recovery",
       reason: "captcha",
     });
-    expect(recZh.title).toBe("[无设备池] 恢复脚本已跳过：script:demo.recovery");
+    expect(recZh.title).toBe("恢复脚本已跳过：script:demo.recovery");
     expect(recZh.body).toContain("captcha");
     expect(recZh.metadata?.target).toEqual({
       id: "headless:default",
@@ -374,7 +383,7 @@ describe("Localized detailed run notifications", () => {
       scriptId: "demo.script",
       recoveryTarget: "script:demo.recovery",
     });
-    expect(recEn.title).toBe("[Headless Pool] Recovery skipped: script:demo.recovery");
+    expect(recEn.title).toBe("Recovery skipped: script:demo.recovery");
     expect(recEn.body).toContain("blocked");
     expect(recEn.metadata?.target).toEqual({
       id: "headless:default",
@@ -420,5 +429,62 @@ describe("Localized detailed run notifications", () => {
     });
     expect(wdEn.title).toBe("[Test-Tablet] Stagnant Screen Watchdog Alert");
     expect(wdEn.body).toBe("Device Test-Tablet screen unchanged for 45s");
+  });
+
+  it("formats notification outcome trace logs for dry-run, double alerts, failures, finished, and silent blocked", () => {
+    const doubleAlert = formatRunNotificationOutcomeLog({
+      dryRun: false,
+      status: "failed",
+      scriptNotifyCount: 1,
+      hasSummary: false,
+      hasOutput: false,
+    });
+    expect(doubleAlert.level).toBe("warn");
+    expect(doubleAlert.meta.doubleAlert).toBe(true);
+    expect(doubleAlert.message).toContain("script.notify (1)");
+    expect(doubleAlert.message).toContain("run.failed");
+
+    const dryRunDouble = formatRunNotificationOutcomeLog({
+      dryRun: true,
+      status: "failed",
+      scriptNotifyCount: 2,
+      hasSummary: false,
+      hasOutput: false,
+    });
+    expect(dryRunDouble.level).toBe("warn");
+    expect(dryRunDouble.message).toContain("[dry-run]");
+
+    const silentBlocked = formatRunNotificationOutcomeLog({
+      dryRun: false,
+      status: "success",
+      scriptNotifyCount: 0,
+      hasSummary: true,
+      hasOutput: false,
+      scriptStatus: "blocked",
+      hasRecovery: false,
+    });
+    expect(silentBlocked.level).toBe("warn");
+    expect(silentBlocked.message).toContain('status "blocked"');
+
+    const normalFinished = formatRunNotificationOutcomeLog({
+      dryRun: false,
+      status: "success",
+      scriptNotifyCount: 0,
+      hasSummary: true,
+      hasOutput: false,
+    });
+    expect(normalFinished.level).toBe("info");
+    expect(normalFinished.message).toContain("run.finished");
+    expect(normalFinished.message).toContain("summary provided");
+
+    const normalFailed = formatRunNotificationOutcomeLog({
+      dryRun: false,
+      status: "failed",
+      scriptNotifyCount: 0,
+      hasSummary: false,
+      hasOutput: false,
+    });
+    expect(normalFailed.level).toBe("info");
+    expect(normalFailed.message).toContain("10m dedup");
   });
 });

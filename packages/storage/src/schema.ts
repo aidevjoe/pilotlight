@@ -225,6 +225,8 @@ const V1_SCHEMA_SQL = `
     dedup_key TEXT,
     severity TEXT NOT NULL,
     title TEXT NOT NULL,
+    body TEXT,
+    run_id TEXT,
     status TEXT NOT NULL,
     error_message TEXT,
     created_at INTEGER NOT NULL
@@ -530,6 +532,20 @@ export function initSchema(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.exec(V1_SCHEMA_SQL);
+    const logCols = new Set(
+      (db.prepare("PRAGMA table_info(notification_logs)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    if (!logCols.has("body")) {
+      db.exec("ALTER TABLE notification_logs ADD COLUMN body TEXT;");
+    }
+    if (!logCols.has("run_id")) {
+      db.exec("ALTER TABLE notification_logs ADD COLUMN run_id TEXT;");
+    }
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_notification_logs_run_id ON notification_logs (run_id, id DESC);",
+    );
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {

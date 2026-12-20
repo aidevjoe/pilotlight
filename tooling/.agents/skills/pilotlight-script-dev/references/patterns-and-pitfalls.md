@@ -74,7 +74,9 @@ await ctx.device.click(btn.center.x, btn.center.y);
 2. **凭据白名单、多账号遍历与受控写回**：凡申请 `env.read` / `env.status` / `env.write` 的脚本，**必须**在 `manifest.json` 中声明 `envAllowlist` 白名单（否则安装校验直接失败，运行期访问白名单外变量会被拒绝）。多账号任务在脚本内通过 `const entries = await ctx.env.list("MY_TOKEN")` 自行遍历各账号并按 `entry.id` 隔离状态，遇到失效时调用 `await ctx.env.markStatus(entry.id, "expired", reason)`；需要刷新凭据时可在 `status: "blocked"` 中返回 `recovery` 触发实体设备登录刷新脚本，并在恢复脚本中声明 `env.write` 通过 `await ctx.env.set("MY_TOKEN", freshValue, { id })` 将新凭据受控写回并重置为 `active`。
 3. **本地模拟提前校验**：运行 `npm run dev:run -- scripts/<dir> --headless --env '{"API_TOKEN":"demo"}'` 会在本地同步拦截 `ctx.device` / `ctx.screen` 误用，并用真实 Node `crypto` 执行 `ctx.crypto.*`。
 
-## 8. 脚本结果三出口分工（避免通知重复与四处展示分裂）
-- **给人看的一句话结论 → `return { summary }`**（缺省回退 `reason`）：平台会将其作为唯一真源，统一展示在 **消息推送（`run.finished` 正文及 `{{summary}}`）、定时计划冷却状态说明、运行记录摘要、运行复盘顶部「运行结论」**。
-- **给机器/统计用的结构化指标 → `ctx.run.setOutput(kv)` / `return { output }`**: 用于运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传与通知模板变量 `{{output.key}}`；不要在里面塞长段人类提示文案。
-- **实时业务告警 → `ctx.notify.send(...)`**：仅在命中业务事件（如降价、余量告急、凭据失效）时主动发送 `script.notify`；**不要在普通脚本结尾调用 `ctx.notify.send()` 重复汇报“运行完成”**，常规汇报交给 `return { summary }` 即可。
+## 8. 脚本结果三出口分工（含失败通知与重试去重）
+- **彻底失败 → 直接 `throw new Error(...)`（推荐）**：平台将运行状态标为失败，自动推送 `run.failed`（`error` 级别），并附带错误信息（截断至 500 字符）、可选 `output` 摘要、连接提示与失败截图。
+- **部分成功 / 业务告警 → `ctx.notify.send(...)` + `return { summary }`**：如 3 个账号成功 2 个、1 个风控需人工处理时使用 `script.notify` 主动提醒并正常结束；**调完 `send()` 后不要再 `throw`**，否则会因 `eventType` 与 `dedupKey` 不同导致双发。
+- **正常完成 → `return { summary }`**（缺省回退 `reason`）：唯一真源，统一展示在 **消息推送（`run.finished` 正文及 `{{summary}}`）、定时计划冷却状态说明、运行记录摘要、运行复盘顶部「运行结论」**。若无规则匹配 `run.finished`，仅记录而不推送——因此不要只靠 `return { summary: "签到失败" }` 报警。
+- **结构化指标 → `ctx.run.setOutput(kv)` / `return { output }`**: 用于运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传与通知模板变量 `{{output.key}}`。
+- **投递不重发 & 默认去重**：`run.failed`、`run.finished`、`script.notify` 投递失败均**不自动重试**（仅静默缓冲 `quiet_digest` 失败退避 5 分钟、每日摘要失败退避 15 分钟）；`run.failed` 默认按 `activityId + targetId` 10 分钟去重。

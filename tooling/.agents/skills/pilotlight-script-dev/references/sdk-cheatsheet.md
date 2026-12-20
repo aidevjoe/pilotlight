@@ -77,7 +77,7 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 16 MiB，单次最多 10 个 / 总计 64 MiB），随历史过期自动清理
 
 ### 通知与可交互审批表单 `ctx.notify` / `ctx.interact`
-- `await ctx.notify.send(msg)` — 发送**实时业务告警**（`script.notify`，如降价、余量不足、凭据失效；dry-run 不推送）。常规完成结果请通过 `return { summary }` 上报，不要用 `ctx.notify.send` 重复发完成总结
+- `await ctx.notify.send(msg)` — 发送**实时业务告警**（`script.notify`，如降价、余量不足、凭据失效；dry-run 不推送）。投递失败不自动重发；与 `run.failed` 同样受通知规则、静默期、冷却与去重约束。常规完成请 `return { summary }`，彻底失败请直接 `throw`（不要 `send()` 后再 `throw` 导致双发）
 - `const res = await ctx.interact.waitForApproval({ title, body?, fields?, attachments?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏）以及最多 4 个附件（`{ artifactId }` / `{ data, mimeType?, kind?, name? }` / `{ qrText }` / `{ url, kind?, name? }`，可选 `caption` 与 `redactOnResolve?: boolean` 默认 `false`；内联 `data` 单个 ≤ 16 MiB / 总计 ≤ 32 MiB，外链不落盘不代理，通知仅直传 ≤ 2 MiB 本地图片），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
 - `const { approvalId, expiresAt } = await ctx.interact.requestApproval({ title, body?, fields?, attachments?, payload?, actions, ttlMs?, level? })` — 模式 B：发送必达审批后立即返回；同样支持 `fields` 与 `attachments`；动作设置 `callback: true` 时自动回调当前脚本与原目标的 `onApproval(ctx, approval)` 钩子（`approval` 含 `{ approvalId, action, values, payload, resolvedBy, sourceRunId }`，不污染 `ctx.params`；若未定义 `onApproval` 则回退调用 `run(ctx)`）；也可使用 `runScript: { scriptId?, entryId?, targetKind?, targetId?, params? }` 触发其他脚本或指定子入口（`password` 值自动注入沙箱脱敏）
 
@@ -119,11 +119,12 @@ const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
 
 ---
 
-## 3. 返回值协议 `ScriptRunOutcome`（三出口约定）
+## 3. 返回值协议 `ScriptRunOutcome`（含失败通知与去重）
 
-- **`return { summary }`**（缺省回退 `reason`）：给人看的一句话结论，统一驱动 **推送通知（`run.finished` / `{{summary}}`）、定时计划冷却说明、运行记录摘要、运行复盘顶部「运行结论」** 4 处展示。
+- **`return { summary }`**（缺省回退 `reason`）：给人看的一句话结论，统一驱动 **推送通知（`run.finished` / `{{summary}}`）、定时计划冷却说明、运行记录摘要、运行复盘顶部「运行结论」** 4 处展示。若无规则匹配 `run.finished`，仅记录不推送——不要只靠它报失败。
 - **`ctx.run.setOutput(...)` / `return { output }`**: 给机器/统计用的结构化指标（复盘产出面板、日报、Webhook、`{{output.key}}`）。
-- **`ctx.notify.send(...)`**: 仅用于运行中的业务告警（`script.notify`），不要用来重复发送常规完成结论。
+- **`ctx.notify.send(...)` + `return { summary }`**: 用于部分成功或需关注的业务告警（`script.notify`），调完不要再 `throw`。
+- **`throw new Error(...)`**: 彻底失败推荐直接抛错，平台标为失败并自动发出 `run.failed`（附错误文本、连接提示与失败截图，默认 10 分钟去重）。
 
 ```ts
 return {

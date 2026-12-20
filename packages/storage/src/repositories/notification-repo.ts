@@ -35,9 +35,34 @@ interface LogRow {
   dedup_key: string | null;
   severity: string;
   title: string;
+  body: string | null;
+  run_id: string | null;
   status: string;
   error_message: string | null;
   created_at: number;
+}
+
+const MAX_STORED_LOG_BODY_CHARS = 2000;
+
+function truncateLogBody(body?: string): string | undefined {
+  if (!body) return undefined;
+  if (body.length <= MAX_STORED_LOG_BODY_CHARS) return body;
+  return `${body.slice(0, MAX_STORED_LOG_BODY_CHARS)}…`;
+}
+
+function mapLogRow(row: LogRow): NotificationDeliveryLog {
+  return {
+    id: Number(row.id),
+    channelId: String(row.channel_id),
+    dedupKey: row.dedup_key ? String(row.dedup_key) : undefined,
+    severity: String(row.severity) as NotificationSeverity,
+    title: String(row.title),
+    ...(row.body ? { body: String(row.body) } : {}),
+    ...(row.run_id ? { runId: String(row.run_id) } : {}),
+    status: String(row.status) as NotificationDeliveryLog["status"],
+    errorMessage: row.error_message ? String(row.error_message) : undefined,
+    createdAt: Number(row.created_at),
+  };
 }
 
 interface DigestQueueRow {
@@ -152,16 +177,20 @@ export class NotificationRepository {
     entry: Omit<NotificationDeliveryLog, "id" | "createdAt"> & { createdAt?: number },
   ): NotificationDeliveryLog {
     const createdAt = entry.createdAt ?? Date.now();
+    const body = truncateLogBody(entry.body);
+    const runId = entry.runId?.trim() || undefined;
     const res = this.db.raw
       .prepare(`
-        INSERT INTO notification_logs (channel_id, dedup_key, severity, title, status, error_message, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO notification_logs (channel_id, dedup_key, severity, title, body, run_id, status, error_message, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         entry.channelId,
         entry.dedupKey ?? null,
         entry.severity,
         entry.title,
+        body ?? null,
+        runId ?? null,
         entry.status,
         entry.errorMessage ?? null,
         createdAt,
@@ -176,6 +205,8 @@ export class NotificationRepository {
       dedupKey: entry.dedupKey,
       severity: entry.severity,
       title: entry.title,
+      ...(body ? { body } : {}),
+      ...(runId ? { runId } : {}),
       status: entry.status,
       errorMessage: entry.errorMessage,
       createdAt,
@@ -193,33 +224,23 @@ export class NotificationRepository {
     if (!row) {
       return undefined;
     }
-    return {
-      id: Number(row.id),
-      channelId: String(row.channel_id),
-      dedupKey: row.dedup_key ? String(row.dedup_key) : undefined,
-      severity: String(row.severity) as NotificationSeverity,
-      title: String(row.title),
-      status: String(row.status) as NotificationDeliveryLog["status"],
-      errorMessage: row.error_message ? String(row.error_message) : undefined,
-      createdAt: Number(row.created_at),
-    };
+    return mapLogRow(row);
   }
 
-  listLogs(limit = 100): NotificationDeliveryLog[] {
-    const rows = this.db.queryAll<LogRow>(
-      "SELECT * FROM notification_logs ORDER BY id DESC LIMIT ?",
-      Math.max(1, Math.min(500, limit)),
-    );
-    return rows.map((row) => ({
-      id: Number(row.id),
-      channelId: String(row.channel_id),
-      dedupKey: row.dedup_key ? String(row.dedup_key) : undefined,
-      severity: String(row.severity) as NotificationSeverity,
-      title: String(row.title),
-      status: String(row.status) as NotificationDeliveryLog["status"],
-      errorMessage: row.error_message ? String(row.error_message) : undefined,
-      createdAt: Number(row.created_at),
-    }));
+  listLogs(limit = 100, options?: { runId?: string }): NotificationDeliveryLog[] {
+    const capped = Math.max(1, Math.min(500, limit));
+    const runId = options?.runId?.trim();
+    const rows = runId
+      ? this.db.queryAll<LogRow>(
+          "SELECT * FROM notification_logs WHERE run_id = ? ORDER BY id DESC LIMIT ?",
+          runId,
+          capped,
+        )
+      : this.db.queryAll<LogRow>(
+          "SELECT * FROM notification_logs ORDER BY id DESC LIMIT ?",
+          capped,
+        );
+    return rows.map(mapLogRow);
   }
 
   deleteLog(id: number): boolean {

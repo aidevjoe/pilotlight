@@ -218,4 +218,68 @@ describe("@pilot/core NotificationService rules & cleanup regressions", () => {
 
     db.close();
   });
+
+  it("persists body and runId on delivery logs and filters by runId", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const notifRepo = new NotificationRepository(db);
+    const ruleRepo = new NotificationRuleRepository(db);
+
+    notifRepo.upsertChannel({
+      channelId: "ch-1",
+      type: "webhook",
+      name: "Webhook 1",
+      enabled: true,
+      config: { url: "https://example.com/hook" },
+    });
+    ruleRepo.upsert({
+      ruleId: "rule-all",
+      name: "All",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "info",
+      targetIds: [],
+      channelIds: ["ch-1"],
+      cooldownSeconds: 0,
+    });
+
+    const fakeAdapter: NotificationChannelAdapter = {
+      type: "webhook",
+      async send() {},
+    };
+    const service = new NotificationService({
+      notificationRepo: notifRepo,
+      ruleRepo,
+      adapters: new Map<NotificationChannelType, NotificationChannelAdapter>([
+        ["webhook", fakeAdapter],
+      ]),
+      dedupWindowMs: 0,
+    });
+
+    await service.emit({
+      title: "Failed A",
+      body: "Error: timeout on A",
+      severity: "error",
+      runId: "run-aaa",
+      metadata: { eventType: "run.failed" },
+      ts: Date.now(),
+    });
+    await service.emit({
+      title: "Failed B",
+      body: "Error: timeout on B",
+      severity: "error",
+      runId: "run-bbb",
+      metadata: { eventType: "run.failed" },
+      ts: Date.now(),
+    });
+
+    const onlyA = notifRepo.listLogs(20, { runId: "run-aaa" });
+    expect(onlyA).toHaveLength(1);
+    expect(onlyA[0]?.runId).toBe("run-aaa");
+    expect(onlyA[0]?.body).toBe("Error: timeout on A");
+
+    const all = notifRepo.listLogs(20);
+    expect(all).toHaveLength(2);
+
+    db.close();
+  });
 });

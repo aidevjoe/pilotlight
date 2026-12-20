@@ -303,15 +303,21 @@ interface ScriptRunOutcome {
 | `"blocked"` | 需人工介入（验证码、凭据失效等），可配合 `recovery` 或 `ctx.notify.send` |
 | `"skipped"` | 不满足执行条件或被用户取消 |
 
-### 结果三出口约定（各字段展示去向）
+### 结果三出口约定（成功、部分异常与失败怎么选）
 
-为保证消息推送、定时计划、运行记录与运行复盘 4 处展示一致且不重复，Pilotlight 将脚本输出明确划分为三个出口：
+为保证消息推送、定时计划、运行记录与运行复盘 4 处展示一致且不重复，Pilotlight 将脚本结果明确划分为四个通道（三个主动出口 + 抛错自动告警）：
 
-| 出口 | 定位 | 展示去向 |
-| --- | --- | --- |
-| `return { summary }`（缺省回退 `reason`） | **给人看的一句话结论** | **1.** 推送通知（`run.finished` 正文及模板 `{{summary}}`） · **2.** 定时计划「自动冷却」状态说明 · **3.** 运行记录表格/卡片摘要 · **4.** 运行复盘抽屉顶部「运行结论」与步骤表 |
-| `ctx.run.setOutput(data)` / `return { output }` | **给机器/统计用的结构化指标** | 运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传、通知模板 `{{output.key}}`（仅当未返回 `summary` 时作为历史行兜底） |
-| `ctx.notify.send(...)` | **实时业务告警**（`script.notify`） | 仅在运行中触发业务事件时主动推送（如降价、余量不足、凭据失效）；常规运行完成请直接返回 `summary`，不要用 `ctx.notify.send` 重复汇报完成结果 |
+| 写法 | 平台事件与级别 | 运行状态 | 展示去向与适用场景 |
+| --- | --- | --- | --- |
+| `return { summary }`（缺省回退 `reason`） | `run.finished`（`info`） | 正常结束 | **1.** 推送通知（`run.finished` 正文及 `{{summary}}`） · **2.** 定时计划冷却状态说明 · **3.** 运行记录摘要 · **4.** 运行复盘顶部「运行结论」。若当前无通知规则匹配 `run.finished`，仅记录结果而不发推送。 |
+| `ctx.run.setOutput(data)` / `return { output }` | 不单独发通知 | — | 运行复盘「运行产出」面板、每日汇总聚合、Webhook 同步回传、通知模板 `{{output.key}}`（仅当未返回 `summary` 时作为历史行兜底） |
+| `ctx.notify.send(...)` + `return { summary }` | `script.notify`（`info` / `warn` / `error`） | 正常结束 | **部分成功或业务告警**（如 3 个账号成功 2 个、1 个风控/余额不足/需人工关注）。调完 `send()` 后正常返回，不要再 `throw`。 |
+| `throw new Error(...)` | `run.failed`（`error`，平台自动发出） | **失败** | **任务彻底失败**（如签到按钮未找到、接口报错、超时）。自动附带错误正文（截断至 500 字符）、可选 `output` 摘要、ADB/传输连接提示及失败截图（开启 `attachFailureScreenshots` 时）。 |
+
+::: tip 签到脚本常见避坑
+- **不要只靠 `return { summary: "签到失败" }` 报警**：平台仍会将其视为正常结束并推送 `info` 级别的 `run.finished`；如果用户只订阅了 `run.failed` 告警，这次失败会被静默忽略。
+- **不要在 `catch` 里调 `ctx.notify.send()` 后又重新 `throw`**：两者 `eventType` 和 `dedupKey` 不同，会导致用户同时收到一条 `script.notify` 和一条 `run.failed`。
+:::
 
 ## 6. 运行元数据、生命周期与演练（`ctx.run` / `ctx.sleep` / `ctx.signal`） {#lifecycle}
 
@@ -387,7 +393,13 @@ ctx.notify.send(
 ): Promise<void>
 ```
 
-发送实时业务告警（事件类型 `script.notify`），适用于降价提醒、凭据失效、余额告警等业务事件；常规完成汇报请直接 `return { summary }`，交由平台统一展示与推送。平台首次初始化预置的「默认通知」规则已包含 `script.notify`，可按需在控制台消息推送页自由调整或拆分渠道。`actionUrl` 可选指定站内路径（`/#/...`、`#/...`）或外部 `http(s)://...`（长度 ≤ 2048，省略时默认跳转本次运行详情页）。
+发送实时业务告警（事件类型 `script.notify`），适用于降价提醒、凭据失效、余额告警等业务事件；常规完成汇报请直接 `return { summary }`，彻底失败请直接 `throw` 交由平台发 `run.failed`。平台首次初始化预置的「默认通知」规则已包含 `script.notify`，可按需在控制台消息推送页自由调整或拆分渠道。`actionUrl` 可选指定站内路径（`/#/...`、`#/...`）或外部 `http(s)://...`（长度 ≤ 2048，省略时默认跳转本次运行详情页）。
+
+**投递、重试与去重规则**：
+- **常规实时通知不自动重试**：`run.failed`、`run.finished`、`script.notify` 对每个匹配渠道只投递一次；投递失败时记录 `status: "failed"` 与 `errorMessage`，不会重新入队重发。
+- **延迟汇总会重试**：若被静默时段拦截且开启 `bufferQuietHours`（非 `critical`），会先入队并在静默结束后合并为 `quiet_digest`（单渠道失败退避 **5 分钟**重试）；每日摘要 `digest.daily` 在全部渠道失败时退避 **15 分钟**重试。
+- **去重与冷却**：`run.failed` 使用 `run.failed:${activityId}:${target.id}` 作为 `dedupKey`（默认 **10 分钟**去重窗口）；`run.finished` 使用 `run.finished:${runId}`；规则 `cooldownSeconds` 按 `ruleId + targetId + (dedupKey || title)` 独立冷却。
+- **规则绕过**：`script.notify` 与 `run.failed` 都受通知规则、静默时段、冷却和去重约束，只有审批类强交互通知（`ctx.interact.*`）默认绕过。
 
 ### `ctx.interact.waitForApproval(request)` 与 `requestApproval(request)`
 

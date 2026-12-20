@@ -6,8 +6,18 @@ import {
   type NotificationDeliveryLog,
   type NotificationDigestConfig,
 } from "@pilot/contracts";
-import { Eye, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RunDetailDrawer } from "../components/history/RunDetailDrawer.js";
 import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
   Badge,
@@ -34,6 +44,7 @@ import {
 } from "../components/ui/index.js";
 import { api, type NotificationRuleItem } from "../lib/api/client.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../lib/i18n/index.js";
+import { formatDeliveryStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
 const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey }> = [
@@ -43,6 +54,22 @@ const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey
   { id: "recovery.skipped", labelKey: "notify.event.recoverySkipped" },
   { id: "watchdog.stale", labelKey: "notify.event.watchdogStale" },
 ];
+
+const TEMPLATE_PLACEHOLDER_CHIPS: readonly string[] = [
+  "{{summary}}",
+  "{{error}}",
+  "{{duration}}",
+  "{{eventType}}",
+  "{{run.label}}",
+  "{{run.status}}",
+  "{{target.name}}",
+  "{{title}}",
+  "{{body}}",
+];
+
+function renderTemplatePreviewText(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, key: string) => vars[key] ?? "");
+}
 
 const EVENT_LABEL_KEY_MAP = new Map<string, StaticMessageKey>(
   COMMON_RULE_EVENTS.map((ev) => [ev.id, ev.labelKey]),
@@ -67,22 +94,6 @@ const SEVERITY_META: Record<
   error: { labelKey: "notify.severity.error", tone: "danger" },
   critical: { labelKey: "notify.severity.critical", tone: "danger" },
 };
-
-function formatDeliveryStatus(
-  status: string,
-  t: TranslateFn,
-): {
-  label: string;
-  tone: "success" | "danger" | "neutral" | "info";
-} {
-  if (status === "sent") return { label: t("notify.delivery.sent"), tone: "success" };
-  if (status === "failed") return { label: t("notify.delivery.failed"), tone: "danger" };
-  if (status === "deduped") return { label: t("notify.delivery.deduped"), tone: "neutral" };
-  if (status === "suppressed") return { label: t("notify.delivery.suppressed"), tone: "neutral" };
-  if (status === "queued") return { label: t("notify.delivery.queued"), tone: "info" };
-  if (status === "skipped") return { label: t("notify.delivery.skipped"), tone: "neutral" };
-  return { label: status, tone: "neutral" };
-}
 
 function strVal(cfg: Record<string, unknown>, key: string): string {
   const v = cfg[key];
@@ -137,8 +148,12 @@ export function NotificationsPage() {
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<number | null>(null);
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
+  const [inspectRunId, setInspectRunId] = useState<string | null>(null);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const activeTemplateFieldRef = useRef<"title" | "body">("body");
+  const titleTemplateRef = useRef<HTMLInputElement | null>(null);
+  const bodyTemplateRef = useRef<HTMLTextAreaElement | null>(null);
 
   // 每日运行汇总与免打扰补发配置状态
   const [digestConfig, setDigestConfig] = useState<NotificationDigestConfig>({
@@ -799,18 +814,86 @@ export function NotificationsPage() {
     }
   };
 
+  const selectedEventSet = useMemo(
+    () =>
+      new Set(
+        ruleEvents
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    [ruleEvents],
+  );
+
+  const insertTemplateVar = (token: string) => {
+    const activeEl = document.activeElement;
+    const target: "title" | "body" =
+      activeEl === titleTemplateRef.current
+        ? "title"
+        : activeEl === bodyTemplateRef.current
+          ? "body"
+          : activeTemplateFieldRef.current;
+    activeTemplateFieldRef.current = target;
+    const el = target === "title" ? titleTemplateRef.current : bodyTemplateRef.current;
+    const setter = target === "title" ? setTitleTemplate : setBodyTemplate;
+    const start = el?.selectionStart;
+    const end = el?.selectionEnd;
+    setter((prev) => {
+      if (typeof start === "number" && typeof end === "number") {
+        return `${prev.slice(0, start)}${token}${prev.slice(end)}`;
+      }
+      return `${prev}${token}`;
+    });
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      if (typeof start === "number") {
+        const caret = start + token.length;
+        el.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
   const channelMap = useMemo(() => new Map(channels.map((ch) => [ch.channelId, ch])), [channels]);
   const hasQuietRule = useMemo(
     () => rules.some((r) => Boolean(r.quietStart && r.quietEnd)),
     [rules],
   );
 
-  const selectedEventSet = new Set(
-    ruleEvents
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
+  const templatePreview = useMemo(() => {
+    const firstEvent = Array.from(selectedEventSet)[0] ?? "run.failed";
+    const isFailed = firstEvent === "run.failed";
+    const sampleVars: Record<string, string> = {
+      title: isFailed
+        ? t("notify.templateSample.failedTitle")
+        : t("notify.templateSample.finishedTitle"),
+      body: isFailed
+        ? t("notify.templateSample.failedBody")
+        : t("notify.templateSample.finishedBody"),
+      summary: t("notify.templateSample.summary"),
+      error: isFailed ? t("notify.templateSample.error") : "",
+      duration: isFailed ? "12.4s" : "4.2s",
+      eventType: firstEvent,
+      "run.label": t("notify.templateSample.label"),
+      "run.status": isFailed ? "failed" : "success",
+      "run.id": "run-sample-01",
+      "target.name": isHeadlessMode
+        ? t("schedules.headlessBadge")
+        : (devices[0]?.name ?? "Pixel-8"),
+      "target.id": isHeadlessMode
+        ? DEFAULT_HEADLESS_POOL_ID
+        : (devices[0]?.deviceId ?? "android:pixel8"),
+      severity: isFailed ? "error" : "info",
+      ts: new Date().toISOString(),
+    };
+    const renderedTitle = titleTemplate.trim()
+      ? renderTemplatePreviewText(titleTemplate.trim(), sampleVars) || sampleVars.title
+      : sampleVars.title;
+    const renderedBody = bodyTemplate.trim()
+      ? renderTemplatePreviewText(bodyTemplate.trim(), sampleVars) || sampleVars.body
+      : sampleVars.body;
+    return { title: renderedTitle, body: renderedBody };
+  }, [selectedEventSet, titleTemplate, bodyTemplate, isHeadlessMode, devices, t]);
 
   return (
     <>
@@ -1247,9 +1330,11 @@ export function NotificationsPage() {
                       <div className="pl-min-w-0 pl-flex-1 pl-disabled-dim">
                         <div className="pl-row pl-flex-wrap">
                           <strong>{r.name}</strong>
-                          <Badge tone={sevTone}>
-                            {t("notify.minSeverityBadge", { level: sevLabel })}
-                          </Badge>
+                          {r.minSeverity !== "info" && (
+                            <Badge tone={sevTone}>
+                              {t("notify.minSeverityBadge", { level: sevLabel })}
+                            </Badge>
+                          )}
                           {r.quietStart && r.quietEnd && (
                             <Badge tone="neutral">
                               {t("notify.quietBadge", {
@@ -1414,22 +1499,53 @@ export function NotificationsPage() {
                     const sevMeta = SEVERITY_META[l.severity];
                     const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
                     const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
-                    const st = formatDeliveryStatus(l.status, t);
+                    const st = formatDeliveryStatus(l.status);
                     const ch = channelMap.get(l.channelId);
                     const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
-                    const errorDetail = l.status === "failed" ? l.errorMessage?.trim() : undefined;
+                    const errorDetail = l.errorMessage?.trim() || undefined;
+                    const bodyDetail = l.body?.trim() || undefined;
+                    const hasDetail = Boolean(bodyDetail || errorDetail);
                     const isExpanded = expandedLogId === l.id;
                     return (
                       <tr key={l.id}>
                         <td style={{ width: "100%", maxWidth: 0 }}>
-                          <div className="truncate" title={l.title}>
-                            {l.title}
+                          <div className="pl-row pl-gap-1 pl-items-center" style={{ minWidth: 0 }}>
+                            {hasDetail ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={t("notify.logExpandBodyAria")}
+                                onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                                style={{
+                                  width: "100%",
+                                  minWidth: 0,
+                                  justifyContent: "flex-start",
+                                  height: "auto",
+                                  minHeight: 0,
+                                  padding: "2px 4px",
+                                  margin: "-2px -4px",
+                                }}
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown size={13} className="muted pl-shrink-0" />
+                                ) : (
+                                  <ChevronRight size={13} className="muted pl-shrink-0" />
+                                )}
+                                <span className="truncate" title={l.title}>
+                                  {l.title}
+                                </span>
+                              </Button>
+                            ) : (
+                              <div className="truncate" title={l.title}>
+                                {l.title}
+                              </div>
+                            )}
                           </div>
-                          {errorDetail && (
+                          {!isExpanded && errorDetail && l.status === "failed" && (
                             <button
                               type="button"
                               title={errorDetail}
-                              onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                              onClick={() => setExpandedLogId(l.id)}
                               className="mono"
                               style={{
                                 display: "block",
@@ -1444,17 +1560,41 @@ export function NotificationsPage() {
                                 cursor: "pointer",
                                 color:
                                   "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))",
-                                ...(isExpanded
-                                  ? { whiteSpace: "pre-wrap", wordBreak: "break-word" }
-                                  : {
-                                      overflow: "hidden",
-                                      textOverflow: "ellipsis",
-                                      whiteSpace: "nowrap",
-                                    }),
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
                               }}
                             >
                               {errorDetail}
                             </button>
+                          )}
+                          {isExpanded && (
+                            <div style={{ marginTop: 6 }}>
+                              {bodyDetail && (
+                                <pre
+                                  className="pl-pre-preview mono"
+                                  style={{ margin: 0, maxHeight: 200 }}
+                                >
+                                  {bodyDetail}
+                                </pre>
+                              )}
+                              {errorDetail && (
+                                <div
+                                  className="mono pl-text-xs"
+                                  style={{
+                                    marginTop: bodyDetail ? 6 : 0,
+                                    color:
+                                      l.status === "failed"
+                                        ? "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))"
+                                        : "var(--text-muted)",
+                                    whiteSpace: "pre-wrap",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {errorDetail}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td
@@ -1477,17 +1617,34 @@ export function NotificationsPage() {
                         </td>
                         <td className="tabular muted pl-nowrap">{formatDateTime(l.createdAt)}</td>
                         <td className="pl-text-right pl-nowrap">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            iconOnly
-                            disabled={deletingLogId === l.id || clearingLogs}
-                            title={t("notify.deleteLogAria")}
-                            aria-label={t("notify.deleteLogAria")}
-                            onClick={() => void deleteLog(l.id)}
+                          <div
+                            className="pl-row pl-flex-nowrap pl-gap-1"
+                            style={{ justifyContent: "flex-end" }}
                           >
-                            <Trash2 size={13} />
-                          </Button>
+                            {l.runId && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconOnly
+                                title={t("notify.logJumpRunAria")}
+                                aria-label={t("notify.logJumpRunAria")}
+                                onClick={() => setInspectRunId(l.runId ?? null)}
+                              >
+                                <ExternalLink size={13} />
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              iconOnly
+                              disabled={deletingLogId === l.id || clearingLogs}
+                              title={t("notify.deleteLogAria")}
+                              aria-label={t("notify.deleteLogAria")}
+                              onClick={() => void deleteLog(l.id)}
+                            >
+                              <Trash2 size={13} />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1501,21 +1658,50 @@ export function NotificationsPage() {
                 const sevMeta = SEVERITY_META[l.severity];
                 const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
                 const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
-                const st = formatDeliveryStatus(l.status, t);
+                const st = formatDeliveryStatus(l.status);
                 const ch = channelMap.get(l.channelId);
-                const errorDetail = l.status === "failed" ? l.errorMessage?.trim() : undefined;
+                const errorDetail = l.errorMessage?.trim() || undefined;
+                const bodyDetail = l.body?.trim() || undefined;
+                const hasDetail = Boolean(bodyDetail || errorDetail);
                 const isExpanded = expandedLogId === l.id;
                 return (
                   <div key={l.id} className="pl-mobile-card">
                     <div className="pl-mobile-card-head">
-                      <div className="pl-mobile-card-title">{l.title}</div>
+                      {hasDetail ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                          className="pl-mobile-card-title"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            justifyContent: "flex-start",
+                            height: "auto",
+                            minHeight: 0,
+                            padding: "2px 4px",
+                            margin: "-2px -4px",
+                          }}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown size={13} className="muted pl-shrink-0" />
+                          ) : (
+                            <ChevronRight size={13} className="muted pl-shrink-0" />
+                          )}
+                          <span>{l.title}</span>
+                        </Button>
+                      ) : (
+                        <div className="pl-mobile-card-title" style={{ flex: 1 }}>
+                          {l.title}
+                        </div>
+                      )}
                       <Badge tone={st.tone}>{st.label}</Badge>
                     </div>
-                    {errorDetail && (
+                    {!isExpanded && errorDetail && l.status === "failed" && (
                       <button
                         type="button"
                         title={errorDetail}
-                        onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                        onClick={() => setExpandedLogId(l.id)}
                         className="mono"
                         style={{
                           display: "block",
@@ -1529,17 +1715,41 @@ export function NotificationsPage() {
                           lineHeight: 1.45,
                           cursor: "pointer",
                           color: "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))",
-                          ...(isExpanded
-                            ? { whiteSpace: "pre-wrap", wordBreak: "break-word" }
-                            : {
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                              }),
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
                         {errorDetail}
                       </button>
+                    )}
+                    {isExpanded && (
+                      <div style={{ marginTop: 6 }}>
+                        {bodyDetail && (
+                          <pre
+                            className="pl-pre-preview mono"
+                            style={{ margin: 0, maxHeight: 180 }}
+                          >
+                            {bodyDetail}
+                          </pre>
+                        )}
+                        {errorDetail && (
+                          <div
+                            className="mono pl-text-xs"
+                            style={{
+                              marginTop: bodyDetail ? 6 : 0,
+                              color:
+                                l.status === "failed"
+                                  ? "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))"
+                                  : "var(--text-muted)",
+                              whiteSpace: "pre-wrap",
+                              wordBreak: "break-word",
+                            }}
+                          >
+                            {errorDetail}
+                          </div>
+                        )}
+                      </div>
                     )}
                     <div className="pl-mobile-card-meta">
                       <Badge tone={sevTone}>{sevLabel}</Badge>
@@ -1549,17 +1759,28 @@ export function NotificationsPage() {
                       <span className="muted tabular pl-text-xs">
                         {formatDateTime(l.createdAt)}
                       </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        iconOnly
-                        disabled={deletingLogId === l.id || clearingLogs}
-                        title={t("notify.deleteLogAria")}
-                        aria-label={t("notify.deleteLogAria")}
-                        onClick={() => void deleteLog(l.id)}
-                      >
-                        <Trash2 size={13} />
-                      </Button>
+                      <div className="pl-row pl-flex-nowrap pl-gap-1">
+                        {l.runId && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setInspectRunId(l.runId ?? null)}
+                          >
+                            <ExternalLink size={12} /> {t("notify.logJumpRunBtn")}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          disabled={deletingLogId === l.id || clearingLogs}
+                          title={t("notify.deleteLogAria")}
+                          aria-label={t("notify.deleteLogAria")}
+                          onClick={() => void deleteLog(l.id)}
+                        >
+                          <Trash2 size={13} />
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -2032,9 +2253,27 @@ export function NotificationsPage() {
           subtitle={t("notify.ruleTemplatesSubtitle")}
           defaultOpen={Boolean(titleTemplate || bodyTemplate)}
         >
+          <div className="pl-field">
+            <span className="pl-label">{t("notify.templateVarsLabel")}</span>
+            <div className="pl-row pl-flex-wrap pl-gap-1-5">
+              {TEMPLATE_PLACEHOLDER_CHIPS.map((token) => (
+                <FilterChip
+                  key={token}
+                  size="sm"
+                  mono
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertTemplateVar(token)}
+                >
+                  {token}
+                </FilterChip>
+              ))}
+            </div>
+          </div>
+
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldTitleTemplate")}</span>
             <Input
+              ref={titleTemplateRef}
               type="text"
               mono
               maxLength={200}
@@ -2042,27 +2281,37 @@ export function NotificationsPage() {
                 example: "[{{run.status}}] {{run.label}}",
               })}
               value={titleTemplate}
+              onFocus={() => {
+                activeTemplateFieldRef.current = "title";
+              }}
               onChange={(e) => setTitleTemplate(e.target.value)}
             />
           </label>
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldBodyTemplate")}</span>
             <Textarea
+              ref={bodyTemplateRef}
               mono
               rows={3}
               maxLength={2000}
               placeholder={t("notify.fieldBodyTemplatePlaceholder", {
-                example: "{{summary}}, {{output.balance}}, {{body}}",
+                example: "{{summary}}, {{duration}}, {{body}}",
               })}
               value={bodyTemplate}
+              onFocus={() => {
+                activeTemplateFieldRef.current = "body";
+              }}
               onChange={(e) => setBodyTemplate(e.target.value)}
             />
-            <span className="muted pl-text-xs">
-              {t("notify.templateHint", {
-                vars: "{{summary}}, {{output.key}}, {{run.label}}, {{run.status}}, {{target.name}}, {{title}}, {{body}}",
-              })}
-            </span>
           </label>
+          {(titleTemplate.trim() || bodyTemplate.trim()) && (
+            <div className="pl-field">
+              <span className="pl-label">{t("notify.templatePreviewLabel")}</span>
+              <pre className="pl-pre-preview mono" style={{ margin: 0 }}>
+                {`${templatePreview.title}\n\n${templatePreview.body}`}
+              </pre>
+            </div>
+          )}
         </CollapsibleSection>
         {channels.length > 0 && (
           <div className="pl-field">
@@ -2217,6 +2466,12 @@ export function NotificationsPage() {
           </pre>
         )}
       </Modal>
+
+      <RunDetailDrawer
+        runId={inspectRunId}
+        onClose={() => setInspectRunId(null)}
+        onSelectRunId={setInspectRunId}
+      />
 
       <ConfirmDialog
         open={confirmClearLogs}
