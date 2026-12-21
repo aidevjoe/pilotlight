@@ -361,7 +361,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [swUpdateAvailable, setSwUpdateAvailable] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreSheetRef = useRef<HTMLElement | null>(null);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const closeMore = () => setMoreOpen(false);
+  useEffect(() => {
+    if (tab || subTab) {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = 0;
+      }
+    }
+  }, [tab, subTab]);
   const openCommandPalette = useCallback(() => {
     flushSync(() => {
       setMoreOpen(false);
@@ -785,12 +793,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main
-          className="pl-content"
-          data-layout={tab === "devices" && subTab === "wall" ? "fluid" : undefined}
-        >
-          {children}
-        </main>
+        <div ref={mainScrollRef} className="pl-main-scroll">
+          <main
+            className="pl-content"
+            data-layout={tab === "devices" && subTab === "wall" ? "fluid" : undefined}
+          >
+            {children}
+          </main>
+        </div>
       </div>
 
       {moreOpen && mobileOverflow.length > 0 && (
