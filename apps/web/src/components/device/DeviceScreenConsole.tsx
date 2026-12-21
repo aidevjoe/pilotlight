@@ -4,6 +4,7 @@ import {
   type DeviceScrcpyOverride,
   detectScrcpyQualityPreset,
   extractDeviceScrcpyOverride,
+  isVirtualDisplayHiddenForDevice,
   SCRCPY_QUALITY_PRESETS,
   type ScrcpyQualityPresetKey,
 } from "@pilot/contracts";
@@ -62,6 +63,7 @@ import type {
   ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
+import type { ScrcpyStatusDetailCode } from "../../lib/scrcpy-engine.js";
 import type { ScrcpyStatusEvent, ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { pickBestNodeAtPoint } from "../../lib/smart-selector.js";
 import { useAppStore } from "../../lib/store.js";
@@ -315,6 +317,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [iosPower, setIosPower] = useState<IosSwiptStatePayload | null>(null);
     const [powerPending, setPowerPending] = useState(false);
     const [streamError, setStreamError] = useState<string | null>(null);
+    const [streamErrorCode, setStreamErrorCode] = useState<ScrcpyStatusDetailCode | null>(null);
     const [streamStatusDetail, setStreamStatusDetail] = useState("");
     const [streamDisconnected, setStreamDisconnected] = useState(false);
     const [hasFrame, setHasFrame] = useState(false);
@@ -394,6 +397,20 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     }, []);
 
     const activeDisplayMode = deviceScrcpyOverride?.newDisplay ?? "";
+    const virtualDisplayHidden = useMemo(
+      () => isVirtualDisplayHiddenForDevice(currentDevice?.metadata),
+      [currentDevice?.metadata],
+    );
+
+    const handleReconnect = useCallback(() => {
+      setStreamError(null);
+      setStreamErrorCode(null);
+      setStreamStatusDetail("");
+      setStreamDisconnected(false);
+      setHasFrame(false);
+      setPaused(false);
+      setReconnectNonce((n) => n + 1);
+    }, []);
 
     const handleApplyDeviceQuality = useCallback(
       async (preset: "inherit" | ScrcpyQualityPresetKey) => {
@@ -464,6 +481,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           const nextOverride = Object.keys(base).length > 0 ? base : null;
           await api.updateDevice(deviceId, { scrcpyOverride: nextOverride });
           await refreshDevices();
+          if (
+            mode === "" &&
+            (streamErrorCode === "virtual_display_unsupported" ||
+              Boolean(streamError) ||
+              streamDisconnected)
+          ) {
+            handleReconnect();
+          }
           onNotify?.(t("devices.console.displayUpdatedToast"), {
             tone: "success",
             detail:
@@ -482,7 +507,31 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           setQualitySaving(false);
         }
       },
-      [deviceId, deviceScrcpyOverride, onNotify, platform, qualitySaving, refreshDevices, t],
+      [
+        deviceId,
+        deviceScrcpyOverride,
+        handleReconnect,
+        onNotify,
+        platform,
+        qualitySaving,
+        refreshDevices,
+        streamDisconnected,
+        streamError,
+        streamErrorCode,
+        t,
+      ],
+    );
+
+    const virtualDisplayErrorAction = useMemo(
+      () =>
+        streamErrorCode === "virtual_display_unsupported" && platform === "android"
+          ? {
+              label: t("devices.console.switchToMainDisplay"),
+              onClick: () => void handleApplyDisplayMode(""),
+              disabled: qualitySaving,
+            }
+          : null,
+      [handleApplyDisplayMode, platform, qualitySaving, streamErrorCode, t],
     );
 
     const iosCastDisabled = platform === "ios" && iosCastMode === "off";
@@ -548,6 +597,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setFps(0);
       setPaused(false);
       setStreamError(null);
+      setStreamErrorCode(null);
       setStreamStatusDetail("");
       setStreamDisconnected(false);
       setHasFrame(false);
@@ -954,6 +1004,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       (rawStatus: string) => {
         const parsed = parseStreamStatus(rawStatus, t);
         setStreamError(parsed.errorDetail);
+        setStreamErrorCode(null);
         setStreamStatusDetail(parsed.detail);
         setStreamDisconnected(parsed.disconnected);
         onStatusChangeRef.current?.(parsed.label);
@@ -967,24 +1018,28 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         if (evt.status === "connected") {
           const label = t("monitor.statusConnected");
           setStreamError(null);
+          setStreamErrorCode(null);
           setStreamStatusDetail(evt.detail || label);
           setStreamDisconnected(false);
           onStatusChangeRef.current?.(label);
         } else if (evt.status === "reconnecting") {
           const label = t("devices.stream.reconnecting");
           setStreamError(null);
+          setStreamErrorCode(null);
           setStreamStatusDetail(evt.detail || label);
           setStreamDisconnected(true);
           onStatusChangeRef.current?.(label);
         } else if (evt.status === "connecting") {
           const label = t("devices.stream.connecting");
           setStreamError(null);
+          setStreamErrorCode(null);
           setStreamStatusDetail(evt.detail || label);
           setStreamDisconnected(false);
           onStatusChangeRef.current?.(label);
         } else if (evt.status === "disconnected") {
           const label = t("devices.stream.disconnected");
           setStreamError(null);
+          setStreamErrorCode(null);
           setStreamStatusDetail(evt.detail || label);
           setStreamDisconnected(true);
           onStatusChangeRef.current?.(label);
@@ -992,12 +1047,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           const label = t("devices.stream.unsupported");
           const detail = evt.detail || null;
           setStreamError(detail);
+          setStreamErrorCode(evt.detailCode ?? null);
           setStreamStatusDetail(detail || label);
           setStreamDisconnected(false);
           onStatusChangeRef.current?.(label);
         } else {
           const detail = evt.detail || t("devices.stream.errorFallback");
           setStreamError(detail);
+          setStreamErrorCode(evt.detailCode ?? null);
           setStreamStatusDetail(detail);
           setStreamDisconnected(false);
           onStatusChangeRef.current?.(t("devices.stream.error"));
@@ -1005,15 +1062,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       },
       [t],
     );
-
-    const handleReconnect = useCallback(() => {
-      setStreamError(null);
-      setStreamStatusDetail("");
-      setStreamDisconnected(false);
-      setHasFrame(false);
-      setPaused(false);
-      setReconnectNonce((n) => n + 1);
-    }, []);
 
     const handleScreenSummary = useCallback((summary: ScrcpyScreenSummary | null) => {
       setScreenSummary(summary);
@@ -1605,6 +1653,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               inspectOverlay={xrayData}
               streamStatusLabel={streamStatusDetail}
               streamError={streamError}
+              errorAction={virtualDisplayErrorAction}
               streamDisconnected={streamDisconnected}
               onRetry={handleReconnect}
               onFrameReadyChange={setHasFrame}
@@ -1969,9 +2018,20 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           <FormErrorBanner
             scrollIntoView={false}
             action={
-              <Button size="sm" onClick={handleReconnect}>
-                <RefreshCw size={12} /> {t("devices.console.retry")}
-              </Button>
+              virtualDisplayErrorAction ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={virtualDisplayErrorAction.disabled}
+                  onClick={virtualDisplayErrorAction.onClick}
+                >
+                  {virtualDisplayErrorAction.label}
+                </Button>
+              ) : (
+                <Button size="sm" onClick={handleReconnect}>
+                  <RefreshCw size={12} /> {t("devices.console.retry")}
+                </Button>
+              )
             }
           >
             <div className="pl-min-w-0 pl-break-words">
@@ -2156,36 +2216,47 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       </PopoverMenuItem>
                     );
                   })}
-                  <PopoverMenuDivider />
-                  <PopoverMenuLabel>{t("devices.console.displayMenuTitle")}</PopoverMenuLabel>
-                  {(
-                    [
-                      { key: "", label: t("devices.console.displayMain") },
-                      {
-                        key: "1080x1920/320",
-                        label: t("devices.console.displayVirtualPortrait"),
-                      },
-                      {
-                        key: "1920x1080/240",
-                        label: t("devices.console.displayVirtualLandscape"),
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const selected = activeDisplayMode === opt.key;
-                    return (
-                      <PopoverMenuItem
-                        key={opt.key || "main"}
-                        role="menuitemradio"
-                        active={selected}
-                        onClick={() => void handleApplyDisplayMode(opt.key)}
-                      >
-                        <span className="pl-console-quality-check" aria-hidden="true">
-                          {selected ? <Check size={13} /> : null}
-                        </span>
-                        <span>{opt.label}</span>
-                      </PopoverMenuItem>
-                    );
-                  })}
+                  {(!virtualDisplayHidden || activeDisplayMode !== "") && (
+                    <>
+                      <PopoverMenuDivider />
+                      <PopoverMenuLabel>{t("devices.console.displayMenuTitle")}</PopoverMenuLabel>
+                      {(
+                        [
+                          { key: "", label: t("devices.console.displayMain") },
+                          {
+                            key: "1080x1920/320",
+                            label: t("devices.console.displayVirtualPortrait"),
+                          },
+                          {
+                            key: "1920x1080/240",
+                            label: t("devices.console.displayVirtualLandscape"),
+                          },
+                        ] as const
+                      )
+                        .filter(
+                          (opt) =>
+                            !virtualDisplayHidden ||
+                            opt.key === "" ||
+                            opt.key === activeDisplayMode,
+                        )
+                        .map((opt) => {
+                          const selected = activeDisplayMode === opt.key;
+                          return (
+                            <PopoverMenuItem
+                              key={opt.key || "main"}
+                              role="menuitemradio"
+                              active={selected}
+                              onClick={() => void handleApplyDisplayMode(opt.key)}
+                            >
+                              <span className="pl-console-quality-check" aria-hidden="true">
+                                {selected ? <Check size={13} /> : null}
+                              </span>
+                              <span>{opt.label}</span>
+                            </PopoverMenuItem>
+                          );
+                        })}
+                    </>
+                  )}
                   {onOpenSettings && (
                     <>
                       <PopoverMenuDivider />

@@ -27,6 +27,7 @@ export const FRAME_TYPE_DELTA = 2;
 export const FRAME_TYPE_AUDIO_CONFIG = 3;
 export const FRAME_TYPE_AUDIO_DATA = 4;
 export const WS_CLOSE_POLICY_DISABLED = 4003;
+export const WS_CLOSE_VIRTUAL_DISPLAY_UNSUPPORTED = 4004;
 
 const CTRL_BIN_TOUCH = 0x01;
 const CTRL_BIN_SCROLL = 0x02;
@@ -90,6 +91,12 @@ export interface ScrcpyGuardOptions {
    * 启动前或连接类错误时的设备地址自愈钩子（返回 true 表示已恢复到可用地址，可立即重试）。
    */
   prepareDeviceConnection?: (deviceId: string) => Promise<boolean>;
+  /** 仅当已明确确认设备/ROM 不支持虚拟副屏时返回 true（fail-open，避免误杀）。 */
+  isVirtualDisplayKnownUnsupported?: (deviceId: string) => boolean;
+  /** 虚拟副屏建连后实测 dumpsys display 标志，返回 true/false/null（fail-open）。 */
+  verifyVirtualDisplaySupport?: (deviceId: string) => Promise<boolean | null>;
+  /** 实测得出明确支持/不支持结论后回写设备能力缓存。 */
+  onVirtualDisplaySupportResolved?: (deviceId: string, supported: boolean) => void;
   onStreamReady?: (deviceId: string) => void;
   onStreamError?: (deviceId: string, message: string) => void;
 }
@@ -569,6 +576,22 @@ export class DeviceStreamChannel {
       }
       return;
     }
+    if (
+      scrcpyCfg?.newDisplay &&
+      this.guardOptions.isVirtualDisplayKnownUnsupported?.(this.deviceId)
+    ) {
+      this.sendText(ws, {
+        type: "stream_error",
+        code: "virtual_display_unsupported",
+        message: "Virtual display is not supported on this device/ROM",
+      });
+      try {
+        ws.close(WS_CLOSE_VIRTUAL_DISPLAY_UNSUPPORTED, "Virtual display unsupported");
+      } catch {
+        // socket may already be closed
+      }
+      return;
+    }
 
     const sub: SubscriberState = {
       ws,
@@ -983,6 +1006,18 @@ export class DeviceStreamChannel {
       return await this.startPromise;
     }
     this.clearReconnectTimer();
+    const initialCfg = this.guardOptions.getScrcpyConfig?.(this.deviceId);
+    if (
+      initialCfg?.newDisplay &&
+      this.guardOptions.isVirtualDisplayKnownUnsupported?.(this.deviceId)
+    ) {
+      this.closeSubscribers(
+        WS_CLOSE_VIRTUAL_DISPLAY_UNSUPPORTED,
+        "Virtual display is not supported on this device/ROM",
+        "virtual_display_unsupported",
+      );
+      return;
+    }
     const myGen = this.lifecycleGen;
 
     let task!: Promise<void>;
@@ -1038,6 +1073,34 @@ export class DeviceStreamChannel {
         }
         if (this.lifecycleGen !== myGen) {
           return;
+        }
+        const activeCfg = this.guardOptions.getScrcpyConfig?.(this.deviceId);
+        if (activeCfg?.newDisplay && this.guardOptions.verifyVirtualDisplaySupport) {
+          const supported = await this.guardOptions
+            .verifyVirtualDisplaySupport(this.deviceId)
+            .catch(() => null);
+          if (this.lifecycleGen !== myGen) {
+            return;
+          }
+          if (supported !== null) {
+            this.guardOptions.onVirtualDisplaySupportResolved?.(this.deviceId, supported);
+          }
+          if (supported === false) {
+            const clientToStop = this.client;
+            this.client = undefined;
+            this.lastConfigFrame = undefined;
+            this.clearGopCache();
+            this.stopGuardLoop();
+            this.closeSubscribers(
+              WS_CLOSE_VIRTUAL_DISPLAY_UNSUPPORTED,
+              "Virtual display is not supported on this device/ROM",
+              "virtual_display_unsupported",
+            );
+            if (clientToStop) {
+              await clientToStop.stop().catch(() => {});
+            }
+            return;
+          }
         }
         this.reconnectAttempts = 0;
         this.startGuardLoop();

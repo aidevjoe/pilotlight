@@ -159,6 +159,7 @@ export interface DeviceScreenPlayerProps {
   streamStatusLabel?: string;
   streamError?: string | null;
   streamDisconnected?: boolean;
+  errorAction?: { label: string; onClick: () => void; disabled?: boolean } | null;
   onRetry?: () => void;
   onFrameReadyChange?: (ready: boolean) => void;
   onInspectPick?: (info: { label: string; snippet: string }) => void;
@@ -195,6 +196,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       streamStatusLabel,
       streamError = null,
       streamDisconnected = false,
+      errorAction = null,
       onRetry,
       onFrameReadyChange,
       onInspectPick,
@@ -1024,11 +1026,25 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               </div>
               <div className="pl-screen-placeholder-title">{placeholderState.title}</div>
               <div className="pl-screen-placeholder-detail">{placeholderState.detail}</div>
-              {placeholderState.showRetry && onRetry && (
+              {(Boolean(active && streamError && errorAction) ||
+                (placeholderState.showRetry && onRetry)) && (
                 <div className="pl-screen-placeholder-actions">
-                  <Button size="sm" onClick={onRetry}>
-                    <RefreshCw size={12} /> {t("devices.console.retry")}
-                  </Button>
+                  {active && streamError && errorAction ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={errorAction.disabled}
+                      onClick={errorAction.onClick}
+                    >
+                      {errorAction.label}
+                    </Button>
+                  ) : (
+                    onRetry && (
+                      <Button size="sm" onClick={onRetry}>
+                        <RefreshCw size={12} /> {t("devices.console.retry")}
+                      </Button>
+                    )
+                  )}
                 </div>
               )}
             </div>

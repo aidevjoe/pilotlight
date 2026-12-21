@@ -178,6 +178,8 @@ function formatStatusDetail(
       return translate("devices.player.reconnectExhausted");
     case "policy_off":
       return translate("devices.player.policyOff");
+    case "virtual_display_unsupported":
+      return translate("devices.player.virtualDisplayUnsupported");
     case "ws_error":
       return translate("devices.player.wsError");
     case "reconnect_in_sec":

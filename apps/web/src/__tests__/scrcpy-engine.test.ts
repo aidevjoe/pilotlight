@@ -310,4 +310,36 @@ describe("ScrcpyDecodeSession unified engine", () => {
 
     session.stop();
   });
+
+  it("stops retrying and emits virtual_display_unsupported on stream_error and close code 4004", () => {
+    const { canvas } = createFakeCanvas();
+    const events: ScrcpyEngineOutEvent[] = [];
+    const session = new ScrcpyDecodeSession("ws://127.0.0.1/ws/scrcpy/dev4", canvas, (e) =>
+      events.push(e),
+    );
+    session.start();
+
+    const ws = MockWebSocket.instances[0];
+    ws?.emitOpen();
+    ws?.emitText({
+      type: "stream_error",
+      code: "virtual_display_unsupported",
+      message: "Virtual display unsupported on this ROM",
+    });
+
+    expect(
+      events.some(
+        (e) =>
+          e.type === "status" &&
+          e.status === "error" &&
+          e.detailCode === "virtual_display_unsupported",
+      ),
+    ).toBe(true);
+
+    ws?.emitClose(4004);
+    vi.advanceTimersByTime(15_000);
+    expect(MockWebSocket.instances).toHaveLength(1);
+
+    session.stop();
+  });
 });

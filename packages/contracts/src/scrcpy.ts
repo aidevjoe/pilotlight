@@ -31,6 +31,66 @@ export interface DeviceScrcpyOverride {
   newDisplay?: string;
 }
 
+/** 服务端探测到的单设备 Scrcpy 能力缓存（存储在 DeviceRecord.metadata.scrcpyCapabilities 中）。 */
+export interface DeviceScrcpyCapabilities {
+  /** Android API Level（ro.build.version.sdk）。 */
+  androidSdk?: number;
+  /**
+   * 仅在明确确认不支持（系统低于 Android 10 / API 29，或实测虚拟副屏缺少系统信任/公共/装饰标志）时为 false；
+   * 探测失败或未知一律保持 undefined（fail-open，避免误杀）。
+   */
+  virtualDisplaySupported?: boolean;
+}
+
+/** 虚拟副屏最低 Android API Level（Android 10 / API 29）。 */
+export const MIN_VIRTUAL_DISPLAY_ANDROID_SDK = 29;
+
+/** 从 DeviceRecord.metadata 中安全提取 Scrcpy 设备能力缓存。 */
+export function extractDeviceScrcpyCapabilities(
+  metadata: Record<string, unknown> | undefined | null,
+): DeviceScrcpyCapabilities | null {
+  if (!metadata || typeof metadata !== "object") {
+    return null;
+  }
+  const raw = metadata.scrcpyCapabilities;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: DeviceScrcpyCapabilities = {};
+  if (
+    typeof obj.androidSdk === "number" &&
+    Number.isInteger(obj.androidSdk) &&
+    obj.androidSdk >= 1 &&
+    obj.androidSdk <= 100
+  ) {
+    out.androidSdk = obj.androidSdk;
+  }
+  if (typeof obj.virtualDisplaySupported === "boolean") {
+    out.virtualDisplaySupported = obj.virtualDisplaySupported;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * 仅在明确确认当前设备不支持虚拟副屏时返回 true（零误杀原则：未知/未探测默认返回 false）。
+ */
+export function isVirtualDisplayHiddenForDevice(
+  metadata: Record<string, unknown> | undefined | null,
+): boolean {
+  const caps = extractDeviceScrcpyCapabilities(metadata);
+  if (!caps) {
+    return false;
+  }
+  if (caps.virtualDisplaySupported === false) {
+    return true;
+  }
+  if (caps.androidSdk !== undefined && caps.androidSdk < MIN_VIRTUAL_DISPLAY_ANDROID_SDK) {
+    return true;
+  }
+  return false;
+}
+
 const NEW_DISPLAY_SPEC_RE = /^(\d{3,4})x(\d{3,4})(?:\/(\d{2,3}))?$/;
 
 /** 校验并规范化 Scrcpy 虚拟副屏参数（支持 "auto" 或 "宽x高" / "宽x高/DPI"）。 */

@@ -183,6 +183,63 @@ export interface AndroidRotateResult {
   lockedByApp?: boolean;
 }
 
+const SCRCPY_DISPLAY_INFO_RE = /DisplayDeviceInfo\{"scrcpy"\s*:/g;
+const VIRTUAL_DISPLAY_TRUSTED_FLAG_RE =
+  /\b(FLAG_TRUSTED|FLAG_PUBLIC|FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS)\b/;
+const VIRTUAL_DISPLAY_OWN_CONTENT_ONLY_RE = /\bFLAG_OWN_CONTENT_ONLY\b/;
+
+/**
+ * 从 `dumpsys display` 输出中按花括号深度完整提取每个 `DisplayDeviceInfo{"scrcpy": ...}` 块，
+ * 判定当前设备/ROM 为 scrcpy 虚拟副屏授予的系统标志是否允许启动第三方应用：
+ * - 若任一块含 `FLAG_TRUSTED` / `FLAG_PUBLIC` / `FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS` -> `true`（支持）
+ * - 否则若任一块含 `FLAG_OWN_CONTENT_ONLY`（且无上述可信/公共/装饰标志）-> `false`（确认不支持，启动应用会被 SecurityException 拦截）
+ * - 其余情况（命令失败、无 scrcpy 块或格式未知）-> `null`（fail-open，绝不误杀）
+ */
+export function evaluateScrcpyVirtualDisplaySupport(dumpsysOutput: string): boolean | null {
+  if (!dumpsysOutput.trim()) {
+    return null;
+  }
+  const blocks: string[] = [];
+  SCRCPY_DISPLAY_INFO_RE.lastIndex = 0;
+  let match = SCRCPY_DISPLAY_INFO_RE.exec(dumpsysOutput);
+  while (match !== null) {
+    const openBraceIdx = dumpsysOutput.indexOf("{", match.index);
+    if (openBraceIdx === -1) {
+      break;
+    }
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = openBraceIdx; i < dumpsysOutput.length; i += 1) {
+      const ch = dumpsysOutput[i];
+      if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx !== -1) {
+      blocks.push(dumpsysOutput.slice(openBraceIdx, endIdx + 1));
+      SCRCPY_DISPLAY_INFO_RE.lastIndex = endIdx + 1;
+    }
+    match = SCRCPY_DISPLAY_INFO_RE.exec(dumpsysOutput);
+  }
+
+  if (blocks.length === 0) {
+    return null;
+  }
+  if (blocks.some((block) => VIRTUAL_DISPLAY_TRUSTED_FLAG_RE.test(block))) {
+    return true;
+  }
+  if (blocks.some((block) => VIRTUAL_DISPLAY_OWN_CONTENT_ONLY_RE.test(block))) {
+    return false;
+  }
+  return null;
+}
+
 /** 从多屏 `dumpsys window displays` 输出中提取主屏（mDisplayId=0）分段，避免虚拟屏/副屏干扰。 */
 function extractPrimaryDisplaySection(output: string): string {
   const startMatch = /Display:\s*mDisplayId=0\b/.exec(output);
@@ -506,6 +563,36 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       }
     }
     return "";
+  }
+
+  /** 读取 Android API Level（`ro.build.version.sdk`）；失败返回 null。 */
+  async probeAndroidSdk(transportAddr: string): Promise<number | null> {
+    const res = await this.executor
+      .run(["-s", transportAddr, "shell", "getprop", "ro.build.version.sdk"], 5_000)
+      .catch(() => undefined);
+    if (res?.exitCode !== 0) {
+      return null;
+    }
+    const line = res.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+    const parsed = Number.parseInt(line, 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+      return null;
+    }
+    return parsed;
+  }
+
+  /**
+   * 实测检查当前已创建的 scrcpy 虚拟副屏是否具备系统信任/公共/装饰标志；
+   * 仅当明确确认被 ROM 限制为私有无信任虚拟屏时返回 false，其余一律 fail-open 返回 null。
+   */
+  async probeScrcpyVirtualDisplaySupport(transportAddr: string): Promise<boolean | null> {
+    const res = await this.executor
+      .run(["-s", transportAddr, "shell", "dumpsys", "display"], 5_000)
+      .catch(() => undefined);
+    if (res?.exitCode !== 0) {
+      return null;
+    }
+    return evaluateScrcpyVirtualDisplaySupport(res.stdout);
   }
 
   private async waitOnline(transportAddr: string, waitMs: number): Promise<DeviceConnectionState> {

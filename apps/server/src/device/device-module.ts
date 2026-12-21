@@ -7,7 +7,10 @@ import type { Duplex } from "node:stream";
 import {
   type AppConfig,
   type DeviceRecord,
+  extractDeviceScrcpyCapabilities,
   extractDeviceScrcpyOverride,
+  isVirtualDisplayHiddenForDevice,
+  MIN_VIRTUAL_DISPLAY_ANDROID_SDK,
   normalizeAppLocale,
   type PlatformAdapter,
   resolveDeviceScrcpyParams,
@@ -298,6 +301,18 @@ export class DeviceModule {
           const res = await this.recoverDeviceAddress(deviceId, { allowMdns: true });
           return res.ok;
         },
+        isVirtualDisplayKnownUnsupported: (deviceId) =>
+          isVirtualDisplayHiddenForDevice(opts.deviceRepo.getById(deviceId)?.metadata),
+        verifyVirtualDisplaySupport: async (deviceId) => {
+          const rec = opts.deviceRepo.getById(deviceId);
+          if (rec?.platform !== "android" || !this.androidAdapter) {
+            return null;
+          }
+          return await this.androidAdapter.probeScrcpyVirtualDisplaySupport(rec.transportAddr);
+        },
+        onVirtualDisplaySupportResolved: (deviceId, supported) => {
+          this.updateDeviceScrcpyCapabilities(deviceId, { virtualDisplaySupported: supported });
+        },
         onStreamReady: (deviceId) => {
           this.reportDeviceConnectionOk(deviceId);
           const rec = opts.deviceRepo.getById(deviceId);
@@ -491,23 +506,79 @@ export class DeviceModule {
     return updated;
   }
 
+  updateDeviceScrcpyCapabilities(
+    deviceId: string,
+    patch: { androidSdk?: number; virtualDisplaySupported?: boolean },
+  ): void {
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    if (!rec) {
+      return;
+    }
+    const prev = extractDeviceScrcpyCapabilities(rec.metadata) ?? {};
+    const next = { ...prev };
+    if (patch.androidSdk !== undefined) {
+      if (prev.androidSdk !== undefined && prev.androidSdk !== patch.androidSdk) {
+        delete next.virtualDisplaySupported;
+      }
+      next.androidSdk = patch.androidSdk;
+      if (patch.androidSdk < MIN_VIRTUAL_DISPLAY_ANDROID_SDK) {
+        next.virtualDisplaySupported = false;
+      }
+    }
+    if (patch.virtualDisplaySupported !== undefined) {
+      next.virtualDisplaySupported = patch.virtualDisplaySupported;
+    }
+    if (
+      next.androidSdk === prev.androidSdk &&
+      next.virtualDisplaySupported === prev.virtualDisplaySupported
+    ) {
+      return;
+    }
+    this.opts.deviceRepo.upsert({
+      deviceId: rec.deviceId,
+      platform: rec.platform,
+      name: rec.name,
+      hardwareSerial: rec.hardwareSerial,
+      transportAddr: rec.transportAddr,
+      aliases: rec.aliases,
+      enabled: rec.enabled,
+      metadata: {
+        ...(rec.metadata ?? {}),
+        scrcpyCapabilities: next,
+      },
+      lastSeenAt: rec.lastSeenAt,
+    });
+    this.opts.eventBus.emit("device:updated", { deviceId, status: "idle" });
+  }
+
   async backfillHardwareSerialIfMissing(deviceId: string, transportAddr: string): Promise<void> {
     if (!this.androidAdapter || this.serialBackfillInFlight.has(deviceId)) {
       return;
     }
     const rec = this.opts.deviceRepo.getById(deviceId);
-    if (rec?.platform !== "android" || rec.hardwareSerial) {
+    if (rec?.platform !== "android") {
+      return;
+    }
+    const needSerial = !rec.hardwareSerial;
+    const needSdk = extractDeviceScrcpyCapabilities(rec.metadata)?.androidSdk === undefined;
+    if (!needSerial && !needSdk) {
       return;
     }
     this.serialBackfillInFlight.add(deviceId);
     try {
-      const serial = await this.androidAdapter.probeStableKey(transportAddr).catch(() => "");
+      const [serial, androidSdk] = await Promise.all([
+        needSerial ? this.androidAdapter.probeStableKey(transportAddr).catch(() => "") : "",
+        needSdk ? this.androidAdapter.probeAndroidSdk(transportAddr).catch(() => null) : null,
+      ]);
       if (serial) {
         // 重新读取最新记录，避免异步探测期间并发 Push/恢复的新地址被旧值覆盖
         const latest = this.opts.deviceRepo.getById(deviceId);
         if (latest && !latest.hardwareSerial) {
           this.persistRecoveredTransportAddr(deviceId, latest.transportAddr, serial);
         }
+      }
+      if (androidSdk !== null) {
+        this.updateDeviceScrcpyCapabilities(deviceId, { androidSdk });
       }
     } finally {
       this.serialBackfillInFlight.delete(deviceId);

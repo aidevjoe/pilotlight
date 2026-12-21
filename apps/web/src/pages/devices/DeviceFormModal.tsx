@@ -3,6 +3,7 @@ import {
   type DeviceScrcpyOverride,
   detectScrcpyQualityPreset,
   extractDeviceScrcpyOverride,
+  isVirtualDisplayHiddenForDevice,
   SCRCPY_QUALITY_PRESETS,
   type ScrcpyQualityPresetKey,
   type ScrcpyVideoCodecPreference,
@@ -61,6 +62,8 @@ export function DeviceFormModal({
 
   const open = Boolean(target);
   const editing = target?.mode === "edit";
+  const virtualDisplayHidden =
+    target?.mode === "edit" && isVirtualDisplayHiddenForDevice(target.device.metadata);
   const modalSessionKey = target
     ? target.mode === "edit"
       ? `edit:${target.device.deviceId}`
@@ -640,26 +643,33 @@ export function DeviceFormModal({
                     </Select>
                   </label>
                 )}
-                <label className="pl-field pl-mb-0">
-                  <span className="pl-label">{t("devices.console.displayMenuTitle")}</span>
-                  <Select
-                    value={castingDisplay}
-                    onChange={(e) => setCastingDisplay(e.target.value)}
-                  >
-                    <option value="">{t("devices.console.displayMain")}</option>
-                    <option value="1080x1920/320">
-                      {t("devices.console.displayVirtualPortrait")}
-                    </option>
-                    <option value="1920x1080/240">
-                      {t("devices.console.displayVirtualLandscape")}
-                    </option>
-                    {castingDisplay &&
-                      castingDisplay !== "1080x1920/320" &&
-                      castingDisplay !== "1920x1080/240" && (
-                        <option value={castingDisplay}>{castingDisplay}</option>
+                {(!virtualDisplayHidden || Boolean(castingDisplay)) && (
+                  <label className="pl-field pl-mb-0">
+                    <span className="pl-label">{t("devices.console.displayMenuTitle")}</span>
+                    <Select
+                      value={castingDisplay}
+                      onChange={(e) => setCastingDisplay(e.target.value)}
+                    >
+                      <option value="">{t("devices.console.displayMain")}</option>
+                      {!virtualDisplayHidden && (
+                        <>
+                          <option value="1080x1920/320">
+                            {t("devices.console.displayVirtualPortrait")}
+                          </option>
+                          <option value="1920x1080/240">
+                            {t("devices.console.displayVirtualLandscape")}
+                          </option>
+                        </>
                       )}
-                  </Select>
-                </label>
+                      {castingDisplay &&
+                        (virtualDisplayHidden ||
+                          (castingDisplay !== "1080x1920/320" &&
+                            castingDisplay !== "1920x1080/240")) && (
+                          <option value={castingDisplay}>{castingDisplay}</option>
+                        )}
+                    </Select>
+                  </label>
+                )}
               </div>
               <div className="muted pl-text-xs">{t("devices.form.castingPresetHint")}</div>
             </div>

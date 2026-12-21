@@ -12,6 +12,7 @@ import {
   DNS_TYPE_SRV,
   DNS_TYPE_TXT,
   enumerateUnicastMdnsPeers,
+  evaluateScrcpyVirtualDisplaySupport,
   extractAndroidSerialFromMdnsInstance,
   isPrivateLanIpv4,
   type ParsedDnsRecord,
@@ -1027,5 +1028,61 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     expect(result).toEqual({ transportAddr: "192.168.1.100:33879", state: "online" });
     expect(calls).toContain("disconnect 192.168.1.100:33879");
     expect(calls.filter((c) => c === "connect 192.168.1.100:33879")).toHaveLength(2);
+  });
+
+  it("detects unsupported scrcpy virtual display flags from dumpsys display without false positives", () => {
+    // Real Xiaomi Pad 5 (Android 11 / MIUI) dumpsys display output with nested braces in supportedModes
+    const xiaomiPad5Dumpsys = [
+      '  DisplayDeviceInfo{"内置屏幕": uniqueId="local:19260527152667265", 1600 x 2560, supportedModes [{id=1, width=1600, height=2560, fps=120.0}], state OFF, FLAG_DEFAULT_DISPLAY}',
+      '    mSupportedColorModes=[0, 7, 9]  DisplayDeviceInfo{"scrcpy": uniqueId="virtual:com.android.shell,2000,scrcpy,0", 1080 x 1920, modeId 7, defaultModeId 7, supportedModes [{id=7, width=1080, height=1920, fps=60.0}], colorMode 0, supportedColorModes [0], HdrCapabilities null, allmSupported false, gameContentTypeSupported false, density 320, 320.0 x 320.0 dpi, appVsyncOff 0, presDeadline 16666666, touch VIRTUAL, rotation 0, type VIRTUAL, deviceProductInfo null, state ON, owner com.android.shell (uid 2000), FLAG_ROTATES_WITH_CONTENT, FLAG_PRESENTATION, FLAG_OWN_CONTENT_ONLY}',
+    ].join("\n");
+    expect(evaluateScrcpyVirtualDisplaySupport(xiaomiPad5Dumpsys)).toBe(false);
+
+    // Android 12+ trusted virtual display -> supported
+    const android14Dumpsys =
+      '  DisplayDeviceInfo{"scrcpy": uniqueId="virtual:com.android.shell,2000,scrcpy,0", supportedModes [{id=1, width=1080, height=1920, fps=60.0}], FLAG_ROTATES_WITH_CONTENT, FLAG_TRUSTED, FLAG_OWN_CONTENT_ONLY}';
+    expect(evaluateScrcpyVirtualDisplaySupport(android14Dumpsys)).toBe(true);
+
+    // System decorations or public flag -> supported
+    const publicDisplayDumpsys =
+      '  DisplayDeviceInfo{"scrcpy": uniqueId="virtual:com.android.shell,2000,scrcpy,0", FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS}';
+    expect(evaluateScrcpyVirtualDisplaySupport(publicDisplayDumpsys)).toBe(true);
+
+    // Missing scrcpy display or unrecognized output -> fail open (null)
+    expect(evaluateScrcpyVirtualDisplaySupport("")).toBeNull();
+    expect(
+      evaluateScrcpyVirtualDisplaySupport(
+        '  DisplayDeviceInfo{"Built-in Screen": FLAG_DEFAULT_DISPLAY}',
+      ),
+    ).toBeNull();
+    expect(
+      evaluateScrcpyVirtualDisplaySupport(
+        '  DisplayDeviceInfo{"scrcpy": supportedModes [{id=1}], FLAG_ROTATES_WITH_CONTENT}',
+      ),
+    ).toBeNull();
+  });
+
+  it("probes Android SDK and scrcpy virtual display support via ADB", async () => {
+    const adapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined.includes("ro.build.version.sdk")) {
+          return { exitCode: 0, stdout: "30\n", stderr: "", combined: "30\n" };
+        }
+        if (joined.includes("dumpsys display")) {
+          return {
+            exitCode: 0,
+            stdout:
+              'DisplayDeviceInfo{"scrcpy": supportedModes [{id=7}], FLAG_PRESENTATION, FLAG_OWN_CONTENT_ONLY}',
+            stderr: "",
+            combined: "",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    await expect(adapter.probeAndroidSdk("SERIAL_1")).resolves.toBe(30);
+    await expect(adapter.probeScrcpyVirtualDisplaySupport("SERIAL_1")).resolves.toBe(false);
   });
 });

@@ -232,6 +232,8 @@ export const devicesZhCN = {
   "devices.player.serverReconnecting": "{sec}s 后自动重试（第 {count} 次）",
   "devices.player.reconnectExhausted": "多次自动重连失败，请检查设备连接后手动重试",
   "devices.player.policyOff": "投屏策略已关闭（off）",
+  "devices.player.virtualDisplayUnsupported":
+    "当前设备系统限制了虚拟副屏权限（无法在虚拟屏启动应用），请切回手机主屏使用",
   "devices.player.wsError": "WebSocket 连接异常",
   "devices.player.reconnectInSec": "{sec}s 后自动重连",
   "devices.player.streamReady": "视频流已就绪",
@@ -799,6 +801,7 @@ export const devicesZhCN = {
   "devices.console.displayVirtualPortrait": "虚拟副屏（竖屏 1080×1920）",
   "devices.console.displayVirtualLandscape": "虚拟副屏（横屏 1920×1080）",
   "devices.console.displayUpdatedToast": "显示屏幕已切换",
+  "devices.console.switchToMainDisplay": "切回手机主屏",
   "devices.form.castingPresetLabel": "画质预设",
   "devices.form.castingPresetHint":
     "默认跟随全局设置；平板或高分辨率大屏可单独设为 1600p / 1920p，不影响其它手机。",

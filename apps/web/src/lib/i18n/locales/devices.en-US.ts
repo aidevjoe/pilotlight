@@ -238,6 +238,8 @@ export const devicesEnUS = {
   "devices.player.reconnectExhausted":
     "Auto-reconnect exhausted; check device connection and retry",
   "devices.player.policyOff": "Casting policy is disabled (off)",
+  "devices.player.virtualDisplayUnsupported":
+    "This device/ROM restricts virtual display permissions (apps cannot launch on it). Switch back to Main Screen.",
   "devices.player.wsError": "WebSocket connection error",
   "devices.player.reconnectInSec": "Reconnecting in {sec}s",
   "devices.player.streamReady": "Video stream ready",
@@ -822,6 +824,7 @@ export const devicesEnUS = {
   "devices.console.displayVirtualPortrait": "Virtual Display (Portrait 1080×1920)",
   "devices.console.displayVirtualLandscape": "Virtual Display (Landscape 1920×1080)",
   "devices.console.displayUpdatedToast": "Display mode updated",
+  "devices.console.switchToMainDisplay": "Switch to Main Screen",
   "devices.form.castingPresetLabel": "Quality Preset",
   "devices.form.castingPresetHint":
     "Follows global setting by default. Set 1600p / 1920p for tablets without affecting phones.",

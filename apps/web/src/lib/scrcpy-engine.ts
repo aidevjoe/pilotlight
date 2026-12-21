@@ -29,6 +29,7 @@ export type ScrcpyStatusDetailCode =
   | "server_reconnecting"
   | "reconnect_exhausted"
   | "policy_off"
+  | "virtual_display_unsupported"
   | "ws_error"
   | "reconnect_in_sec"
   | "stream_ready"
@@ -389,15 +390,23 @@ export class ScrcpyDecodeSession {
       if (this.disposed) {
         return;
       }
-      // 4000..4099 为服务端明确业务拒连码（如 policy_off），停止无意义的自动重连循环
+      // 4000..4099 为服务端明确业务拒连码（如 policy_off / virtual_display_unsupported），停止无意义的自动重连循环
       if (event.code >= 4000 && event.code <= 4099) {
         this.nonRetryableClose = true;
         this.resetSessionState();
-        this.emit({
-          type: "status",
-          status: "disconnected",
-          detailCode: event.code === 4003 ? "policy_off" : "stream_stopped",
-        });
+        if (event.code === 4004) {
+          this.emit({
+            type: "status",
+            status: "error",
+            detailCode: "virtual_display_unsupported",
+          });
+        } else {
+          this.emit({
+            type: "status",
+            status: "disconnected",
+            detailCode: event.code === 4003 ? "policy_off" : "stream_stopped",
+          });
+        }
         return;
       }
       this.scheduleReconnect();
@@ -703,6 +712,13 @@ export class ScrcpyDecodeSession {
         if (msg.code === "policy_off") {
           this.nonRetryableClose = true;
           this.emit({ type: "status", status: "disconnected", detailCode: "policy_off" });
+        } else if (msg.code === "virtual_display_unsupported") {
+          this.nonRetryableClose = true;
+          this.emit({
+            type: "status",
+            status: "error",
+            detailCode: "virtual_display_unsupported",
+          });
         } else if (msg.code === "reconnect_exhausted") {
           this.emit({ type: "status", status: "error", detailCode: "reconnect_exhausted" });
         } else {

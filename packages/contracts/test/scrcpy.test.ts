@@ -4,7 +4,10 @@ import {
   decodeReplayClip,
   detectScrcpyQualityPreset,
   encodeReplayClip,
+  extractDeviceScrcpyCapabilities,
   extractDeviceScrcpyOverride,
+  isVirtualDisplayHiddenForDevice,
+  MIN_VIRTUAL_DISPLAY_ANDROID_SDK,
   normalizeScrcpyNewDisplay,
   parseReplayClipHeader,
   REPLAY_CLIP_FRAME_CONFIG,
@@ -158,5 +161,44 @@ describe("@pilot/contracts scrcpy presets and per-device overrides", () => {
 
     const resolved = resolveDeviceScrcpyParams(DEFAULT_SCRCPY_POLICY, extracted);
     expect(resolved.newDisplay).toBe("1080x1920/320");
+  });
+
+  it("evaluates virtual display hiding with zero false positives", () => {
+    expect(MIN_VIRTUAL_DISPLAY_ANDROID_SDK).toBe(29);
+
+    // Unknown or missing metadata must fail open (not hidden)
+    expect(extractDeviceScrcpyCapabilities(null)).toBeNull();
+    expect(isVirtualDisplayHiddenForDevice(null)).toBe(false);
+    expect(isVirtualDisplayHiddenForDevice({})).toBe(false);
+
+    // Android 9 (SDK 28) is below scrcpy new_display OS floor -> hidden
+    expect(isVirtualDisplayHiddenForDevice({ scrcpyCapabilities: { androidSdk: 28 } })).toBe(true);
+
+    // Android 10 / 11 (SDK 29 / 30) without explicit probe failure must NOT be hidden
+    expect(isVirtualDisplayHiddenForDevice({ scrcpyCapabilities: { androidSdk: 29 } })).toBe(false);
+    expect(isVirtualDisplayHiddenForDevice({ scrcpyCapabilities: { androidSdk: 30 } })).toBe(false);
+    expect(
+      isVirtualDisplayHiddenForDevice({
+        scrcpyCapabilities: { androidSdk: 30, virtualDisplaySupported: true },
+      }),
+    ).toBe(false);
+
+    // Confirmed unsupported by runtime probe -> hidden
+    expect(
+      extractDeviceScrcpyCapabilities({
+        scrcpyCapabilities: {
+          androidSdk: 30,
+          virtualDisplaySupported: false,
+        },
+      }),
+    ).toEqual({
+      androidSdk: 30,
+      virtualDisplaySupported: false,
+    });
+    expect(
+      isVirtualDisplayHiddenForDevice({
+        scrcpyCapabilities: { androidSdk: 30, virtualDisplaySupported: false },
+      }),
+    ).toBe(true);
   });
 });
