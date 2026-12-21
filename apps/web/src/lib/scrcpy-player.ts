@@ -6,33 +6,44 @@ import {
   encodeTouchBinary,
   extractAvcCodecFromConfig,
   extractHevcCodecFromConfig,
-  FALLBACK_AVC_CODEC,
-  FALLBACK_HEVC_CODEC,
-  FRAME_CONFIG,
-  FRAME_KEY,
 } from "./scrcpy-codec.js";
+import {
+  ScrcpyDecodeSession,
+  type ScrcpyEngineOutEvent,
+  type ScrcpyStatusDetailCode,
+  type ScrcpyStatusPhase,
+  type ScrcpyTelemetry,
+} from "./scrcpy-engine.js";
 
+export type { ScrcpyStatusDetailCode, ScrcpyStatusPhase, ScrcpyTelemetry };
 export { extractAvcCodecFromConfig, extractHevcCodecFromConfig };
 
+export interface ScrcpyStatusEvent {
+  status: ScrcpyStatusPhase;
+  detail?: string;
+  detailCode?: ScrcpyStatusDetailCode;
+  detailValue?: number;
+  attempt?: number;
+}
+
 export interface ScrcpyPlayerCallbacks {
-  onStatus: (
-    status: "connecting" | "connected" | "disconnected" | "unsupported" | "error",
-    detail?: string,
-  ) => void;
+  onStatus: (status: ScrcpyStatusPhase, detail?: string) => void;
+  onStatusEvent?: (event: ScrcpyStatusEvent) => void;
+  onControlError?: (message: string) => void;
   onSize: (width: number, height: number) => void;
   onFrame?: () => void;
   onClipboard: (text: string) => void;
-  onClipboardAck?: () => void;
+  onClipboardAck?: (source?: "clipboard" | "ime") => void;
   onControlNotice?: (code: string, message?: string) => void;
   onScreenState?: (state: ScrcpyScreenSummary) => void;
   onTouchFeedback?: (nx: number, ny: number) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onFps: (fps: number) => void;
+  onTelemetry?: (telemetry: ScrcpyTelemetry) => void;
 }
 
-const MAX_DECODE_QUEUE_SIZE = 3;
-const QUEUE_RESET_COOLDOWN_MS = 2_500;
-const VISIBILITY_STALL_MS = 2_000;
+const MAX_CLIPBOARD_TEXT_BYTES = (1 << 18) - 14;
+const WORKER_STOP_ACK_TIMEOUT_MS = 50;
 
 /**
  * 记录已经调用过 transferControlToOffscreen() 的画布，防止同一 DOM 节点重复转移抛 InvalidStateError。
@@ -142,26 +153,28 @@ export const SCRCPY_ACTION_UP = 1;
 export const SCRCPY_ACTION_MOVE = 2;
 export const SCRCPY_ACTION_CANCEL = 3;
 
-type WorkerStatusDetailCode =
-  | "unsupported_worker_webcodecs"
-  | "reconnecting_attempt"
-  | "ws_error"
-  | "reconnect_in_sec"
-  | "stream_ready"
-  | "stream_stopped"
-  | "hevc_fallback_decode"
-  | "hevc_fallback_config";
-
-function formatWorkerStatusDetail(
-  detailCode?: WorkerStatusDetailCode,
+function formatStatusDetail(
+  detailCode?: ScrcpyStatusDetailCode,
   detailValue?: number,
   detail?: string,
+  attempt?: number,
 ): string | undefined {
   switch (detailCode) {
     case "unsupported_worker_webcodecs":
       return translate("devices.player.unsupportedWorkerWebCodecs");
     case "reconnecting_attempt":
-      return translate("devices.player.reconnectingAttempt", { count: detailValue ?? 1 });
+      return translate("devices.player.reconnectingAttempt", {
+        count: detailValue ?? attempt ?? 1,
+      });
+    case "server_reconnecting":
+      return translate("devices.player.serverReconnecting", {
+        sec: detailValue ?? 2,
+        count: attempt ?? 1,
+      });
+    case "reconnect_exhausted":
+      return translate("devices.player.reconnectExhausted");
+    case "policy_off":
+      return translate("devices.player.policyOff");
     case "ws_error":
       return translate("devices.player.wsError");
     case "reconnect_in_sec":
@@ -174,26 +187,12 @@ function formatWorkerStatusDetail(
       return translate("devices.player.hevcFallbackDecode");
     case "hevc_fallback_config":
       return translate("devices.player.hevcFallbackConfig");
+    case "hw_fallback_software":
+      return translate("devices.player.hwFallbackSoftware");
     default:
       return detail;
   }
 }
-
-type WorkerOutMessage =
-  | {
-      type: "status";
-      status: "connecting" | "connected" | "disconnected" | "unsupported" | "error";
-      detail?: string;
-      detailCode?: WorkerStatusDetailCode;
-      detailValue?: number;
-    }
-  | { type: "size"; width: number; height: number }
-  | { type: "frame" }
-  | { type: "fps"; fps: number }
-  | { type: "clipboard"; text: string }
-  | { type: "clipboard_ack" }
-  | { type: "control_notice"; code: string; message?: string }
-  | { type: "screen_state"; state: ScrcpyScreenSummary };
 
 function parseCssPx(value: string | undefined): number {
   const n = Number.parseFloat(value ?? "");
@@ -254,29 +253,10 @@ export function computeMediaContentClientRect(
 
 export class ScrcpyWebCodecsPlayer {
   private worker?: Worker;
-  private ws?: WebSocket;
-  private decoder?: VideoDecoder;
-  private ctx: CanvasRenderingContext2D | null = null;
-  private pendingFrame?: VideoFrame;
-  private renderRafId?: number;
-  private configBytes?: Uint8Array;
-  private videoCodec: "h264" | "h265" = "h264";
-  private codec = FALLBACK_AVC_CODEC;
-  private hevcCodec = FALLBACK_HEVC_CODEC;
+  private localSession?: ScrcpyDecodeSession;
   private hevcSupported = false;
-  private hevcFallbackRequested = false;
-  private decodedFramesForCodec = 0;
-  private needKeyFrame = true;
   private width = 1080;
   private height = 2400;
-  private timestampUs = 0;
-  private framesInSec = 0;
-  private hasRenderedFrame = false;
-  private lastFrameAt = 0;
-  private lastQueueResetAt = 0;
-  private fpsTimer?: number;
-  private reconnectTimer?: number;
-  private reconnectAttempts = 0;
   private disposed = false;
   private unbindLifecycle?: () => void;
 
@@ -290,6 +270,52 @@ export class ScrcpyWebCodecsPlayer {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const hevcFlag = this.hevcSupported ? "1" : "0";
     return `${proto}//${window.location.host}/ws/scrcpy/${encodeURIComponent(this.deviceId)}?hevc=${hevcFlag}`;
+  }
+
+  private emitStatus(
+    status: ScrcpyStatusPhase,
+    detail?: string,
+    detailCode?: ScrcpyStatusDetailCode,
+    detailValue?: number,
+    attempt?: number,
+  ): void {
+    this.callbacks.onStatus(status, detail);
+    this.callbacks.onStatusEvent?.({ status, detail, detailCode, detailValue, attempt });
+  }
+
+  private handleEngineEvent(msg: ScrcpyEngineOutEvent): void {
+    if (this.disposed) {
+      return;
+    }
+    if (msg.type === "status") {
+      const formatted = formatStatusDetail(
+        msg.detailCode,
+        msg.detailValue,
+        msg.detail,
+        msg.attempt,
+      );
+      this.emitStatus(msg.status, formatted, msg.detailCode, msg.detailValue, msg.attempt);
+    } else if (msg.type === "control_error") {
+      this.callbacks.onControlError?.(msg.message);
+    } else if (msg.type === "size") {
+      this.width = msg.width;
+      this.height = msg.height;
+      this.callbacks.onSize(msg.width, msg.height);
+    } else if (msg.type === "frame") {
+      this.callbacks.onFrame?.();
+    } else if (msg.type === "fps") {
+      this.callbacks.onFps(msg.fps);
+    } else if (msg.type === "telemetry") {
+      this.callbacks.onTelemetry?.(msg.telemetry);
+    } else if (msg.type === "clipboard") {
+      this.callbacks.onClipboard(msg.text);
+    } else if (msg.type === "clipboard_ack") {
+      this.callbacks.onClipboardAck?.(msg.source);
+    } else if (msg.type === "control_notice") {
+      this.callbacks.onControlNotice?.(msg.code, msg.message);
+    } else if (msg.type === "screen_state") {
+      this.callbacks.onScreenState?.(msg.state);
+    }
   }
 
   private tryStartWorker(): boolean {
@@ -307,40 +333,12 @@ export class ScrcpyWebCodecsPlayer {
       });
       const offscreen = this.canvas.transferControlToOffscreen();
       transferredCanvases.add(this.canvas);
-      worker.onmessage = (event: MessageEvent<WorkerOutMessage>) => {
-        if (this.disposed) {
-          return;
-        }
-        const msg = event.data;
-        if (msg.type === "status") {
-          this.callbacks.onStatus(
-            msg.status,
-            formatWorkerStatusDetail(msg.detailCode, msg.detailValue, msg.detail),
-          );
-        } else if (msg.type === "size") {
-          this.width = msg.width;
-          this.height = msg.height;
-          this.callbacks.onSize(msg.width, msg.height);
-        } else if (msg.type === "frame") {
-          if (!this.hasRenderedFrame) {
-            this.hasRenderedFrame = true;
-            this.callbacks.onFrame?.();
-          }
-        } else if (msg.type === "fps") {
-          this.callbacks.onFps(msg.fps);
-        } else if (msg.type === "clipboard") {
-          this.callbacks.onClipboard(msg.text);
-        } else if (msg.type === "clipboard_ack") {
-          this.callbacks.onClipboardAck?.();
-        } else if (msg.type === "control_notice") {
-          this.callbacks.onControlNotice?.(msg.code, msg.message);
-        } else if (msg.type === "screen_state") {
-          this.callbacks.onScreenState?.(msg.state);
-        }
+      worker.onmessage = (event: MessageEvent<ScrcpyEngineOutEvent>) => {
+        this.handleEngineEvent(event.data);
       };
       worker.onerror = (err) => {
         if (!this.disposed) {
-          this.callbacks.onStatus("error", err.message || translate("devices.player.workerError"));
+          this.emitStatus("error", err.message || translate("devices.player.workerError"));
         }
       };
       worker.postMessage({ type: "init", wsUrl: this.buildWsUrl(), canvas: offscreen }, [
@@ -355,7 +353,7 @@ export class ScrcpyWebCodecsPlayer {
 
   start(): void {
     if (typeof VideoDecoder === "undefined") {
-      this.callbacks.onStatus("unsupported", translate("devices.player.unsupportedWebCodecs"));
+      this.emitStatus("unsupported", translate("devices.player.unsupportedWebCodecs"));
       return;
     }
     this.disposed = false;
@@ -370,15 +368,20 @@ export class ScrcpyWebCodecsPlayer {
         if (this.tryStartWorker()) {
           return;
         }
-        // 降级到主线程 WebCodecs 渲染（如测试环境或不支持 OffscreenCanvas 的浏览器）
-        try {
-          this.ctx =
-            this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
-            this.canvas.getContext("2d");
-        } catch {
-          this.ctx = null;
+        // 已 transferControlToOffscreen 的画布不可回退到主线程 getContext("2d")，显式报错防止假连接黑屏
+        if (transferredCanvases.has(this.canvas)) {
+          this.emitStatus("error", translate("devices.player.workerError"));
+          return;
         }
-        this.connectSocket();
+        // 降级到主线程 WebCodecs 渲染，与 Worker 共享同一套 ScrcpyDecodeSession 状态机
+        const session = new ScrcpyDecodeSession(
+          this.buildWsUrl(),
+          this.canvas,
+          (evt) => this.handleEngineEvent(evt),
+          "unsupported_worker_webcodecs",
+        );
+        this.localSession = session;
+        session.start();
       });
   }
 
@@ -394,20 +397,7 @@ export class ScrcpyWebCodecsPlayer {
         this.worker.postMessage({ type: "foreground" });
         return;
       }
-      const ws = this.ws;
-      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-        this.reconnectAttempts = 0;
-        this.resetDecoder();
-        this.connectSocket();
-        return;
-      }
-      if (ws.readyState === WebSocket.OPEN) {
-        const stalled = this.lastFrameAt > 0 && Date.now() - this.lastFrameAt > VISIBILITY_STALL_MS;
-        if (!this.decoder || this.decoder.state === "closed" || stalled) {
-          this.resetDecoder();
-          this.resetVideo();
-        }
-      }
+      this.localSession?.handleForeground();
     };
     document.addEventListener("visibilitychange", handleForeground);
     window.addEventListener("pageshow", handleForeground);
@@ -417,116 +407,38 @@ export class ScrcpyWebCodecsPlayer {
     };
   }
 
-  private connectSocket(): void {
-    if (this.disposed) {
-      return;
-    }
-    if (this.reconnectTimer !== undefined) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
-
-    this.callbacks.onStatus(
-      "connecting",
-      this.reconnectAttempts > 0
-        ? translate("devices.player.reconnectingAttempt", { count: this.reconnectAttempts })
-        : undefined,
-    );
-    const ws = new WebSocket(this.buildWsUrl());
-    ws.binaryType = "arraybuffer";
-    this.ws = ws;
-
-    if (this.fpsTimer === undefined) {
-      this.fpsTimer = window.setInterval(() => {
-        this.callbacks.onFps(this.framesInSec);
-        this.framesInSec = 0;
-      }, 1000);
-    }
-
-    ws.onopen = () => {
-      this.reconnectAttempts = 0;
-      this.callbacks.onStatus("connected");
-    };
-
-    ws.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        this.handleTextMessage(event.data);
-        return;
-      }
-      if (event.data instanceof ArrayBuffer) {
-        this.handleBinaryFrame(new Uint8Array(event.data));
-      }
-    };
-
-    ws.onerror = () => {
-      this.callbacks.onStatus("error", translate("devices.player.wsError"));
-    };
-
-    ws.onclose = () => {
-      if (this.ws === ws) {
-        this.ws = undefined;
-      }
-      if (!this.disposed) {
-        this.scheduleReconnect();
-      }
-    };
-  }
-
-  private scheduleReconnect(): void {
-    if (this.disposed || this.reconnectTimer !== undefined) {
-      return;
-    }
-    this.reconnectAttempts += 1;
-    const delayMs = Math.min(8000, 1000 * 2 ** (this.reconnectAttempts - 1));
-    this.callbacks.onStatus(
-      "disconnected",
-      translate("devices.player.reconnectInSec", { sec: Math.round(delayMs / 1000) }),
-    );
-    this.reconnectTimer = window.setTimeout(() => {
-      this.reconnectTimer = undefined;
-      this.resetDecoder();
-      this.connectSocket();
-    }, delayMs);
-  }
-
   stop(): void {
     this.disposed = true;
     this.unbindLifecycle?.();
     this.unbindLifecycle = undefined;
     if (this.worker) {
-      try {
-        this.worker.postMessage({ type: "stop" });
-      } catch {
-        // Ignore postMessage failure on shutdown
-      }
-      this.worker.terminate();
+      const worker = this.worker;
       this.worker = undefined;
+      let terminated = false;
+      const finish = () => {
+        if (terminated) return;
+        terminated = true;
+        clearTimeout(killTimer);
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.terminate();
+      };
+      const killTimer = setTimeout(finish, WORKER_STOP_ACK_TIMEOUT_MS);
+      worker.onmessage = (event: MessageEvent<ScrcpyEngineOutEvent>) => {
+        if (event.data?.type === "stopped") {
+          finish();
+        }
+      };
+      worker.onerror = finish;
+      try {
+        worker.postMessage({ type: "stop" });
+      } catch {
+        finish();
+      }
     }
-    if (this.reconnectTimer !== undefined) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
-    if (this.fpsTimer !== undefined) {
-      clearInterval(this.fpsTimer);
-      this.fpsTimer = undefined;
-    }
-    this.clearPendingFrame();
-    this.ws?.close();
-    this.ws = undefined;
-    if (this.decoder && this.decoder.state !== "closed") {
-      this.decoder.close();
-    }
-    this.decoder = undefined;
-  }
-
-  private clearPendingFrame(): void {
-    if (this.renderRafId !== undefined) {
-      cancelAnimationFrame(this.renderRafId);
-      this.renderRafId = undefined;
-    }
-    if (this.pendingFrame) {
-      this.pendingFrame.close();
-      this.pendingFrame = undefined;
+    if (this.localSession) {
+      this.localSession.stop();
+      this.localSession = undefined;
     }
   }
 
@@ -535,9 +447,7 @@ export class ScrcpyWebCodecsPlayer {
       this.worker.postMessage({ type: "send_json", payload });
       return;
     }
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(payload));
-    }
+    this.localSession?.sendJson(payload);
   }
 
   private sendBinaryControl(data: ArrayBuffer): void {
@@ -545,9 +455,7 @@ export class ScrcpyWebCodecsPlayer {
       this.worker.postMessage({ type: "send_bin", data }, [data]);
       return;
     }
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(data);
-    }
+    this.localSession?.sendBinary(data);
   }
 
   pressBack(): void {
@@ -600,8 +508,14 @@ export class ScrcpyWebCodecsPlayer {
     this.sendCommand({ type: "reset_video" });
   }
 
-  sendClipboard(text: string, paste = true): void {
-    this.sendCommand({ type: "clipboard:set", text, paste });
+  sendClipboard(text: string, paste = true, source: "clipboard" | "ime" = "clipboard"): void {
+    const byteLen =
+      typeof TextEncoder !== "undefined" ? new TextEncoder().encode(text).byteLength : text.length;
+    if (byteLen > MAX_CLIPBOARD_TEXT_BYTES) {
+      this.callbacks.onControlError?.(translate("devices.player.clipboardTooLarge"));
+      return;
+    }
+    this.sendCommand({ type: "clipboard:set", text, paste, source });
     if (paste && text) {
       this.callbacks.onUserGesture?.({ kind: "input_text", text, ts: Date.now() });
     }
@@ -629,16 +543,33 @@ export class ScrcpyWebCodecsPlayer {
     canvas: HTMLCanvasElement,
     clientX: number,
     clientY: number,
+    allowOutside = true,
+    edgeTolerancePx = 0,
+    cachedBox?: { left: number; top: number; width: number; height: number },
   ): { x: number; y: number; nx: number; ny: number } | null {
-    const box = this.getContentRect(canvas);
+    const box = cachedBox ?? this.getContentRect(canvas);
     if (box.width <= 0 || box.height <= 0) {
       return null;
     }
-    const nx = Math.max(0, Math.min(1, (clientX - box.left) / box.width));
-    const ny = Math.max(0, Math.min(1, (clientY - box.top) / box.height));
+    // 起手落在 object-fit: contain 黑边区域时拒绝映射，但触屏允许极小边缘容差以防全屏亚像素偏移吞掉边缘侧滑
+    if (
+      !allowOutside &&
+      (clientX < box.left - edgeTolerancePx ||
+        clientX > box.left + box.width + edgeTolerancePx ||
+        clientY < box.top - edgeTolerancePx ||
+        clientY > box.top + box.height + edgeTolerancePx)
+    ) {
+      return null;
+    }
+    const rawNx = (clientX - box.left) / box.width;
+    const rawNy = (clientY - box.top) / box.height;
+    const nx = Math.max(0, Math.min(1, rawNx));
+    const ny = Math.max(0, Math.min(1, rawNy));
+    const maxX = Math.max(0, this.width - 1);
+    const maxY = Math.max(0, this.height - 1);
     return {
-      x: Math.round(nx * this.width),
-      y: Math.round(ny * this.height),
+      x: Math.min(maxX, Math.round(nx * this.width)),
+      y: Math.min(maxY, Math.round(ny * this.height)),
       nx,
       ny,
     };
@@ -660,15 +591,45 @@ export class ScrcpyWebCodecsPlayer {
     const keyTarget = options?.keyTarget ?? null;
     const activePointers = new Map<
       number,
-      { x: number; y: number; startNx: number; startNy: number; downAt: number }
+      {
+        x: number;
+        y: number;
+        startNx: number;
+        startNy: number;
+        downAt: number;
+        directMovesLeft: number;
+        lastMoveSentAt: number;
+      }
     >();
     const pendingMoves = new Map<number, { x: number; y: number }>();
     let moveRafId: number | undefined;
+    // 拖拽期间缓存画布内容矩形，避免高频 pointermove 反复触发 getBoundingClientRect() 布局读取
+    let cachedDragRect: {
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      devW: number;
+      devH: number;
+    } | null = null;
+    const getDragRect = () => {
+      if (
+        cachedDragRect &&
+        cachedDragRect.devW === this.width &&
+        cachedDragRect.devH === this.height
+      ) {
+        return cachedDragRect;
+      }
+      const box = this.getContentRect(canvas);
+      cachedDragRect = { ...box, devW: this.width, devH: this.height };
+      return cachedDragRect;
+    };
 
     let wheelPendingX = 0;
     let wheelPendingY = 0;
     let wheelLastClientX = 0;
     let wheelLastClientY = 0;
+    let wheelLastSentAt = 0;
     let wheelRafId: number | undefined;
 
     let wheelGestureAccumX = 0;
@@ -691,7 +652,12 @@ export class ScrcpyWebCodecsPlayer {
 
     const flushMoves = () => {
       moveRafId = undefined;
+      const now = performance.now();
       for (const [pointerId, pt] of pendingMoves) {
+        const tracked = activePointers.get(pointerId);
+        if (tracked) {
+          tracked.lastMoveSentAt = now;
+        }
         this.sendTouchPoint(SCRCPY_ACTION_MOVE, pt.x, pt.y, pointerId);
       }
       pendingMoves.clear();
@@ -706,6 +672,7 @@ export class ScrcpyWebCodecsPlayer {
       if (dx === 0 && dy === 0) {
         return;
       }
+      wheelLastSentAt = performance.now();
       this.sendScroll(wheelLastClientX, wheelLastClientY, dx, dy);
     };
 
@@ -804,16 +771,39 @@ export class ScrcpyWebCodecsPlayer {
       } catch {
         // Ignore unsupported pointer capture
       }
-      const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
+      const edgeTolerancePx = e.pointerType === "touch" ? 8 : 0;
+      // 每次起手刷新内容矩形缓存，确保窗口缩放或侧栏折叠后坐标依然精确
+      cachedDragRect = null;
+      const dragBox = getDragRect();
+      const mapped = this.mapClientToDevice(
+        canvas,
+        e.clientX,
+        e.clientY,
+        false,
+        edgeTolerancePx,
+        dragBox,
+      );
       if (!mapped) {
+        cachedDragRect = null;
+        if (canvas.hasPointerCapture?.(e.pointerId)) {
+          try {
+            canvas.releasePointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+        }
         return;
       }
+      // 贴近左右或底边起手（Android 全面屏侧滑返回 / 底栏上滑热区）时，前 3 次 MOVE 直发不走 rAF 合并，防止快速短滑丢轨迹
+      const isEdgeStart = mapped.nx <= 0.08 || mapped.nx >= 0.92 || mapped.ny >= 0.92;
       activePointers.set(e.pointerId, {
         x: mapped.x,
         y: mapped.y,
         startNx: mapped.nx,
         startNy: mapped.ny,
         downAt: Date.now(),
+        directMovesLeft: isEdgeStart ? 3 : 0,
+        lastMoveSentAt: 0,
       });
       this.callbacks.onTouchFeedback?.(mapped.nx, mapped.ny);
       this.sendTouchPoint(SCRCPY_ACTION_DOWN, mapped.x, mapped.y, e.pointerId);
@@ -824,7 +814,7 @@ export class ScrcpyWebCodecsPlayer {
       if (!prev) {
         return;
       }
-      const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
+      const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY, true, 0, getDragRect());
       if (!mapped) {
         return;
       }
@@ -833,6 +823,21 @@ export class ScrcpyWebCodecsPlayer {
       }
       prev.x = mapped.x;
       prev.y = mapped.y;
+      const now = performance.now();
+      // 前沿直发：起手首帧 MOVE 或距上次发送已满一帧（>=14ms）时立即发出，省去 0~16ms 的 rAF 等待；同帧内后续高频事件再走 rAF 合并
+      if (
+        prev.directMovesLeft > 0 ||
+        prev.lastMoveSentAt === 0 ||
+        now - prev.lastMoveSentAt >= 14
+      ) {
+        if (prev.directMovesLeft > 0) {
+          prev.directMovesLeft -= 1;
+        }
+        prev.lastMoveSentAt = now;
+        pendingMoves.delete(e.pointerId);
+        this.sendTouchPoint(SCRCPY_ACTION_MOVE, mapped.x, mapped.y, e.pointerId);
+        return;
+      }
       pendingMoves.set(e.pointerId, { x: mapped.x, y: mapped.y });
       if (moveRafId === undefined) {
         moveRafId = requestAnimationFrame(flushMoves);
@@ -849,7 +854,11 @@ export class ScrcpyWebCodecsPlayer {
         pendingMoves.delete(e.pointerId);
         this.sendTouchPoint(SCRCPY_ACTION_MOVE, pending.x, pending.y, e.pointerId);
       }
+      const dragBox = getDragRect();
       activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        cachedDragRect = null;
+      }
       if (canvas.hasPointerCapture(e.pointerId)) {
         try {
           canvas.releasePointerCapture(e.pointerId);
@@ -857,7 +866,7 @@ export class ScrcpyWebCodecsPlayer {
           // Ignore
         }
       }
-      const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
+      const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY, true, 0, dragBox);
       const x = mapped?.x ?? tracked.x;
       const y = mapped?.y ?? tracked.y;
       this.sendTouchPoint(action, x, y, e.pointerId);
@@ -917,7 +926,7 @@ export class ScrcpyWebCodecsPlayer {
 
       // Ctrl + 滚轮 或 macOS 触控板双指捏合：用双指对称触控帧模拟原生 Pinch-to-Zoom
       if (e.ctrlKey && this.width > 0 && this.height > 0) {
-        const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
+        const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY, false);
         if (!mapped) {
           return;
         }
@@ -972,7 +981,10 @@ export class ScrcpyWebCodecsPlayer {
       wheelPendingY += scaledY;
       wheelLastClientX = e.clientX;
       wheelLastClientY = e.clientY;
-      if (wheelRafId === undefined) {
+      const nowWheel = performance.now();
+      if (wheelRafId === undefined && nowWheel - wheelLastSentAt >= 14) {
+        flushWheel();
+      } else if (wheelRafId === undefined) {
         wheelRafId = requestAnimationFrame(flushWheel);
       }
       if (this.callbacks.onUserGesture) {
@@ -1039,7 +1051,7 @@ export class ScrcpyWebCodecsPlayer {
         keyTarget.value = "";
       }
       if (text) {
-        this.sendClipboard(text, true);
+        this.sendClipboard(text, true, "ime");
       }
     };
 
@@ -1054,10 +1066,18 @@ export class ScrcpyWebCodecsPlayer {
       const text = keyTarget.value;
       keyTarget.value = "";
       if (text) {
-        this.sendClipboard(text, true);
+        this.sendClipboard(text, true, "ime");
       }
     };
 
+    // 交互态画布自身阻断浏览器默认触摸手势（如跨页后激活的侧滑返回历史页），不影响 PointerEvents 派发
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
@@ -1087,7 +1107,14 @@ export class ScrcpyWebCodecsPlayer {
       if (wheelGestureTimer !== undefined) {
         window.clearTimeout(wheelGestureTimer);
       }
+      // 卸载前主动取消尚未抬起的触控指针，防止手机端残留幽灵按下态
+      for (const [pointerId, pt] of activePointers) {
+        this.sendTouchPoint(SCRCPY_ACTION_CANCEL, pt.x, pt.y, pointerId);
+      }
+      activePointers.clear();
+      pendingMoves.clear();
       endPinch(SCRCPY_ACTION_CANCEL);
+      canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
@@ -1123,253 +1150,12 @@ export class ScrcpyWebCodecsPlayer {
   }
 
   sendScroll(clientX: number, clientY: number, deltaX: number, deltaY: number): void {
-    const mapped = this.mapClientToDevice(this.canvas, clientX, clientY);
+    const mapped = this.mapClientToDevice(this.canvas, clientX, clientY, false);
     if (!mapped) {
       return;
     }
     const hscroll = Math.max(-16, Math.min(16, -deltaX / 24));
     const vscroll = Math.max(-16, Math.min(16, -deltaY / 24));
     this.sendBinaryControl(encodeScrollBinary(mapped.x, mapped.y, hscroll, vscroll));
-  }
-
-  private handleTextMessage(raw: string): void {
-    try {
-      const msg = JSON.parse(raw) as {
-        type: string;
-        width?: number;
-        height?: number;
-        codec?: "h264" | "h265";
-        text?: string;
-        code?: string;
-        message?: string;
-      };
-      if (msg.codec === "h264" || msg.codec === "h265") {
-        if (this.videoCodec !== msg.codec) {
-          this.videoCodec = msg.codec;
-          this.decodedFramesForCodec = 0;
-          if (msg.codec === "h264") {
-            this.hevcFallbackRequested = false;
-          }
-          this.resetDecoder();
-        }
-      }
-      if ((msg.type === "hello" || msg.type === "video_size") && msg.width && msg.height) {
-        this.width = msg.width;
-        this.height = msg.height;
-        this.canvas.width = msg.width;
-        this.canvas.height = msg.height;
-        this.callbacks.onSize(msg.width, msg.height);
-      } else if (msg.type === "stream_ready") {
-        this.callbacks.onStatus("connected", translate("devices.player.streamReady"));
-      } else if (msg.type === "stream_stopped") {
-        this.callbacks.onStatus("disconnected", translate("devices.player.streamStopped"));
-      } else if (msg.type === "clipboard" && msg.text !== undefined) {
-        this.callbacks.onClipboard(msg.text);
-      } else if (msg.type === "ack_clipboard" || msg.type === "clipboard_sent") {
-        this.callbacks.onClipboardAck?.();
-      } else if (msg.type === "screen_state") {
-        this.callbacks.onScreenState?.(msg as unknown as ScrcpyScreenSummary);
-      } else if (msg.type === "control_notice" && msg.code) {
-        this.callbacks.onControlNotice?.(msg.code, msg.message);
-      } else if (msg.type === "control_error" || msg.type === "stream_error") {
-        this.callbacks.onStatus("error", msg.message);
-      }
-    } catch {
-      // Ignore malformed control ack
-    }
-  }
-
-  private resetDecoder(): void {
-    this.clearPendingFrame();
-    if (this.decoder) {
-      try {
-        if (this.decoder.state !== "closed") {
-          this.decoder.close();
-        }
-      } catch {
-        // Ignore decoder cleanup errors
-      }
-      this.decoder = undefined;
-    }
-    this.needKeyFrame = true;
-  }
-
-  private scheduleRender(frame: VideoFrame): void {
-    if (this.pendingFrame) {
-      this.pendingFrame.close();
-    }
-    this.pendingFrame = frame;
-    if (this.renderRafId !== undefined) {
-      return;
-    }
-    this.renderRafId = requestAnimationFrame(() => {
-      this.renderRafId = undefined;
-      const latest = this.pendingFrame;
-      this.pendingFrame = undefined;
-      if (!latest) {
-        return;
-      }
-      try {
-        if (
-          this.canvas.width !== latest.displayWidth ||
-          this.canvas.height !== latest.displayHeight
-        ) {
-          this.canvas.width = latest.displayWidth;
-          this.canvas.height = latest.displayHeight;
-          this.width = latest.displayWidth;
-          this.height = latest.displayHeight;
-          this.callbacks.onSize(latest.displayWidth, latest.displayHeight);
-        }
-        this.ctx?.drawImage(latest, 0, 0);
-        if (!this.hasRenderedFrame) {
-          this.hasRenderedFrame = true;
-          this.callbacks.onFrame?.();
-        }
-      } finally {
-        latest.close();
-      }
-    });
-  }
-
-  private ensureDecoder(): void {
-    if (this.decoder && this.decoder.state === "configured") {
-      return;
-    }
-    if (!this.ctx) {
-      this.ctx =
-        this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
-        this.canvas.getContext("2d");
-    }
-    const decoder = new VideoDecoder({
-      output: (frame) => {
-        if (this.decoder !== decoder || this.disposed) {
-          frame.close();
-          return;
-        }
-        this.lastFrameAt = Date.now();
-        this.framesInSec += 1;
-        this.decodedFramesForCodec += 1;
-        this.scheduleRender(frame);
-      },
-      error: (err) => {
-        if (this.decoder !== decoder) {
-          return;
-        }
-        this.resetDecoder();
-        if (
-          this.videoCodec === "h265" &&
-          this.decodedFramesForCodec === 0 &&
-          !this.hevcFallbackRequested
-        ) {
-          this.hevcFallbackRequested = true;
-          this.sendCommand({ type: "fallback_h264" });
-          this.callbacks.onStatus("connecting", translate("devices.player.hevcFallbackDecode"));
-          return;
-        }
-        this.resetVideo();
-        this.callbacks.onStatus("error", err.message);
-      },
-    });
-    const isHevc = this.videoCodec === "h265";
-    const codecStr = isHevc
-      ? this.hevcCodec || FALLBACK_HEVC_CODEC
-      : this.codec || FALLBACK_AVC_CODEC;
-    const baseConfig: Record<string, unknown> = {
-      codec: codecStr,
-      optimizeForLatency: true,
-      ...(isHevc ? { hevc: { format: "annexb" } } : { avc: { format: "annexb" } }),
-    };
-    try {
-      decoder.configure({
-        ...baseConfig,
-        hardwareAcceleration: "prefer-hardware",
-      } as unknown as VideoDecoderConfig);
-    } catch {
-      try {
-        decoder.configure(baseConfig as unknown as VideoDecoderConfig);
-      } catch {
-        try {
-          decoder.configure({
-            codec: codecStr,
-            optimizeForLatency: true,
-          } as VideoDecoderConfig);
-        } catch (cfgErr) {
-          if (isHevc && !this.hevcFallbackRequested) {
-            this.hevcFallbackRequested = true;
-            decoder.close();
-            this.sendCommand({ type: "fallback_h264" });
-            this.callbacks.onStatus("connecting", translate("devices.player.hevcFallbackConfig"));
-            return;
-          }
-          throw cfgErr;
-        }
-      }
-    }
-    this.decoder = decoder;
-  }
-
-  private handleBinaryFrame(frame: Uint8Array): void {
-    if (frame.byteLength < 2) {
-      return;
-    }
-    const frameType = frame[0];
-    const payload = frame.subarray(1);
-
-    if (frameType === FRAME_CONFIG) {
-      this.configBytes = new Uint8Array(payload);
-      if (this.videoCodec === "h265") {
-        this.hevcCodec = extractHevcCodecFromConfig(this.configBytes);
-      } else {
-        this.codec = extractAvcCodecFromConfig(this.configBytes);
-      }
-      if (this.decoder) {
-        this.resetDecoder();
-      } else {
-        this.needKeyFrame = true;
-      }
-      return;
-    }
-
-    if (!this.configBytes) {
-      return;
-    }
-
-    const isKey = frameType === FRAME_KEY;
-    if (this.needKeyFrame && !isKey) {
-      return;
-    }
-
-    this.ensureDecoder();
-    if (this.decoder?.state !== "configured") {
-      return;
-    }
-
-    if (!isKey && this.decoder.decodeQueueSize > MAX_DECODE_QUEUE_SIZE) {
-      this.needKeyFrame = true;
-      const now = Date.now();
-      if (now - this.lastQueueResetAt >= QUEUE_RESET_COOLDOWN_MS) {
-        this.lastQueueResetAt = now;
-        this.resetVideo();
-      }
-      return;
-    }
-
-    let chunkData = payload;
-    if (isKey) {
-      const merged = new Uint8Array(this.configBytes.byteLength + payload.byteLength);
-      merged.set(this.configBytes, 0);
-      merged.set(payload, this.configBytes.byteLength);
-      chunkData = merged;
-      this.needKeyFrame = false;
-    }
-
-    this.timestampUs += 16_667;
-    this.decoder.decode(
-      new EncodedVideoChunk({
-        type: isKey ? "key" : "delta",
-        timestamp: this.timestampUs,
-        data: chunkData,
-      }),
-    );
   }
 }

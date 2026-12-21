@@ -15,7 +15,7 @@ export function extractAvcCodecFromConfig(config: Uint8Array): string {
   if (config.byteLength < 7) {
     return FALLBACK_AVC_CODEC;
   }
-  for (let i = 0; i + 5 < config.byteLength; i++) {
+  for (let i = 0; i + 3 < config.byteLength; i++) {
     let nalStart = -1;
     if (config[i] === 0 && config[i + 1] === 0 && config[i + 2] === 1) {
       nalStart = i + 3;
@@ -58,7 +58,7 @@ export function extractHevcCodecFromConfig(config: Uint8Array): string {
   if (config.byteLength < 16) {
     return FALLBACK_HEVC_CODEC;
   }
-  for (let i = 0; i + 6 < config.byteLength; i++) {
+  for (let i = 0; i + 3 < config.byteLength; i++) {
     let nalStart = -1;
     if (config[i] === 0 && config[i + 1] === 0 && config[i + 2] === 1) {
       nalStart = i + 3;
@@ -79,17 +79,26 @@ export function extractHevcCodecFromConfig(config: Uint8Array): string {
     if (nalType !== 33) {
       continue;
     }
-    // 跳过 2 字节 NAL header，去除防竞争字节 0x00 0x00 0x03 提取前 16 字节 RBSP
+    // 跳过 2 字节 NAL header，按标准零计数状态机去除防竞争字节 0x00 0x00 0x03，遇下一 NAL 起始码立即中止
     const rbsp: number[] = [];
+    let zeroCount = 0;
     for (let j = nalStart + 2; j < config.byteLength && rbsp.length < 16; j++) {
       const cur = config[j] ?? 0;
-      if (cur === 3 && j >= nalStart + 4 && config[j - 1] === 0 && config[j - 2] === 0) {
+      if (zeroCount >= 2 && cur === 1) {
+        // 命中下一个 NAL 起始码（00 00 01 或 00 00 00 01），回退已推入的起始码前导零并停止读取
+        const trimZeros = Math.min(zeroCount, rbsp.length);
+        rbsp.length -= trimZeros;
+        break;
+      }
+      if (zeroCount === 2 && cur === 3) {
+        zeroCount = 0;
         continue;
       }
       rbsp.push(cur);
+      zeroCount = cur === 0 ? zeroCount + 1 : 0;
     }
     if (rbsp.length < 13) {
-      break;
+      continue;
     }
     // rbsp[0]: vps_id(4) | max_sub_layers_minus1(3) | temporal_id_nesting(1)
     const ptl0 = rbsp[1] ?? 0;

@@ -60,6 +60,7 @@ import type {
   ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
+import type { ScrcpyStatusEvent, ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { pickBestNodeAtPoint } from "../../lib/smart-selector.js";
 import { useAppStore } from "../../lib/store.js";
 import {
@@ -67,6 +68,7 @@ import {
   Button,
   Drawer,
   EmptyState,
+  FormErrorBanner,
   Popover,
   PopoverMenuDivider,
   PopoverMenuItem,
@@ -108,6 +110,7 @@ export interface DeviceScreenConsoleProps {
   /** 外部是否允许当前画面处于拉流激活态（如工作台在监视舱打开时暂让出连接）。 */
   active: boolean;
   variant: "workbench" | "dock";
+  scrcpyMode?: AppConfig["scrcpy"]["mode"];
   iosCastMode: AppConfig["iosCast"]["mode"];
   iosAutoUnlock: boolean;
   clipboardSyncEnabled?: boolean;
@@ -124,6 +127,8 @@ export interface DeviceScreenConsoleProps {
   onPausedChange?: (paused: boolean) => void;
   onToolboxStateChange?: (state: ConsoleToolboxState) => void;
   onSizeChange?: (size: { width: number; height: number }) => void;
+  onTelemetryChange?: (telemetry: ScrcpyTelemetry | null) => void;
+  onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
   onIosPowerChange?: (state: IosSwiptStatePayload | null) => void;
   onOcrTest?: (deviceId: string) => void;
   onOpenSettings?: () => void;
@@ -157,6 +162,11 @@ function parseStreamStatus(
     const label = t("monitor.statusConnected");
     const detail = clean.replace(/^connected\s*[:：]?\s*/i, "").trim() || label;
     return { label, detail, errorDetail: null, disconnected: false };
+  }
+  if (lower.startsWith("reconnecting")) {
+    const label = t("devices.stream.reconnecting");
+    const detail = clean.replace(/^reconnecting\s*[:：]?\s*/i, "").trim() || label;
+    return { label, detail, errorDetail: null, disconnected: true };
   }
   if (lower.startsWith("connecting")) {
     const label = t("devices.stream.connecting");
@@ -229,6 +239,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       platform,
       active,
       variant,
+      scrcpyMode,
       iosCastMode,
       iosAutoUnlock,
       clipboardSyncEnabled = true,
@@ -243,6 +254,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onPausedChange,
       onToolboxStateChange,
       onSizeChange,
+      onTelemetryChange,
+      onScreenSummaryChange,
       onIosPowerChange,
       onOpenSettings,
       onUserGesture,
@@ -331,10 +344,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const onStatusChangeRef = useRef(onStatusChange);
     const onPausedChangeRef = useRef(onPausedChange);
     const onSizeChangeRef = useRef(onSizeChange);
+    const onTelemetryChangeRef = useRef(onTelemetryChange);
+    const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
     const onIosPowerChangeRef = useRef(onIosPowerChange);
     onStatusChangeRef.current = onStatusChange;
     onPausedChangeRef.current = onPausedChange;
     onSizeChangeRef.current = onSizeChange;
+    onTelemetryChangeRef.current = onTelemetryChange;
+    onScreenSummaryChangeRef.current = onScreenSummaryChange;
     onIosPowerChangeRef.current = onIosPowerChange;
 
     const currentDevice = useMemo(
@@ -417,6 +434,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     );
 
     const iosCastDisabled = platform === "ios" && iosCastMode === "off";
+    const androidCastDisabled = platform === "android" && scrcpyMode === "off";
 
     const deviceIntervention = useMemo(
       () =>
@@ -497,8 +515,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onIosPowerChangeRef.current?.(null);
       if (iosCastDisabled) {
         onStatusChangeRef.current?.(t("devices.console.iosCastOff"));
+      } else if (androidCastDisabled) {
+        onStatusChangeRef.current?.(t("devices.console.androidCastOff"));
       }
-    }, [deviceId, iosCastDisabled, t]);
+    }, [deviceId, iosCastDisabled, androidCastDisabled, t]);
 
     useEffect(() => {
       onPausedChangeRef.current?.(paused);
@@ -559,6 +579,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       unmountedRef.current = false;
       return () => {
         unmountedRef.current = true;
+        if (
+          consoleRef.current &&
+          document.fullscreenElement === consoleRef.current &&
+          typeof document.exitFullscreen === "function"
+        ) {
+          void document.exitFullscreen().catch(() => {});
+        }
       };
     }, []);
 
@@ -882,6 +909,51 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       [t],
     );
 
+    // 直接消费 Scrcpy 结构化状态事件，避免靠本地化字符串前缀反推连接状态
+    const handleStreamStatusEvent = useCallback(
+      (evt: ScrcpyStatusEvent) => {
+        if (evt.status === "connected") {
+          const label = t("monitor.statusConnected");
+          setStreamError(null);
+          setStreamStatusDetail(evt.detail || label);
+          setStreamDisconnected(false);
+          onStatusChangeRef.current?.(label);
+        } else if (evt.status === "reconnecting") {
+          const label = t("devices.stream.reconnecting");
+          setStreamError(null);
+          setStreamStatusDetail(evt.detail || label);
+          setStreamDisconnected(true);
+          onStatusChangeRef.current?.(label);
+        } else if (evt.status === "connecting") {
+          const label = t("devices.stream.connecting");
+          setStreamError(null);
+          setStreamStatusDetail(evt.detail || label);
+          setStreamDisconnected(false);
+          onStatusChangeRef.current?.(label);
+        } else if (evt.status === "disconnected") {
+          const label = t("devices.stream.disconnected");
+          setStreamError(null);
+          setStreamStatusDetail(evt.detail || label);
+          setStreamDisconnected(true);
+          onStatusChangeRef.current?.(label);
+        } else if (evt.status === "unsupported") {
+          const label = t("devices.stream.unsupported");
+          const detail = evt.detail || null;
+          setStreamError(detail);
+          setStreamStatusDetail(detail || label);
+          setStreamDisconnected(false);
+          onStatusChangeRef.current?.(label);
+        } else {
+          const detail = evt.detail || t("devices.stream.errorFallback");
+          setStreamError(detail);
+          setStreamStatusDetail(detail);
+          setStreamDisconnected(false);
+          onStatusChangeRef.current?.(t("devices.stream.error"));
+        }
+      },
+      [t],
+    );
+
     const handleReconnect = useCallback(() => {
       setStreamError(null);
       setStreamStatusDetail("");
@@ -893,6 +965,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     const handleScreenSummary = useCallback((summary: ScrcpyScreenSummary | null) => {
       setScreenSummary(summary);
+      onScreenSummaryChangeRef.current?.(summary);
+    }, []);
+
+    const handleTelemetryChange = useCallback((telemetry: ScrcpyTelemetry | null) => {
+      onTelemetryChangeRef.current?.(telemetry);
     }, []);
 
     // 定期拉取 iOS 真实锁屏/亮屏状态，供单一电源按钮实时切换展示
@@ -1081,14 +1158,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       };
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
+          // 捕获阶段优先拦截 Esc 仅退出全屏，避免冒泡到画布同时向手机发送远端返回键
+          e.preventDefault();
+          e.stopPropagation();
           void exitFullscreen();
         }
       };
       document.addEventListener("fullscreenchange", onFullscreenChange);
-      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keydown", onKeyDown, true);
       return () => {
         document.removeEventListener("fullscreenchange", onFullscreenChange);
-        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keydown", onKeyDown, true);
       };
     }, [fullscreen, exitFullscreen]);
 
@@ -1100,13 +1180,26 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       const body = document.body;
       const prevHtmlOverscroll = html.style.overscrollBehavior;
       const prevBodyOverscroll = body.style.overscrollBehavior;
+      const prevHtmlTouchAction = html.style.touchAction;
+      const prevBodyTouchAction = body.style.touchAction;
+      const prevHtmlOverflow = html.style.overflow;
+      const prevBodyOverflow = body.style.overflow;
 
       html.style.overscrollBehavior = "none";
       body.style.overscrollBehavior = "none";
+      html.style.touchAction = "none";
+      body.style.touchAction = "none";
+      html.style.overflow = "hidden";
+      body.style.overflow = "hidden";
 
       const container = consoleRef.current;
       const blockHostGesture = (e: Event) => {
-        if (e.target instanceof Element && e.target.closest(".pl-fs-toolbar")) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest(
+            ".pl-fs-toolbar, .pl-human-banner, .pl-stage-float-pill, button, a, input, [role='alert']",
+          )
+        ) {
           return;
         }
         if (e.cancelable) {
@@ -1114,26 +1207,30 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         }
       };
 
+      // 捕获阶段同时拦截 document 的 touchstart / touchmove：防止跨页跳转产生浏览器历史栈后，
+      // 移动端浏览器在全屏边缘抢占侧滑返回手势并向画布发出 pointercancel
+      document.addEventListener("touchstart", blockHostGesture, { passive: false, capture: true });
+      document.addEventListener("touchmove", blockHostGesture, { passive: false, capture: true });
       if (container) {
-        container.addEventListener("touchstart", blockHostGesture, { passive: false });
-        container.addEventListener("touchmove", blockHostGesture, { passive: false });
         container.addEventListener("gesturestart", blockHostGesture, { passive: false });
         container.addEventListener("gesturechange", blockHostGesture, { passive: false });
         container.addEventListener("wheel", blockHostGesture, { passive: false });
       }
-      document.addEventListener("touchmove", blockHostGesture, { passive: false });
 
       return () => {
         html.style.overscrollBehavior = prevHtmlOverscroll;
         body.style.overscrollBehavior = prevBodyOverscroll;
+        html.style.touchAction = prevHtmlTouchAction;
+        body.style.touchAction = prevBodyTouchAction;
+        html.style.overflow = prevHtmlOverflow;
+        body.style.overflow = prevBodyOverflow;
+        document.removeEventListener("touchstart", blockHostGesture, true);
+        document.removeEventListener("touchmove", blockHostGesture, true);
         if (container) {
-          container.removeEventListener("touchstart", blockHostGesture);
-          container.removeEventListener("touchmove", blockHostGesture);
           container.removeEventListener("gesturestart", blockHostGesture);
           container.removeEventListener("gesturechange", blockHostGesture);
           container.removeEventListener("wheel", blockHostGesture);
         }
-        document.removeEventListener("touchmove", blockHostGesture);
         if (window.scrollX !== savedScrollX || window.scrollY !== savedScrollY) {
           window.scrollTo(savedScrollX, savedScrollY);
         }
@@ -1271,6 +1368,22 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       );
     }
 
+    if (androidCastDisabled) {
+      return (
+        <EmptyState
+          title={t("devices.console.androidCastOff")}
+          detail={t("devices.console.androidCastOffDetail")}
+          action={
+            onOpenSettings ? (
+              <Button variant="primary" onClick={onOpenSettings}>
+                {t("devices.console.openSettings")}
+              </Button>
+            ) : undefined
+          }
+        />
+      );
+    }
+
     const isLandscape = hasFrame && screenSize.width > screenSize.height;
 
     return (
@@ -1372,7 +1485,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               onInspectPick={handleXrayPick}
               onUserGesture={handleUserGesture}
               onStatusChange={handleStreamStatus}
+              onStatusEvent={handleStreamStatusEvent}
               onFpsChange={setFps}
+              onTelemetryChange={handleTelemetryChange}
               onSizeChange={handleScreenSizeChange}
               onScreenSummaryChange={handleScreenSummary}
               onNotify={onNotify}
@@ -1387,6 +1502,23 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 </Button>
               }
             />
+          )}
+
+          {/* 出帧后断线/重连非阻断状态胶囊（普通与全屏均可见，避免旧帧静止却无任何提示） */}
+          {!paused && hasFrame && streamDisconnected && !streamError && (
+            <output className="pl-stage-float-pill pl-reconnect-float-pill" aria-live="polite">
+              <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-nowrap">
+                <AlertTriangle size={13} style={{ color: "var(--status-warn)", flexShrink: 0 }} />
+                <span
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {streamStatusDetail || t("devices.player.disconnectedTitle")}
+                </span>
+              </div>
+              <Button size="sm" variant="ghost" onClick={handleReconnect}>
+                <RefreshCw size={11} /> {t("devices.console.retry")}
+              </Button>
+            </output>
           )}
 
           {/* 实时透视悬浮胶囊（覆盖在画面顶部边缘，不挤压设备 UI 高度） */}
@@ -1411,8 +1543,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 <Button
                   size="sm"
                   variant="ghost"
+                  iconOnly
                   disabled={xrayLoading}
                   title={t("devices.console.refresh")}
+                  aria-label={t("devices.console.refresh")}
                   onClick={() => void refreshXray()}
                 >
                   <RefreshCw size={11} />
@@ -1420,7 +1554,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 <Button
                   size="sm"
                   variant="ghost"
+                  iconOnly
                   title={t("devices.console.close")}
+                  aria-label={t("devices.console.close")}
                   onClick={() => setXrayData(null)}
                 >
                   <X size={12} />
@@ -1466,7 +1602,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   <Button
                     size="sm"
                     variant="ghost"
+                    iconOnly
                     title={t("devices.recorder.closeTitle")}
+                    aria-label={t("devices.recorder.closeTitle")}
                     onClick={() => {
                       setRecorderDrawerOpen(false);
                       setRecordedSteps([]);
@@ -1532,8 +1670,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               }
             }}
           >
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               className="pl-fs-btn pl-fs-btn-icon"
               title={
                 fsToolbarCollapsed ? t("devices.console.fsExpand") : t("devices.console.fsCollapse")
@@ -1544,54 +1684,64 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               onClick={toggleFsToolbarCollapsed}
             >
               {fsToolbarCollapsed ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
-            </button>
+            </Button>
             {!fsToolbarCollapsed && (
               <>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   className="pl-fs-btn pl-fs-btn-icon"
                   title={t("devices.console.fsBack")}
                   aria-label={t("devices.console.fsBack")}
                   onClick={() => playerRef.current?.pressBack()}
                 >
                   <Undo2 size={15} />
-                </button>
+                </Button>
                 {platform === "android" && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     className="pl-fs-btn pl-fs-btn-icon"
                     title={t("devices.console.fsHome")}
                     aria-label={t("devices.console.fsHome")}
                     onClick={() => playerRef.current?.pressHome()}
                   >
                     <Home size={15} />
-                  </button>
+                  </Button>
                 )}
                 {platform === "android" && HAS_WEBCODECS && (
                   <>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
                       className="pl-fs-btn pl-fs-btn-icon"
                       title={t("devices.console.fsRecent")}
                       aria-label={t("devices.console.fsRecent")}
                       onClick={() => playerRef.current?.pressAppSwitch()}
                     >
                       <Layers size={15} />
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
                       className="pl-fs-btn pl-fs-btn-icon"
                       title={t("devices.console.fsRotate")}
                       aria-label={t("devices.console.fsRotate")}
                       onClick={() => playerRef.current?.rotateDevice()}
                     >
                       <RotateCw size={15} />
-                    </button>
+                    </Button>
                   </>
                 )}
                 {platform === "android" && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     className="pl-fs-btn pl-fs-btn-icon"
                     title={
                       isAndroidScreenOff
@@ -1606,11 +1756,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     onClick={() => void playerRef.current?.togglePhysicalScreen(isAndroidScreenOff)}
                   >
                     {isAndroidScreenOff ? <Sun size={15} /> : <Moon size={15} />}
-                  </button>
+                  </Button>
                 )}
                 {platform === "ios" && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     className="pl-fs-btn pl-fs-btn-icon"
                     disabled={powerPending}
                     title={
@@ -1626,12 +1778,15 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     onClick={() => void handleToggleIosPower()}
                   >
                     {isIosLocked ? <Unlock size={15} /> : <Lock size={15} />}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   className="pl-fs-btn pl-fs-btn-icon"
                   data-active={fsStretch ? "true" : undefined}
+                  aria-pressed={fsStretch}
                   title={
                     fsStretch
                       ? t("devices.console.fsStretchOnTitle")
@@ -1645,11 +1800,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   onClick={toggleFsStretch}
                 >
                   <Expand size={15} />
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
                   className="pl-fs-btn pl-fs-btn-icon"
                   data-active={!interactiveEnabled ? "true" : undefined}
+                  aria-pressed={!interactiveEnabled}
                   title={
                     interactiveEnabled
                       ? t("devices.console.fsTouchOnTitle")
@@ -1663,83 +1821,73 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   onClick={() => setInteractiveEnabled((v) => !v)}
                 >
                   {interactiveEnabled ? <Hand size={15} /> : <ShieldAlert size={15} />}
-                </button>
+                </Button>
               </>
             )}
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               className="pl-fs-btn pl-fs-btn-icon"
               title={t("devices.console.fsExit")}
               aria-label={t("devices.console.fsExit")}
               onClick={() => void exitFullscreen()}
             >
               <Minimize2 size={15} />
-            </button>
+            </Button>
           </div>
         )}
 
         {!paused && streamError && hasFrame && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              justifyContent: "space-between",
-              gap: 10,
-              padding: "8px 10px",
-              borderRadius: 8,
-              background: "rgba(239, 68, 68, 0.12)",
-              border: "1px solid rgba(239, 68, 68, 0.35)",
-              fontSize: "var(--text-xs)",
-            }}
+          <FormErrorBanner
+            scrollIntoView={false}
+            action={
+              <Button size="sm" onClick={handleReconnect}>
+                <RefreshCw size={12} /> {t("devices.console.retry")}
+              </Button>
+            }
           >
-            <div className="pl-flex pl-items-start pl-gap-2 pl-min-w-0 pl-flex-1">
-              <AlertTriangle
-                size={14}
-                style={{ color: "var(--status-danger)", flexShrink: 0, marginTop: 2 }}
-              />
-              <div className="pl-min-w-0 pl-break-words">
-                <div style={{ fontWeight: 600, marginBottom: 2 }}>
-                  {t("devices.console.streamErrorTitle")}
-                </div>
-                <div className="muted" style={{ lineHeight: 1.45 }}>
-                  {streamError}
-                </div>
+            <div className="pl-min-w-0 pl-break-words">
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                {t("devices.console.streamErrorTitle")}
+              </div>
+              <div className="muted" style={{ lineHeight: 1.45 }}>
+                {streamError}
               </div>
             </div>
-            <Button size="sm" onClick={handleReconnect} style={{ flexShrink: 0 }}>
-              <RefreshCw size={12} /> {t("devices.console.retry")}
-            </Button>
-          </div>
+          </FormErrorBanner>
         )}
 
         {/* 触控与物理键控制条 */}
         <div className="pl-console-bar">
           <div className="pl-console-group">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               className="pl-console-seg-btn"
               title={t("devices.console.backTitle")}
               onClick={() => playerRef.current?.pressBack()}
             >
               <Undo2 size={13} />
               <span>{t("devices.console.back")}</span>
-            </button>
+            </Button>
             {platform === "android" && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 className="pl-console-seg-btn"
                 title={t("devices.console.homeTitle")}
                 onClick={() => playerRef.current?.pressHome()}
               >
                 <Home size={13} />
                 <span>{t("devices.console.home")}</span>
-              </button>
+              </Button>
             )}
             {platform === "android" && HAS_WEBCODECS && (
               <>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="pl-console-seg-btn"
                   title={t("devices.console.recentTitle")}
                   aria-label={t("devices.console.recentTitle")}
@@ -1747,9 +1895,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 >
                   <Layers size={13} />
                   <span>{t("devices.console.recent")}</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="pl-console-seg-btn"
                   title={t("devices.console.rotateTitle")}
                   aria-label={t("devices.console.rotateTitle")}
@@ -1757,12 +1906,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 >
                   <RotateCw size={13} />
                   <span>{t("devices.console.rotate")}</span>
-                </button>
+                </Button>
               </>
             )}
             {platform === "android" && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 className="pl-console-seg-btn"
                 title={
                   isAndroidScreenOff
@@ -1777,12 +1927,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     ? t("devices.console.screenOn")
                     : t("devices.console.screenOff")}
                 </span>
-              </button>
+              </Button>
             )}
             {platform === "ios" && (
               <>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="pl-console-seg-btn"
                   disabled={powerPending}
                   onClick={() => void handleToggleIosPower()}
@@ -1791,9 +1942,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   <span>
                     {isIosLocked ? t("devices.console.iosUnlock") : t("devices.console.iosLock")}
                   </span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="pl-console-seg-btn"
                   onClick={() =>
                     setIosStreamMode((prev) => (prev === "poll" ? "realtime" : "poll"))
@@ -1804,7 +1956,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       ? t("devices.console.iosModePoll")
                       : t("devices.console.iosModeRealtime")}
                   </span>
-                </button>
+                </Button>
               </>
             )}
           </div>
@@ -1812,8 +1964,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           <div className="pl-console-meta">
             {platform === "android" ? (
               <div className="pl-console-popover-wrap" ref={qualityMenuRef}>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="pl-console-quality-trigger mono tabular"
                   data-custom={activeQualityPreset !== "inherit" ? "true" : undefined}
                   disabled={qualitySaving}
@@ -1831,15 +1984,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       <span>{fps} FPS</span>
                     </>
                   )}
-                  {activeQualityPreset !== "inherit" && (
-                    <span className="pl-console-quality-tag">
-                      {activeQualityPreset === "custom"
-                        ? t("devices.console.qualityCustomTag")
-                        : `${SCRCPY_QUALITY_PRESETS[activeQualityPreset].maxSize}p`}
-                    </span>
-                  )}
                   <ChevronDown size={11} className="pl-console-quality-caret" aria-hidden="true" />
-                </button>
+                </Button>
                 <Popover
                   open={qualityMenuOpen}
                   onClose={() => setQualityMenuOpen(false)}
@@ -1913,12 +2059,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               </span>
             )}
             <div className="pl-console-meta-actions">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 className="pl-console-mini-toggle"
                 data-state={
                   !interactiveEnabled ? "locked" : hasActiveRun ? "active-run" : "interactive"
                 }
+                aria-pressed={interactiveEnabled}
                 title={
                   interactiveEnabled
                     ? t("devices.console.touchOnTitle")
@@ -1932,7 +2080,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     ? t("devices.console.touchOn")
                     : t("devices.console.touchOff")}
                 </span>
-              </button>
+              </Button>
               {variant === "dock" && (
                 <>
                   <Button

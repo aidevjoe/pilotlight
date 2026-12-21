@@ -765,7 +765,7 @@
   color: var(--accent-primary);
 }
 
-.pl-editor-device-pane .pl-console-seg-btn {
+.pl-editor-device-pane .pl-btn.pl-console-seg-btn {
   flex: 1 1 auto;
   gap: 3px;
   padding: 0 5px;

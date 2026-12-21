@@ -122,12 +122,12 @@ export const settingsEnUS = {
   "settings.casting.qualityPresetDesc":
     'Controls resolution, frame rate, and bitrate; select "Custom" to fine-tune values',
   "settings.casting.qualityPresetAria": "Android quality preset",
-  "settings.casting.qualitySmooth": "Smooth & Power-saving (720p · 15fps)",
-  "settings.casting.qualityBalanced": "Balanced (960p · 24fps)",
-  "settings.casting.qualitySharp": "Sharp HD (1280p · 30fps)",
-  "settings.casting.qualityUltra": "Ultra Smooth (1080p · 60fps)",
-  "settings.casting.qualityTablet": "Tablet HD (1600p · 30fps)",
-  "settings.casting.qualityUhd": "Large Screen UHD (1920p · 60fps)",
+  "settings.casting.qualitySmooth": "Smooth & Eco (720p · 20fps · 1.2M)",
+  "settings.casting.qualityBalanced": "Balanced (1080p · 60fps · 4M)",
+  "settings.casting.qualitySharp": "Sharp HD (1280p · 30fps · 4.5M)",
+  "settings.casting.qualityUltra": "High FPS (1280p · 60fps · 6M)",
+  "settings.casting.qualityTablet": "Tablet HD (1600p · 30fps · 6M)",
+  "settings.casting.qualityUhd": "Large Screen UHD (1920p · 60fps · 8M)",
   "settings.casting.qualityCustom": "Custom parameters",
   "settings.casting.videoCodec": "Video Codec",
   "settings.casting.videoCodecDesc":

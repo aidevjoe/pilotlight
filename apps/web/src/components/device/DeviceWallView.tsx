@@ -15,13 +15,13 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatActiveRunLabel } from "../../lib/labels.js";
-import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
+import { computeMediaContentClientRect, ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { Badge, Button, Card, EmptyState, SegmentedControl, Select } from "../ui/index.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "./DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "./DeviceScreenConsole.js";
@@ -124,34 +124,14 @@ function computeWallImageBox(
   naturalWidth: number,
   naturalHeight: number,
 ): WallVideoBox | null {
+  const content = computeMediaContentClientRect(media, naturalWidth, naturalHeight);
+  if (content.width <= 0 || content.height <= 0) return null;
   const cRect = container.getBoundingClientRect();
-  const iRect = media.getBoundingClientRect();
-  if (iRect.width <= 0 || iRect.height <= 0) return null;
-
-  let offsetX = 0;
-  let offsetY = 0;
-  let width = iRect.width;
-  let height = iRect.height;
-
-  if (naturalWidth > 0 && naturalHeight > 0) {
-    const boxRatio = iRect.width / iRect.height;
-    const imgRatio = naturalWidth / naturalHeight;
-    if (imgRatio > boxRatio) {
-      width = iRect.width;
-      height = iRect.width / imgRatio;
-      offsetY = (iRect.height - height) / 2;
-    } else {
-      height = iRect.height;
-      width = iRect.height * imgRatio;
-      offsetX = (iRect.width - width) / 2;
-    }
-  }
-
   return {
-    left: iRect.left - cRect.left + offsetX,
-    top: iRect.top - cRect.top + offsetY,
-    width,
-    height,
+    left: content.left - cRect.left,
+    top: content.top - cRect.top,
+    width: content.width,
+    height: content.height,
   };
 }
 
@@ -174,6 +154,7 @@ function DeviceWallTile({
   liveEligible,
   effectiveSize,
   paused,
+  onInViewChange,
   onToggleSync,
   onMakeMaster,
   onOpen,
@@ -186,6 +167,7 @@ function DeviceWallTile({
   liveEligible: boolean;
   effectiveSize: WallEffectiveSize;
   paused: boolean;
+  onInViewChange?: (deviceId: string, visible: boolean) => void;
   onToggleSync: () => void;
   onMakeMaster?: () => void;
   onOpen: () => void;
@@ -299,10 +281,18 @@ function DeviceWallTile({
     setLiveFps(0);
 
     const player = new ScrcpyWebCodecsPlayer(device.deviceId, canvas, {
-      onStatus: (status) => {
+      onStatus: (status, detail) => {
         if (disposed) return;
         if (status === "unsupported") {
           setLiveFallback(true);
+          return;
+        }
+        if (status === "disconnected" || status === "reconnecting" || status === "error") {
+          setLiveReady(false);
+          setLiveFps(0);
+          if (status === "error" && detail) {
+            setError(detail);
+          }
         }
       },
       onSize: (width, height) => {
@@ -332,11 +322,12 @@ function DeviceWallTile({
     };
   }, [device.deviceId, useLiveStream]);
 
-  // IntersectionObserver：滚出可视区自动暂停拉帧，节省带宽与设备 CPU
+  // IntersectionObserver：滚出可视区自动暂停拉帧并向监控墙汇报可见态，动态让出直播槽位
   useEffect(() => {
     const el = tileRef.current;
     if (!el || typeof IntersectionObserver === "undefined") {
       setInView(true);
+      onInViewChange?.(device.deviceId, true);
       return;
     }
     const io = new IntersectionObserver(
@@ -344,13 +335,17 @@ function DeviceWallTile({
         const entry = entries[0];
         if (entry) {
           setInView(entry.isIntersecting);
+          onInViewChange?.(device.deviceId, entry.isIntersecting);
         }
       },
       { rootMargin: "120px" },
     );
     io.observe(el);
-    return () => io.disconnect();
-  }, []);
+    return () => {
+      io.disconnect();
+      onInViewChange?.(device.deviceId, false);
+    };
+  }, [device.deviceId, onInViewChange]);
 
   // 缩略图尺寸变化或设备切换时清空 ETag，确保拉取新分辨率
   useEffect(() => {
@@ -565,20 +560,23 @@ function DeviceWallTile({
         </div>
         <div className="pl-row pl-gap-1 pl-shrink-0">
           {onMakeMaster && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               className="pl-wall-sync-btn"
               title={t("devices.wall.makeMasterTitle")}
               onClick={onMakeMaster}
             >
               <ArrowLeftRight size={12} />
               <span>{t("devices.wall.makeMasterBtn")}</span>
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="pl-wall-sync-btn"
             data-active={synced ? "true" : undefined}
+            aria-pressed={synced}
             disabled={cannotAddSync}
             title={syncBtnTitle}
             onClick={onToggleSync}
@@ -593,7 +591,7 @@ function DeviceWallTile({
             <span>
               {onMakeMaster ? t("devices.wall.removeSyncBtn") : t("devices.wall.syncBtn")}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -802,13 +800,14 @@ function DeviceWallTile({
         </button>
 
         {!imgUrl && !isDisabled && (error || isConnError) && !paused && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="pl-wall-retry-pill"
             onClick={() => fetchNowRef.current?.()}
           >
             <RefreshCw size={11} /> {t("devices.wall.retryNow")}
-          </button>
+          </Button>
         )}
       </div>
 
@@ -858,6 +857,14 @@ export function DeviceWallView({
   const [masterDeviceId, setMasterDeviceId] = useState<string | null>(null);
   const [syncPaused, setSyncPaused] = useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const [inViewMap, setInViewMap] = useState<Record<string, boolean>>({});
+
+  const handleTileInViewChange = useCallback((deviceId: string, visible: boolean) => {
+    setInViewMap((prev) => {
+      if (prev[deviceId] === visible) return prev;
+      return { ...prev, [deviceId]: visible };
+    });
+  }, []);
 
   const canUseLive = supportsWebCodecsLive();
   const hasAndroidDevice = useMemo(() => devices.some((d) => d.platform === "android"), [devices]);
@@ -999,20 +1006,31 @@ export function DeviceWallView({
     isSplitSyncMode ? slaveItems.length : visibleItems.length,
   );
 
-  // Allocate up to MAX_WALL_LIVE_STREAMS live WebCodecs slots (reserve 1 slot for master in split sync mode)
+  // 按视口可见性动态分配最多 MAX_WALL_LIVE_STREAMS 路直播槽位（滚出视口的设备自动让出配额）
+  const scrcpyDisabled = appConfig?.scrcpy?.mode === "off";
   const liveEligibleIds = useMemo(() => {
     const ids = new Set<string>();
-    if (refreshMode !== "live" || !canUseLive) return ids;
+    if (refreshMode !== "live" || !canUseLive || scrcpyDisabled) return ids;
     const pool = isSplitSyncMode ? slaveItems : visibleItems;
     const maxSlots = isSplitSyncMode ? MAX_WALL_LIVE_STREAMS - 1 : MAX_WALL_LIVE_STREAMS;
-    for (const item of pool) {
+    const candidates = pool.filter((item) => item.dev.platform === "android" && !item.isOffline);
+    // 优先分配给当前在视口内的设备（未上报时默认视为可见，避免首屏等待 observer）
+    for (const item of candidates) {
       if (ids.size >= maxSlots) break;
-      if (item.dev.platform === "android" && !item.isOffline) {
+      if (inViewMap[item.dev.deviceId] !== false) {
         ids.add(item.dev.deviceId);
       }
     }
     return ids;
-  }, [canUseLive, isSplitSyncMode, refreshMode, slaveItems, visibleItems]);
+  }, [
+    canUseLive,
+    inViewMap,
+    isSplitSyncMode,
+    refreshMode,
+    scrcpyDisabled,
+    slaveItems,
+    visibleItems,
+  ]);
 
   const masterActiveRun = useMemo(() => {
     if (!masterDevice) return undefined;
@@ -1031,7 +1049,7 @@ export function DeviceWallView({
     isSplitSyncMode,
   );
 
-  const clipboardSyncEnabled = Boolean(appConfig?.scrcpy?.clipboardSync);
+  const clipboardSyncEnabled = appConfig?.scrcpy?.clipboardSync !== false;
 
   if (devices.length === 0) {
     return (
@@ -1241,6 +1259,7 @@ export function DeviceWallView({
               platform={masterDevice.platform}
               active
               variant="workbench"
+              scrcpyMode={appConfig?.scrcpy?.mode}
               iosCastMode={appConfig?.iosCast?.mode ?? "poll"}
               iosAutoUnlock={appConfig?.iosCast?.autoUnlock !== false}
               clipboardSyncEnabled={clipboardSyncEnabled}
@@ -1275,6 +1294,7 @@ export function DeviceWallView({
                   liveEligible={liveEligibleIds.has(dev.deviceId)}
                   effectiveSize={effectiveSize}
                   paused={paused}
+                  onInViewChange={handleTileInViewChange}
                   onToggleSync={() => onToggleSyncTarget(dev.deviceId)}
                   onMakeMaster={() => setMasterDeviceId(dev.deviceId)}
                   onOpen={() => onOpenDevice(dev)}
@@ -1308,6 +1328,7 @@ export function DeviceWallView({
               liveEligible={liveEligibleIds.has(dev.deviceId)}
               effectiveSize={effectiveSize}
               paused={paused}
+              onInViewChange={handleTileInViewChange}
               onToggleSync={() => onToggleSyncTarget(dev.deviceId)}
               onOpen={() => onOpenDevice(dev)}
             />

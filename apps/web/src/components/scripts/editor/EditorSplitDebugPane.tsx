@@ -292,6 +292,7 @@ export function EditorSplitDebugPane({
           platform={debugDevice.platform}
           active={active}
           variant="workbench"
+          scrcpyMode={appConfig?.scrcpy?.mode}
           iosCastMode={appConfig?.iosCast.mode ?? "poll"}
           iosAutoUnlock={appConfig?.iosCast.autoUnlock ?? true}
           clipboardSyncEnabled={appConfig?.scrcpy.clipboardSync ?? true}

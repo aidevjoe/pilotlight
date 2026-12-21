@@ -648,6 +648,7 @@ export function RunMonitorDock() {
                   platform={activePlatform}
                   active={monitorOpen}
                   variant="dock"
+                  scrcpyMode={appConfig?.scrcpy?.mode}
                   iosCastMode={iosCastMode}
                   iosAutoUnlock={iosAutoUnlock}
                   hasActiveRun={false}
@@ -990,6 +991,7 @@ export function RunMonitorDock() {
                     platform={activePlatform}
                     active={monitorOpen && Boolean(activeDeviceId)}
                     variant="dock"
+                    scrcpyMode={appConfig?.scrcpy?.mode}
                     iosCastMode={iosCastMode}
                     iosAutoUnlock={iosAutoUnlock}
                     hasActiveRun={displayRun.kind === "active"}

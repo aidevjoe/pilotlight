@@ -17,12 +17,17 @@ import {
   Drawer,
   EmptyState,
   FormErrorBanner,
-  Input,
+  SearchInput,
   Skeleton,
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
-import type { DeviceHealthPayload, FleetDeviceItem } from "../../lib/api/types.js";
+import type {
+  DeviceHealthPayload,
+  FleetDeviceItem,
+  ScrcpyScreenSummary,
+} from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import type { ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { useAppStore } from "../../lib/store.js";
 
 interface OcrTextEntry {
@@ -51,6 +56,8 @@ export interface DeviceDiagnosticsDrawerProps {
   open: boolean;
   device: FleetDeviceItem;
   streamStatus: string;
+  telemetry?: ScrcpyTelemetry | null;
+  screenSummary?: ScrcpyScreenSummary | null;
   ocrTriggerSeq?: number;
   onClose: () => void;
   onOpenInspector: () => void;
@@ -66,6 +73,8 @@ export function DeviceDiagnosticsDrawer({
   open,
   device,
   streamStatus,
+  telemetry = null,
+  screenSummary = null,
   ocrTriggerSeq = 0,
   onClose,
   onOpenInspector,
@@ -80,6 +89,7 @@ export function DeviceDiagnosticsDrawer({
   const [ocrErrorMap, setOcrErrorMap] = useState<Record<string, string>>({});
   const [textFilter, setTextFilter] = useState("");
   const [copiedEntryId, setCopiedEntryId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const busyTokenRef = useRef(0);
   const lastOcrTriggerRef = useRef(ocrTriggerSeq);
@@ -262,6 +272,23 @@ export function DeviceDiagnosticsDrawer({
 
   const healthEntry = healthMap[deviceId];
   const health = healthEntry?.payload ?? null;
+  const policyReleaseAt = health?.scrcpy?.policy.releaseAt ?? 0;
+
+  // 仅当抽屉打开且策略处于空闲释放倒计时时按秒刷新，避免静态抽屉无效重渲染
+  useEffect(() => {
+    if (!open || policyReleaseAt <= Date.now()) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= policyReleaseAt) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, policyReleaseAt]);
   const healthError = healthErrorMap[deviceId];
   const ocrResult = ocrResultMap[deviceId] ?? null;
   const ocrError = ocrErrorMap[deviceId];
@@ -488,7 +515,111 @@ export function DeviceDiagnosticsDrawer({
                 {health?.transportAddr || device.transportAddr}
               </span>
             </div>
+            {device.platform === "android" && telemetry && (
+              <>
+                <div className="pl-diag-kv-cell">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldCodec")}</span>
+                  <span className="pl-diag-kv-value mono">
+                    {telemetry.codec.toUpperCase()} · {telemetry.hwAccel}
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldFps")}</span>
+                  <span className="pl-diag-kv-value tabular">
+                    {telemetry.renderedFps} FPS
+                    {telemetry.decodedFps !== telemetry.renderedFps
+                      ? ` (${t("devices.diag.fpsDecoded", { fps: telemetry.decodedFps })})`
+                      : ""}
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldDecodeLatency")}</span>
+                  <span className="pl-diag-kv-value tabular">
+                    {t("devices.diag.latencyQueue", {
+                      ms: telemetry.decodeLatencyMs,
+                      queue: telemetry.decodeQueueSize,
+                    })}
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldDrops")}</span>
+                  <span className="pl-diag-kv-value tabular">
+                    {t("devices.diag.dropsResets", {
+                      drops: telemetry.droppedQueue + telemetry.droppedRender,
+                      queue: telemetry.droppedQueue,
+                      render: telemetry.droppedRender,
+                      resets: telemetry.decoderResets,
+                    })}
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldRenderCadence")}</span>
+                  <span className="pl-diag-kv-value tabular">
+                    {t("devices.diag.renderCadence", {
+                      avg: telemetry.renderIntervalMs,
+                      max: telemetry.renderIntervalMaxMs,
+                      cost: telemetry.drawCostMs,
+                    })}
+                  </span>
+                </div>
+              </>
+            )}
+            {device.platform === "android" && health?.scrcpy && (
+              <>
+                <div className="pl-diag-kv-cell pl-diag-kv-cell--full">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldServerEncoding")}</span>
+                  <span
+                    className="pl-diag-kv-value mono tabular"
+                    title={`${health.scrcpy.params.maxSize}p · ${health.scrcpy.params.maxFps}fps · ${(health.scrcpy.params.videoBitRate / 1_000_000).toFixed(1)}M · GOP ${health.scrcpy.params.iFrameInterval}s`}
+                  >
+                    {health.scrcpy.params.maxSize}p · {health.scrcpy.params.maxFps}fps ·{" "}
+                    {(health.scrcpy.params.videoBitRate / 1_000_000).toFixed(1)}M · GOP{" "}
+                    {health.scrcpy.params.iFrameInterval}s (
+                    {health.scrcpy.params.source === "override"
+                      ? t("devices.diag.paramSourceOverride")
+                      : t("devices.diag.paramSourceGlobal")}
+                    )
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell pl-diag-kv-cell--full">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldPolicy")}</span>
+                  <span
+                    className="pl-diag-kv-value mono tabular"
+                    title={health.scrcpy.policy.reason}
+                  >
+                    {health.scrcpy.policy.mode}
+                    {health.scrcpy.policy.holds.length > 0
+                      ? ` · ${t("devices.diag.policyHolds", { count: health.scrcpy.policy.holds.length })}`
+                      : health.scrcpy.policy.releaseAt > nowMs
+                        ? ` · ${t("devices.diag.policyReleaseIn", { sec: Math.max(1, Math.ceil((health.scrcpy.policy.releaseAt - nowMs) / 1000)) })}`
+                        : ""}
+                  </span>
+                </div>
+                <div className="pl-diag-kv-cell pl-diag-kv-cell--full">
+                  <span className="pl-diag-kv-label">{t("devices.diag.fieldChannel")}</span>
+                  <span className="pl-diag-kv-value mono tabular">
+                    {t("devices.diag.channelSummary", {
+                      viewers: health.scrcpy.channel.viewerCount,
+                      gop: health.scrcpy.channel.gopFrames,
+                      drops: health.scrcpy.channel.backpressureDrops,
+                    })}
+                    {health.scrcpy.channel.wsBufferedBytes > 0
+                      ? ` · ${t("devices.diag.channelBuffered", { kb: Math.round(health.scrcpy.channel.wsBufferedBytes / 1024) })}`
+                      : ""}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
+
+          {device.platform === "android" &&
+            (screenSummary?.note || health?.scrcpy?.channel.screenSummary.note) && (
+              <FormErrorBanner
+                tone="warn"
+                scrollIntoView={false}
+                message={`${t("devices.diag.fieldScreenGuard")}: ${screenSummary?.note || health?.scrcpy?.channel.screenSummary.note}`}
+              />
+            )}
 
           {resolvedConnState === "unauthorized" && (
             <FormErrorBanner
@@ -710,13 +841,12 @@ export function DeviceDiagnosticsDrawer({
               )}
 
               {totalTextCount > 6 && (
-                <Input
-                  type="search"
-                  className="pl-diag-filter-input"
+                <SearchInput
+                  size="sm"
                   value={textFilter}
                   placeholder={t("devices.diag.filterPlaceholder")}
-                  aria-label={t("devices.diag.filterPlaceholder")}
-                  onChange={(e) => setTextFilter(e.target.value)}
+                  ariaLabel={t("devices.diag.filterPlaceholder")}
+                  onChange={setTextFilter}
                 />
               )}
 
@@ -731,9 +861,10 @@ export function DeviceDiagnosticsDrawer({
                       {filteredNodes.map((entry) => {
                         const copied = copiedEntryId === entry.id;
                         return (
-                          <button
+                          <Button
                             key={entry.id}
-                            type="button"
+                            variant="ghost"
+                            size="sm"
                             className="pl-diag-text-chip"
                             data-copied={copied ? "true" : undefined}
                             title={t("devices.diag.clickToCopyHint")}
@@ -745,7 +876,7 @@ export function DeviceDiagnosticsDrawer({
                             ) : (
                               <Copy size={11} className="pl-diag-text-chip-icon" />
                             )}
-                          </button>
+                          </Button>
                         );
                       })}
                     </div>
@@ -762,9 +893,10 @@ export function DeviceDiagnosticsDrawer({
                         {filteredUnpositioned.map((entry) => {
                           const copied = copiedEntryId === entry.id;
                           return (
-                            <button
+                            <Button
                               key={entry.id}
-                              type="button"
+                              variant="ghost"
+                              size="sm"
                               className="pl-diag-text-chip pl-diag-text-chip--muted"
                               data-copied={copied ? "true" : undefined}
                               title={t("devices.diag.clickToCopyHint")}
@@ -776,7 +908,7 @@ export function DeviceDiagnosticsDrawer({
                               ) : (
                                 <Copy size={11} className="pl-diag-text-chip-icon" />
                               )}
-                            </button>
+                            </Button>
                           );
                         })}
                       </div>

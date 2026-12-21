@@ -28,7 +28,12 @@ import type {
 } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
-import { computeMediaContentClientRect, ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
+import {
+  computeMediaContentClientRect,
+  type ScrcpyStatusEvent,
+  type ScrcpyTelemetry,
+  ScrcpyWebCodecsPlayer,
+} from "../../lib/scrcpy-player.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
 import { Button } from "../ui/index.js";
@@ -156,13 +161,15 @@ export interface DeviceScreenPlayerProps {
   onInspectPick?: (info: { label: string; snippet: string }) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onStatusChange?: (status: string) => void;
+  onStatusEvent?: (event: ScrcpyStatusEvent) => void;
   onFpsChange?: (fps: number) => void;
+  onTelemetryChange?: (telemetry: ScrcpyTelemetry | null) => void;
   onSizeChange?: (size: { width: number; height: number }) => void;
   onClipboardReceive?: (text: string) => void;
   onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
   onNotify?: (
     title: string,
-    opts?: { tone?: "info" | "success" | "danger"; detail?: string },
+    opts?: { tone?: "info" | "success" | "warn" | "danger"; detail?: string },
   ) => void;
 }
 
@@ -189,7 +196,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onInspectPick,
       onUserGesture,
       onStatusChange,
+      onStatusEvent,
       onFpsChange,
+      onTelemetryChange,
       onSizeChange,
       onClipboardReceive,
       onScreenSummaryChange,
@@ -380,7 +389,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onFrameReadyChange,
       onUserGesture,
       onStatusChange,
+      onStatusEvent,
       onFpsChange,
+      onTelemetryChange,
       onClipboardReceive,
       onNotify,
       triggerRipple,
@@ -394,7 +405,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onFrameReadyChange,
       onUserGesture,
       onStatusChange,
+      onStatusEvent,
       onFpsChange,
+      onTelemetryChange,
       onClipboardReceive,
       onNotify,
       triggerRipple,
@@ -463,6 +476,17 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       };
     }, [active, deviceId, showScriptOverlay, refreshOverlayBox]);
 
+    // 独立管理 manual hold，避免 holdScrcpy 变化导致重跑播放器 Effect 复用已转移的 canvas
+    useEffect(() => {
+      if (!active || !deviceId || platform !== "android" || !HAS_WEBCODECS || !holdScrcpy) {
+        return;
+      }
+      void api.holdScrcpy(deviceId, 300).catch(() => {});
+      return () => {
+        void api.releaseScrcpy(deviceId).catch(() => {});
+      };
+    }, [active, deviceId, platform, holdScrcpy]);
+
     useEffect(() => {
       setFrameReady(false);
       if (!active || !deviceId) {
@@ -472,6 +496,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         swiptRef.current?.stop();
         swiptRef.current = null;
         latestRef.current.updateSummary(null);
+        latestRef.current.onTelemetryChange?.(null);
         return;
       }
 
@@ -572,13 +597,18 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
       const canvas = canvasRef.current;
       if (!canvas) return;
-      if (holdScrcpy) {
-        void api.holdScrcpy(deviceId, 300).catch(() => {});
-      }
       latestRef.current.onStatusChange?.(latestRef.current.t("devices.player.connectingAndroid"));
       const player = new ScrcpyWebCodecsPlayer(deviceId, canvas, {
-        onStatus: (st, detail) =>
-          latestRef.current.onStatusChange?.(detail ? `${st}: ${detail}` : st),
+        onStatus: (st, detail) => {
+          if (!latestRef.current.onStatusEvent) {
+            latestRef.current.onStatusChange?.(detail ? `${st}: ${detail}` : st);
+          }
+        },
+        onStatusEvent: (evt) => latestRef.current.onStatusEvent?.(evt),
+        onControlError: (message) =>
+          latestRef.current.onNotify?.(message, {
+            tone: "danger",
+          }),
         onSize: (w, h) => latestRef.current.updateSize(w, h),
         onFrame: () => setFrameReady(true),
         onClipboard: (text) => {
@@ -596,10 +626,29 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   },
                 ),
               )
-              .catch(() => {});
+              .catch(() => {
+                // 浏览器未聚焦或拒绝自动写剪贴板时不再静默丢弃，弹出文本预览提示
+                latestRef.current.onNotify?.(
+                  latestRef.current.t("devices.player.clipboardCopyManual"),
+                  {
+                    tone: "info",
+                    detail: text.slice(0, 60),
+                  },
+                );
+              });
+          } else {
+            latestRef.current.onNotify?.(
+              latestRef.current.t("devices.player.clipboardCopyManual"),
+              {
+                tone: "info",
+                detail: text.slice(0, 60),
+              },
+            );
           }
         },
-        onClipboardAck: () => {
+        onClipboardAck: (source) => {
+          // 桌面中文 IME 与符号注入静默落屏，仅显式剪贴板粘贴提示一次确认
+          if (source === "ime") return;
           latestRef.current.onNotify?.(latestRef.current.t("devices.player.clipboardPasted"), {
             tone: "success",
           });
@@ -610,6 +659,13 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               tone: "info",
               detail: latestRef.current.t("devices.player.rotateLockedByAppDetail"),
             });
+          } else if (code === "clipboard_sync_disabled") {
+            latestRef.current.onNotify?.(
+              latestRef.current.t("devices.player.clipboardSyncDisabled"),
+              {
+                tone: "info",
+              },
+            );
           } else if (message) {
             latestRef.current.onNotify?.(message, { tone: "info" });
           }
@@ -618,6 +674,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         onTouchFeedback: (nx, ny) => latestRef.current.triggerRipple(nx, ny),
         onUserGesture: (g) => latestRef.current.onUserGesture?.(g),
         onFps: (val) => latestRef.current.onFpsChange?.(val),
+        onTelemetry: (tel) => latestRef.current.onTelemetryChange?.(tel),
       });
       scrcpyRef.current = player;
       setActivePlayer(player);
@@ -628,11 +685,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         player.stop();
         scrcpyRef.current = null;
         setActivePlayer(null);
-        if (holdScrcpy) {
-          void api.releaseScrcpy(deviceId).catch(() => {});
-        }
+        latestRef.current.onTelemetryChange?.(null);
       };
-    }, [active, deviceId, platform, holdScrcpy, iosStreamMode, iosPollIntervalMs, setFrameReady]);
+    }, [active, deviceId, platform, iosStreamMode, iosPollIntervalMs, setFrameReady]);
 
     // 独立绑定画布交互事件：切换「操控中 / 防误触」时无需断开重建视频流与 Worker
     useEffect(() => {

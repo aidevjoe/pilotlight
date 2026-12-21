@@ -436,6 +436,86 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     expect(stopSpy).toHaveBeenCalledTimes(6);
   });
 
+  it("clears the LIVE badge immediately when a live wall stream disconnects or errors", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
+    vi.stubGlobal("VideoDecoder", class MockVideoDecoder {});
+
+    const capturedPlayers: Array<{
+      callbacks: {
+        onFrame?: () => void;
+        onStatus?: (status: string, detail?: string) => void;
+      };
+    }> = [];
+    vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "start").mockImplementation(function (
+      this: ScrcpyWebCodecsPlayer,
+    ) {
+      capturedPlayers.push(
+        this as unknown as {
+          callbacks: {
+            onFrame?: () => void;
+            onStatus?: (status: string, detail?: string) => void;
+          };
+        },
+      );
+    });
+    vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "stop").mockImplementation(() => {});
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[makeDevice({ deviceId: "android:live-1", name: "Live Phone" })]}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Refresh"]');
+    await act(async () => {
+      if (rateSelect) {
+        rateSelect.value = "live";
+        rateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+
+    expect(capturedPlayers).toHaveLength(1);
+    expect(container.querySelector(".pl-wall-live-badge")).toBeNull();
+
+    // First frame arrives -> LIVE badge appears
+    await act(async () => {
+      capturedPlayers[0]?.callbacks.onFrame?.();
+    });
+    expect(container.querySelector(".pl-wall-live-badge")).not.toBeNull();
+
+    // Stream disconnects -> LIVE badge clears immediately (no stale LIVE state)
+    await act(async () => {
+      capturedPlayers[0]?.callbacks.onStatus?.("reconnecting");
+    });
+    expect(container.querySelector(".pl-wall-live-badge")).toBeNull();
+
+    // Recovers on frame, then errors -> LIVE badge clears and error detail surfaces
+    await act(async () => {
+      capturedPlayers[0]?.callbacks.onFrame?.();
+    });
+    expect(container.querySelector(".pl-wall-live-badge")).not.toBeNull();
+    await act(async () => {
+      capturedPlayers[0]?.callbacks.onStatus?.("error", "ADB link dropped");
+    });
+    expect(container.querySelector(".pl-wall-live-badge")).toBeNull();
+  });
+
   it("opens Master-Slave split sync view inside DeviceWallView, switches master, and toggles sync pause", async () => {
     localStorage.clear();
     localStorage.setItem("pilotlight:locale", "en-US");

@@ -6,11 +6,13 @@ import type {
   DeviceLeaseRecord,
   DevicePlatform,
   DeviceRecord,
+  DeviceScrcpyHealthSnapshot,
   HumanInterventionEvent,
   LogKind,
   LogLevel,
   OcrEngineInfo,
   OcrWarning,
+  ScrcpyScreenSummary,
   TargetKind,
   WebhookCapturedRequest,
   WebhookCaptureState,
@@ -22,7 +24,9 @@ export type {
   ApprovalPublicView,
   ApprovalResolveResult,
   ApprovalStatus,
+  DeviceScrcpyHealthSnapshot,
   HumanInterventionEvent,
+  ScrcpyScreenSummary,
   WebhookCapturedRequest,
   WebhookCaptureState,
 };
@@ -124,6 +128,7 @@ export interface DeviceHealthPayload {
   ocrError?: string;
   lease: DeviceLeaseRecord | null;
   scrcpyRunning: boolean;
+  scrcpy?: DeviceScrcpyHealthSnapshot;
 }
 
 export interface DeviceProbePayload {
@@ -142,17 +147,6 @@ export interface DevicePairPayload {
   pairAddr: string;
   message: string;
   rawOutput?: string;
-}
-
-export interface ScrcpyScreenSummary {
-  screenOn: boolean | null;
-  awake: boolean | null;
-  locked: boolean | null;
-  known: boolean;
-  guardEnabled: boolean;
-  manualOnUntil: number;
-  note: string;
-  recoveries: number;
 }
 
 export interface DeviceScreenStatePayload extends Partial<ScrcpyScreenSummary> {

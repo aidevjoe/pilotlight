@@ -41,8 +41,13 @@ import {
   PopoverMenuLabel,
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
-import type { FleetDeviceItem, IosSwiptStatePayload } from "../../lib/api/types.js";
+import type {
+  FleetDeviceItem,
+  IosSwiptStatePayload,
+  ScrcpyScreenSummary,
+} from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import type { ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceDiagnosticsDrawer } from "./DeviceDiagnosticsDrawer.js";
 
@@ -104,6 +109,8 @@ export function DeviceStageColumn({
   const [shellOpen, setShellOpen] = useState(false);
   const [ocrTriggerSeq, setOcrTriggerSeq] = useState(0);
   const [streamStatus, setStreamStatus] = useState("");
+  const [scrcpyTelemetry, setScrcpyTelemetry] = useState<ScrcpyTelemetry | null>(null);
+  const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
 
   const [toolboxOpen, setToolboxOpen] = useState(false);
@@ -134,6 +141,8 @@ export function DeviceStageColumn({
     if (!selectedDev.deviceId) return;
     setShellOpen(false);
     setIosPowerState(null);
+    setScrcpyTelemetry(null);
+    setScreenSummary(null);
     onPausedChange(false);
     if (iosCastDisabled) {
       setStreamStatus(t("devices.console.iosCastOff"));
@@ -444,6 +453,7 @@ export function DeviceStageColumn({
           platform={selectedDev.platform}
           active={stageActive}
           variant="workbench"
+          scrcpyMode={appConfig?.scrcpy?.mode}
           iosCastMode={appConfig?.iosCast?.mode ?? "poll"}
           iosAutoUnlock={appConfig?.iosCast?.autoUnlock !== false}
           clipboardSyncEnabled={clipboardSyncEnabled}
@@ -454,6 +464,8 @@ export function DeviceStageColumn({
           onStatusChange={setStreamStatus}
           onPausedChange={onPausedChange}
           onSizeChange={onScreenSizeChange}
+          onTelemetryChange={setScrcpyTelemetry}
+          onScreenSummaryChange={setScreenSummary}
           onToolboxStateChange={setToolboxState}
           onIosPowerChange={setIosPowerState}
           onOcrTest={() => {
@@ -470,6 +482,8 @@ export function DeviceStageColumn({
         open={diagOpen}
         device={selectedDev}
         streamStatus={resolvedStreamStatus}
+        telemetry={scrcpyTelemetry}
+        screenSummary={screenSummary}
         ocrTriggerSeq={ocrTriggerSeq}
         onClose={() => setDiagOpen(false)}
         onOpenInspector={() => screenConsoleRef.current?.openTools("elements")}

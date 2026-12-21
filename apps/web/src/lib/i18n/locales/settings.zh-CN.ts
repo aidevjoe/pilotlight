@@ -114,12 +114,12 @@ export const settingsZhCN = {
   "settings.casting.qualityPresetDesc":
     "控制投屏分辨率、帧率与码率；选择「自定义参数」可直接微调具体数值",
   "settings.casting.qualityPresetAria": "Android 画质预设",
-  "settings.casting.qualitySmooth": "流畅省电 (720p · 15fps)",
-  "settings.casting.qualityBalanced": "均衡推荐 (960p · 24fps)",
-  "settings.casting.qualitySharp": "高清优先 (1280p · 30fps)",
-  "settings.casting.qualityUltra": "高刷丝滑 (1080p · 60fps)",
-  "settings.casting.qualityTablet": "平板高清 (1600p · 30fps)",
-  "settings.casting.qualityUhd": "大屏极清 (1920p · 60fps)",
+  "settings.casting.qualitySmooth": "流畅省电 (720p · 20fps · 1.2M)",
+  "settings.casting.qualityBalanced": "均衡推荐 (1080p · 60fps · 4M)",
+  "settings.casting.qualitySharp": "高清优先 (1280p · 30fps · 4.5M)",
+  "settings.casting.qualityUltra": "高刷丝滑 (1280p · 60fps · 6M)",
+  "settings.casting.qualityTablet": "平板高清 (1600p · 30fps · 6M)",
+  "settings.casting.qualityUhd": "大屏极清 (1920p · 60fps · 8M)",
   "settings.casting.qualityCustom": "自定义参数",
   "settings.casting.videoCodec": "视频编码",
   "settings.casting.videoCodecDesc":
