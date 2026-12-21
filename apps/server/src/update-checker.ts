@@ -74,10 +74,7 @@ export function readCurrentAppVersion(): string {
 }
 
 export function detectDeployMode(): DeployMode {
-  if (process.env.PILOT_DEPLOY_MODE?.trim().toLowerCase() === "docker") {
-    return "docker";
-  }
-  if (existsSync("/.dockerenv")) {
+  if (existsSync("/.dockerenv") || existsSync("/run/.containerenv")) {
     return "docker";
   }
   return "source";

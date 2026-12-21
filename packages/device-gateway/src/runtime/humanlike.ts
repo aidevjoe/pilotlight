@@ -35,11 +35,6 @@ export const DEFAULT_HUMAN_LIKE_CONFIG: HumanLikeConfig = {
   pollMaxMs: 300,
 };
 
-export function isHumanLikeEnvEnabled(): boolean {
-  const raw = (process.env.PILOT_HUMAN_LIKE ?? "1").trim().toLowerCase();
-  return !["0", "false", "no"].includes(raw);
-}
-
 export class HumanLike {
   readonly cfg: HumanLikeConfig;
   readonly enabled: boolean;
@@ -51,7 +46,7 @@ export class HumanLike {
     rng?: HumanLikeRng;
   }) {
     this.cfg = { ...DEFAULT_HUMAN_LIKE_CONFIG, ...options?.config };
-    this.enabled = options?.enabled ?? isHumanLikeEnvEnabled();
+    this.enabled = options?.enabled ?? true;
     this.rng = options?.rng ?? Math.random;
   }
 

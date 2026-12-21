@@ -18,13 +18,11 @@ import { BlockedAddressError, resolveAndAssertAllowedHost } from "../src/net-gua
 
 afterEach(() => {
   lookupMock.mockReset();
-  Reflect.deleteProperty(process.env, "PILOT_BLOCK_PROXY_FAKE_IP");
 });
 
 describe("@pilot/script-runner net-guard proxy Fake-IP policy", () => {
-  it("blocks public domain resolving to 198.18.0.0/15 by default and ignores removed env var", async () => {
+  it("blocks public domain resolving to 198.18.0.0/15 by default", async () => {
     lookupMock.mockResolvedValue([{ address: "198.18.0.1", family: 4 }]);
-    process.env.PILOT_BLOCK_PROXY_FAKE_IP = "false";
 
     await expect(resolveAndAssertAllowedHost("api.example.com", false)).rejects.toThrowError(
       BlockedAddressError,

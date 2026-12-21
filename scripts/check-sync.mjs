@@ -10,7 +10,7 @@ const scriptsRepoRoot = path.resolve(pilotRoot, "tooling");
 const isHook = process.argv.includes("--hook");
 
 // 内部调优/覆盖环境变量，无需在 docs/guide/deployment.md 中列出
-const INTERNAL_ENV_VARS = new Set(["PILOT_HUMAN_LIKE", "PILOT_READ_TIMEOUT", "PILOT_WEB_DIST_DIR"]);
+const INTERNAL_ENV_VARS = new Set();
 
 const FORBIDDEN_DOC_PATTERNS = [
   {

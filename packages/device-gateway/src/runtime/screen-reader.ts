@@ -145,13 +145,7 @@ export interface ScreenReaderOptions {
   preferOcr?: boolean;
 }
 
-function defaultReadTimeoutMs(): number {
-  const raw = Number(process.env.PILOT_READ_TIMEOUT ?? "");
-  if (Number.isFinite(raw) && raw > 0) {
-    return raw < 100 ? raw * 1000 : raw;
-  }
-  return 10_000;
-}
+const DEFAULT_READ_TIMEOUT_MS = 10_000;
 
 export class ScreenReader implements ScreenReaderContract {
   readonly minUiNodes: number;
@@ -164,7 +158,7 @@ export class ScreenReader implements ScreenReaderContract {
     options: ScreenReaderOptions = {},
   ) {
     this.minUiNodes = options.minUiNodes ?? 12;
-    this.readTimeoutMs = options.readTimeoutMs ?? defaultReadTimeoutMs();
+    this.readTimeoutMs = options.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
     this.preferOcr = options.preferOcr ?? false;
   }
 

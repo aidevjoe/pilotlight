@@ -376,7 +376,6 @@ export async function writeRequestBodyToTempFile(
 export function resolveWebDistDir(explicitDir?: string): string | undefined {
   const candidates = [
     explicitDir,
-    process.env.PILOT_WEB_DIST_DIR?.trim(),
     path.resolve(process.cwd(), "apps/web/dist"),
     path.resolve(process.cwd(), "../web/dist"),
   ].filter((item): item is string => Boolean(item));

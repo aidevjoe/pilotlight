@@ -209,11 +209,6 @@ export async function startControlPlane(
       .trim()
       .toLowerCase(),
   );
-  const envRequired = ["1", "true", "yes"].includes(
-    String(process.env.PILOT_REQUIRE_AUTH ?? "")
-      .trim()
-      .toLowerCase(),
-  );
   const context = createControlPlaneContext({
     db,
     runtimeDir,
@@ -224,7 +219,7 @@ export async function startControlPlane(
     scrcpyClientFactory: options.scrcpyClientFactory,
     sessionFactory: options.sessionFactory,
     authPolicy: {
-      required: options.requireAuth ?? envRequired,
+      required: options.requireAuth ?? false,
       disabled: options.disableAuth ?? envDisabled,
     },
   });
@@ -446,9 +441,7 @@ if (isEntrypoint) {
   process.on("unhandledRejection", (reason) => handleFatalError("unhandledRejection", reason));
   process.on("uncaughtException", (error) => handleFatalError("uncaughtException", error));
 
-  const envRequireAuthRaw = process.env.PILOT_REQUIRE_AUTH?.trim().toLowerCase();
-  const requireAuth = envRequireAuthRaw ? ["1", "true", "yes"].includes(envRequireAuthRaw) : true;
-  instance = await startControlPlane({ requireAuth });
+  instance = await startControlPlane({ requireAuth: true });
   for (const line of formatStartupSummary(
     instance.address.host,
     instance.address.port,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BASE_URL="${PILOT_CONSOLE_URL:-http://127.0.0.1:8765}"
+BASE_URL="${PILOT_SERVER_URL:-http://127.0.0.1:8765}"
 RUN_ID=""
 TARGET_KIND=""
 TARGET_ID=""

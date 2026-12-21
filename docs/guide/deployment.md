@@ -59,8 +59,9 @@ docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 
 :::
 
-::: tip Slow npm registry during Docker build?
-Pass the `NPM_REGISTRY` build argument to use a faster mirror (see comments in `docker-compose.yml`).
+::: tip Slow npm registry or GitHub asset downloads during source build?
+- Pass the `NPM_REGISTRY` build argument to use a faster npm mirror (see comments in `docker-compose.yml`).
+- When running `npm run assets:fetch`, you can override the asset mirror or release source with build-time variables `PILOT_ASSETS_BASE_URL` (custom mirror prefix), `PILOT_ASSETS_REPO` (default `aidevjoe/pilotlight`), and `PILOT_ASSETS_TAG` (default `assets-v1`). These are only used when fetching assets and are not read at runtime.
 :::
 
 
@@ -83,21 +84,15 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_HOST` | Loopback (`0.0.0.0` in Docker) | Server bind address |
 | `PILOT_PORT` | `8765` | Server listen port |
 | `PILOT_RUNTIME_DIR` | `.runtime` (`/data/runtime` in Docker) | Persistence directory for SQLite DB, installed scripts, and run logs |
-| `PILOT_SERVER_URL` | `http://127.0.0.1:8765` | Control plane base URL used by `pilot mcp` stdio MCP server |
+| `PILOT_SERVER_URL` | `http://127.0.0.1:8765` | Control plane base URL used by `pilot mcp` and `scripts/logs.sh` |
 | `PILOT_API_TOKEN` | _(unset)_ | Optional Bearer API token used by `pilot mcp` when server authentication is enabled |
 | `TZ` | Host timezone (`UTC` in Docker) | IANA timezone (e.g., `Asia/Shanghai`, `America/New_York`) used for daily schedules and quiet hours; after changing `TZ` in Docker, toggle or re-save existing schedules to recalculate cached next-run times |
-| `PILOT_REQUIRE_AUTH` | `true` | Enforce login authentication; when `false`, enforces auth once an admin account is initialized |
 | `PILOT_ADMIN_USER` | `admin` | Username for non-interactive first-boot admin initialization |
 | `PILOT_ADMIN_PASSWORD` | Empty | Password for non-interactive first-boot admin initialization (at least 8 characters); ignored if an admin already exists |
 | `PILOT_AUTH_DISABLED` | `false` | Set to `true` to completely disable authentication (**never enable on public or untrusted networks**) |
 | `PILOT_TRUST_PROXY` | `false` | Set to `true` only when running behind a reverse proxy so login rate limiting reads forwarded client IPs |
 | `PILOT_ASSETS_DIR` | `./assets` | Directory containing runtime binary assets |
-| `PILOT_ASSETS_BASE_URL` | GitHub Release default | Custom mirror prefix for `npm run assets:fetch` |
-| `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | GitHub `owner/repo` used by `npm run assets:fetch` when `PILOT_ASSETS_BASE_URL` is unset |
-| `PILOT_ASSETS_TAG` | `assets-v1` | GitHub Release tag used by `npm run assets:fetch` when `PILOT_ASSETS_BASE_URL` is unset |
 | `PILOT_ADB_PATH` | `adb` | Custom path to the `adb` binary if not on `PATH` |
-| `PILOT_DEPLOY_MODE` | Auto-detected | Set to `docker` so the About page displays Docker upgrade commands instead of source commands |
-| `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | Control plane base URL used by `scripts/logs.sh` |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | Set to `1` to allow script market sources on private/LAN networks (disabled by default for SSRF protection) |
 
 ## 3. Backup & Upgrades {#backup-upgrades}

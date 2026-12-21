@@ -59,8 +59,9 @@ docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 
 :::
 
-::: tip 构建时访问 npm 官方源较慢？
-可传入 `NPM_REGISTRY` 构建参数指定镜像源（详见 `docker-compose.yml` 注释）。
+::: tip 构建时访问 npm 官方源或 GitHub 资产较慢？
+- 可传入 `NPM_REGISTRY` 构建参数指定 npm 镜像源（详见 `docker-compose.yml` 注释）。
+- 执行 `npm run assets:fetch` 拉取 Android 资产时，可通过构建期变量 `PILOT_ASSETS_BASE_URL`（自定义镜像前缀）、`PILOT_ASSETS_REPO`（默认 `aidevjoe/pilotlight`）和 `PILOT_ASSETS_TAG`（默认 `assets-v1`）覆盖下载源；这三个变量仅在拉取资产时生效，运行时不会读取。
 :::
 
 
@@ -83,21 +84,15 @@ docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 | `PILOT_HOST` | 回环地址（Docker 中为 `0.0.0.0`） | 服务绑定地址 |
 | `PILOT_PORT` | `8765` | 服务监听端口 |
 | `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
-| `PILOT_SERVER_URL` | `http://127.0.0.1:8765` | `pilot mcp`（stdio MCP Server）连接控制面服务的基础地址 |
+| `PILOT_SERVER_URL` | `http://127.0.0.1:8765` | `pilot mcp` 与 `scripts/logs.sh` 连接控制面服务的基础地址 |
 | `PILOT_API_TOKEN` | _(未设置)_ | 控制面启用鉴权时，`pilot mcp` 使用的可选 Bearer API 令牌 |
 | `TZ` | 宿主机时区（Docker 中默认为 `UTC`） | IANA 时区（如 `Asia/Shanghai`、`America/New_York`），决定每日定时计划触发时间与静默时段；修改 `TZ` 重启后，对已有计划重新保存或开关一次即可刷新缓存的下次触发时间 |
-| `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已初始化管理员账号后才强制鉴权 |
 | `PILOT_ADMIN_USER` | `admin` | 首次启动非交互式初始化的管理员用户名 |
 | `PILOT_ADMIN_PASSWORD` | 空 | 首次启动非交互式初始化的管理员密码（至少 8 位）；若管理员已存在则忽略 |
 | `PILOT_AUTH_DISABLED` | `false` | 设为 `true` 完全关闭鉴权（**严禁在公网或不可信网络启用**） |
 | `PILOT_TRUST_PROXY` | `false` | 仅在运行于可信反向代理之后时设为 `true`，使登录限流读取转发的客户端真实 IP |
 | `PILOT_ASSETS_DIR` | `./assets` | 运行时二进制资产所在目录 |
-| `PILOT_ASSETS_BASE_URL` | GitHub Release 默认源 | `npm run assets:fetch` 使用的自定义镜像前缀 |
-| `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub `owner/repo` |
-| `PILOT_ASSETS_TAG` | `assets-v1` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub Release 标签 |
 | `PILOT_ADB_PATH` | `adb` | 当 `adb` 不在 `PATH` 中时的自定义二进制路径 |
-| `PILOT_DEPLOY_MODE` | 自动检测 | 设为 `docker` 可让「关于」页面显示 Docker 升级命令而非源码升级命令 |
-| `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | `scripts/logs.sh` 使用的控制面根地址 |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | 设为 `1` 允许订阅内网/局域网脚本市场源（默认关闭以防 SSRF） |
 
 ## 3. 备份与升级 {#backup-upgrades}

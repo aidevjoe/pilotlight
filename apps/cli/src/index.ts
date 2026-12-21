@@ -469,14 +469,8 @@ async function cmdDoctor(args: string[]): Promise<number> {
 
 async function cmdMcp(args: string[]): Promise<number> {
   const serverUrl =
-    readFlag(args, "--url")?.trim() ||
-    process.env.PILOT_SERVER_URL?.trim() ||
-    process.env.PILOTLIGHT_URL?.trim() ||
-    DEFAULT_SERVER_URL;
-  const token =
-    readFlag(args, "--token")?.trim() ||
-    process.env.PILOT_API_TOKEN?.trim() ||
-    process.env.PILOTLIGHT_TOKEN?.trim();
+    readFlag(args, "--url")?.trim() || process.env.PILOT_SERVER_URL?.trim() || DEFAULT_SERVER_URL;
+  const token = readFlag(args, "--token")?.trim() || process.env.PILOT_API_TOKEN?.trim();
   const server = new PilotMcpServer({ serverUrl, token });
   await server.runStdio();
   return 0;

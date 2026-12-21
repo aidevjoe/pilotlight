@@ -18,6 +18,6 @@
 - **鉴权与 CSRF 防护**：控制面采用 `HttpOnly; SameSite=Lax` Session Cookie（写请求校验 `Origin` 与 `Host` 同源），并支持可选 Bearer API Token 及按 IP 的登录防爆破限流。
   - 浏览器会话（含 SSE `/api/events/stream` 与 Scrcpy WebSocket `/ws/scrcpy/*`）统一使用 `HttpOnly` Session Cookie 鉴权；外部 API Token 仅通过 `Authorization: Bearer <token>` 请求头传递，避免凭证出现在 URL、反向代理日志或浏览器历史中。
 - **部署建议**：
-  - 保持开启 `PILOT_REQUIRE_AUTH=true`。
+  - 保持默认鉴权开启（切勿在公网或不可信网络设置 `PILOT_AUTH_DISABLED=true`）。
   - 对外暴露 `8765` 端口时，请在前端部署带 HTTPS 的反向代理（Nginx 或 Caddy）。
   - 仅在可信反向代理之后开启 `PILOT_TRUST_PROXY=true`。

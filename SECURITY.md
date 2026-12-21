@@ -18,6 +18,6 @@ Please include reproduction steps, affected version, and impact. Initial acknowl
 - **Authentication & CSRF**: Control plane authentication uses `HttpOnly; SameSite=Lax` Session Cookies (with `Origin` vs `Host` verification on write requests) plus optional Bearer API tokens and per-IP login rate limiting.
   - Browser sessions (including SSE `/api/events/stream` and Scrcpy WebSocket `/ws/scrcpy/*`) authenticate via `HttpOnly` Session Cookies; external API tokens are passed via the `Authorization: Bearer <token>` request header so credentials never appear in URLs, reverse-proxy access logs, or browser history.
 - **Deployment Recommendations**:
-  - Keep `PILOT_REQUIRE_AUTH=true` enabled.
+  - Keep authentication enabled by default (do not set `PILOT_AUTH_DISABLED=true` on public or untrusted networks).
   - Place a reverse proxy with HTTPS (Nginx or Caddy) in front of port `8765` when exposing remotely.
   - Enable `PILOT_TRUST_PROXY=true` only behind a trusted reverse proxy.
