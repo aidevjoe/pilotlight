@@ -80,13 +80,6 @@
     gap: 8px;
     padding: env(safe-area-inset-top) 10px 0;
   }
-  .pl-bottom-nav {
-    position: relative;
-    left: auto;
-    right: auto;
-    bottom: auto;
-    flex-shrink: 0;
-  }
   .pl-topbar .pl-topbar-actions {
     flex: 1;
     min-width: 0;
@@ -162,10 +155,8 @@
 
 /* Mobile bottom bar (>=44px touch targets + safe area) */
 .pl-bottom-nav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: 30;
   width: 100%;
   max-width: 100vw;

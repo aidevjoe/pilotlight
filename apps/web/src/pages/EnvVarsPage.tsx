@@ -1363,7 +1363,6 @@ export function EnvVarsPage() {
               <div className="pl-env-toolbar-controls">
                 {hasAbnormalStatus && (
                   <SegmentedControl<StatusFilter>
-                    compact
                     ariaLabel={t("env.page.statusFilterAria")}
                     value={statusFilter}
                     onChange={setStatusFilter}
@@ -1401,7 +1400,6 @@ export function EnvVarsPage() {
                 )}
                 {tagSummary.length > 0 && (
                   <SegmentedControl<GroupMode>
-                    compact
                     ariaLabel={t("env.view.groupByAria")}
                     value={groupMode}
                     onChange={(next) => {
