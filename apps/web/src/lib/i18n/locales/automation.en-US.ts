@@ -63,6 +63,9 @@ export const automationEnUS = {
   "schedules.allEnabledDevices": "All enabled devices",
   "schedules.jitterOffTag": "Exact time",
   "schedules.nextFirePrefix": "Next run: ",
+  "schedules.nextFireDeviceCount": "{count} devices",
+  "schedules.nextFirePopoverTitle": "Next run by device",
+  "schedules.nextFirePopoverAria": "View next run time for all {count} devices",
   "schedules.patrolCardTitle": "Cooldown Patrol Tasks",
   "schedules.patrolGlobalOffBadge": "Auto Patrol Off",
   "schedules.patrolGlobalOffHint":

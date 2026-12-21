@@ -1,17 +1,28 @@
 import type { ScheduleDefinition, ScheduleType } from "@pilot/contracts";
-import { Clock, ListChecks, Pencil, Play, Server, Smartphone, Trash2 } from "lucide-react";
-import { Fragment } from "react";
+import {
+  ChevronDown,
+  Clock,
+  ListChecks,
+  Pencil,
+  Play,
+  Server,
+  Smartphone,
+  Trash2,
+} from "lucide-react";
+import { Fragment, useRef, useState } from "react";
 import {
   Badge,
   Button,
   Checkbox,
   EntityActionBar,
+  Popover,
   ToggleSwitch,
 } from "../../components/ui/index.js";
 import type { SchedulePreviewItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
   formatCompactNextFire,
+  formatCompactNextFireRange,
   getEffectiveTimes,
   getEffectiveWindows,
   getTriggerMode,
@@ -53,6 +64,8 @@ export function ScheduleWindowCard({
   onDelete,
 }: ScheduleWindowCardProps) {
   const { t, formatDateTime } = useI18n();
+  const [nextFireOpen, setNextFireOpen] = useState(false);
+  const nextFireWrapRef = useRef<HTMLDivElement | null>(null);
   const perTarget = preview ? preview.perTarget : [];
   const schedType: ScheduleType = w.scheduleType ?? "window";
   const isHeadless = w.targetKind === "headless";
@@ -109,15 +122,11 @@ export function ScheduleWindowCard({
   const sortedPerTarget =
     perTarget.length > 1 ? [...perTarget].sort((a, b) => a.nextFireAt - b.nextFireAt) : perTarget;
   const earliestTarget = sortedPerTarget[0];
-  const fullNextFireTooltip =
-    sortedPerTarget.length > 0
-      ? `${t("schedules.nextFirePrefix")}${sortedPerTarget
-          .map(
-            (pt) =>
-              `${!isHeadless && sortedPerTarget.length > 1 ? `${deviceNameMap.get(pt.targetId) ?? pt.targetId} ` : ""}${formatDateTime(pt.nextFireAt)}`,
-          )
-          .join(" / ")}`
-      : undefined;
+  const latestTarget = sortedPerTarget[sortedPerTarget.length - 1];
+  const isMultiDevicePreview = !isHeadless && sortedPerTarget.length > 1;
+  const singleNextFireTooltip = earliestTarget
+    ? `${t("schedules.nextFirePrefix")}${formatDateTime(earliestTarget.nextFireAt)}`
+    : undefined;
 
   const deviceNames =
     !isHeadless && w.targetIds.length > 0
@@ -294,20 +303,74 @@ export function ScheduleWindowCard({
             <span>{jitterSummary}</span>
           </div>
 
-          {w.enabled && earliestTarget && (
-            <span className="pl-schedule-card-next-fire tabular" title={fullNextFireTooltip}>
-              <Clock size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
-              <span
-                className={
-                  !isHeadless && sortedPerTarget.length > 1
-                    ? "pl-schedule-next-fire-multi"
-                    : undefined
-                }
-              >
-                {formatCompactNextFire(earliestTarget.nextFireAt, t)}
+          {w.enabled &&
+            earliestTarget &&
+            (isMultiDevicePreview && latestTarget ? (
+              <div ref={nextFireWrapRef} className="pl-schedule-next-fire-wrap">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="pl-schedule-next-fire-trigger tabular"
+                  aria-expanded={nextFireOpen}
+                  aria-haspopup="dialog"
+                  aria-label={t("schedules.nextFirePopoverAria", {
+                    count: sortedPerTarget.length,
+                  })}
+                  onClick={() => setNextFireOpen((prev) => !prev)}
+                >
+                  <Clock size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
+                  <span>
+                    {formatCompactNextFireRange(
+                      earliestTarget.nextFireAt,
+                      latestTarget.nextFireAt,
+                      t,
+                    )}
+                  </span>
+                  <span className="pl-schedule-next-fire-count">
+                    {t("schedules.nextFireDeviceCount", { count: sortedPerTarget.length })}
+                  </span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                </Button>
+                <Popover
+                  open={nextFireOpen}
+                  onClose={() => setNextFireOpen(false)}
+                  containerRef={nextFireWrapRef}
+                  align="end"
+                  role="dialog"
+                  ariaLabel={t("schedules.nextFirePopoverTitle")}
+                  mobileSheetTitle={t("schedules.nextFirePopoverTitle")}
+                  className="pl-schedule-next-fire-popover"
+                >
+                  <div className="pl-schedule-next-fire-popover-head">
+                    {t("schedules.nextFirePopoverTitle")}
+                  </div>
+                  <div className="pl-schedule-next-fire-popover-list">
+                    {sortedPerTarget.map((pt) => (
+                      <div key={pt.targetId} className="pl-schedule-next-fire-popover-row">
+                        <span className="pl-schedule-next-fire-popover-device">
+                          <Smartphone
+                            size={12}
+                            className="pl-schedule-meta-icon"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {deviceNameMap.get(pt.targetId) ?? pt.targetId}
+                          </span>
+                        </span>
+                        <span className="pl-schedule-next-fire-popover-time tabular">
+                          {formatDateTime(pt.nextFireAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </Popover>
+              </div>
+            ) : (
+              <span className="pl-schedule-card-next-fire tabular" title={singleNextFireTooltip}>
+                <Clock size={12} className="pl-schedule-meta-icon" aria-hidden="true" />
+                <span>{formatCompactNextFire(earliestTarget.nextFireAt, t)}</span>
               </span>
-            </span>
-          )}
+            ))}
         </div>
       </div>
     </div>

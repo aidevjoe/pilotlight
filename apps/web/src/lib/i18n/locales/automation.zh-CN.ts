@@ -64,6 +64,9 @@ export const automationZhCN = {
   "schedules.allEnabledDevices": "全部启用设备",
   "schedules.jitterOffTag": "固定准点触发",
   "schedules.nextFirePrefix": "下次触发：",
+  "schedules.nextFireDeviceCount": "{count} 台",
+  "schedules.nextFirePopoverTitle": "各设备下次执行时间",
+  "schedules.nextFirePopoverAria": "查看全部 {count} 台设备的下次执行时间",
   "schedules.patrolCardTitle": "冷却巡检任务",
   "schedules.patrolGlobalOffBadge": "自动巡检已关闭",
   "schedules.patrolGlobalOffHint":

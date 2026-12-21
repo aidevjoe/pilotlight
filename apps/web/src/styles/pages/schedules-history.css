@@ -216,9 +216,90 @@
   flex-shrink: 0;
 }
 
-.pl-schedule-next-fire-multi {
-  border-bottom: 1px dotted var(--border-strong);
-  cursor: help;
+.pl-schedule-next-fire-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.pl-schedule-next-fire-trigger {
+  min-height: 24px;
+  height: auto;
+  padding: 2px 6px;
+  gap: 5px;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pl-schedule-next-fire-count {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.pl-schedule-next-fire-popover {
+  min-width: 260px;
+  max-width: 340px;
+  padding: 10px 12px;
+}
+
+.pl-schedule-next-fire-popover-head {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.pl-schedule-next-fire-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pl-schedule-next-fire-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-xs);
+}
+
+.pl-schedule-next-fire-popover-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.pl-schedule-next-fire-popover-time {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .pl-schedule-next-fire-popover {
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+  }
+
+  .pl-schedule-next-fire-popover-head {
+    display: none;
+  }
+
+  .pl-schedule-next-fire-popover-row {
+    padding: 6px 2px;
+    font-size: var(--text-sm);
+  }
 }
 
 /* ---------- Failure Snapshot Replay Card ---------- */

@@ -382,3 +382,37 @@ export function formatCompactNextFire(
   }
   return `${target.getFullYear()}/${month}/${day} ${timeStr}`;
 }
+
+/**
+ * 将多设备的最早与最晚下次触发时间格式化为紧凑区间：
+ * - 同一分钟内合并为单个时间（如 `明天 09:03`）；
+ * - 同一自然日且非相对分钟格式时省略重复日期前缀（如 `明天 09:03–09:05`）；
+ * - 跨天或 1 小时内相对分钟时以 `–` 连接（如 `今天 23:58 – 明天 00:02`）。
+ */
+export function formatCompactNextFireRange(
+  earliestFireAt: number,
+  latestFireAt: number,
+  t: TranslateFn,
+  nowMs = Date.now(),
+): string {
+  const earliestLabel = formatCompactNextFire(earliestFireAt, t, nowMs);
+  if (latestFireAt <= earliestFireAt) {
+    return earliestLabel;
+  }
+  const latestLabel = formatCompactNextFire(latestFireAt, t, nowMs);
+  if (earliestLabel === latestLabel) {
+    return earliestLabel;
+  }
+  const start = new Date(earliestFireAt);
+  const end = new Date(latestFireAt);
+  const sameDay =
+    start.getFullYear() === end.getFullYear() &&
+    start.getMonth() === end.getMonth() &&
+    start.getDate() === end.getDate();
+  if (sameDay && earliestFireAt - nowMs >= 60 * 60_000) {
+    const endHH = String(end.getHours()).padStart(2, "0");
+    const endMM = String(end.getMinutes()).padStart(2, "0");
+    return `${earliestLabel}–${endHH}:${endMM}`;
+  }
+  return `${earliestLabel} – ${latestLabel}`;
+}

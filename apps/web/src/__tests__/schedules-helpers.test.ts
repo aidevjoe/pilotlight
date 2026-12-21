@@ -5,6 +5,7 @@ import type { TranslateFn } from "../lib/i18n/index.js";
 import {
   addMinutesHHMM,
   formatCompactNextFire,
+  formatCompactNextFireRange,
   formatPatrolNextRun,
   groupScheduleSteps,
   parseMinutesHHMM,
@@ -199,5 +200,33 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
       text: "10 min left (10:30)",
       title: "GLOBAL_OFF_HINT",
     });
+  });
+
+  it("formats multi-device next-fire ranges compactly", () => {
+    const t = ((key: string, params?: Record<string, string | number>) => {
+      if (key === "schedules.nextFireSoon") return "Soon";
+      if (key === "schedules.nextFireInMin") return `in ${params?.mins}m`;
+      if (key === "schedules.nextFireToday") return `Today ${params?.time}`;
+      if (key === "schedules.nextFireTomorrow") return `Tomorrow ${params?.time}`;
+      return key;
+    }) as unknown as TranslateFn;
+
+    const now = new Date(2026, 11, 21, 10, 0, 0).getTime();
+    const tomorrow0903 = new Date(2026, 11, 22, 9, 3, 10).getTime();
+    const tomorrow0903b = new Date(2026, 11, 22, 9, 3, 45).getTime();
+    const tomorrow0905 = new Date(2026, 11, 22, 9, 5, 0).getTime();
+    const today2358 = new Date(2026, 11, 21, 23, 58, 0).getTime();
+    const tomorrow0002 = new Date(2026, 11, 22, 0, 2, 0).getTime();
+    const in10m = now + 10 * 60_000;
+    const in14m = now + 14 * 60_000;
+
+    expect(formatCompactNextFireRange(tomorrow0903, tomorrow0903b, t, now)).toBe("Tomorrow 09:03");
+    expect(formatCompactNextFireRange(tomorrow0903, tomorrow0905, t, now)).toBe(
+      "Tomorrow 09:03–09:05",
+    );
+    expect(formatCompactNextFireRange(today2358, tomorrow0002, t, now)).toBe(
+      "Today 23:58 – Tomorrow 00:02",
+    );
+    expect(formatCompactNextFireRange(in10m, in14m, t, now)).toBe("in 10m – in 14m");
   });
 });
