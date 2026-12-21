@@ -312,8 +312,8 @@ describe("@pilot/web console app", () => {
       browseTplBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("Device & Screen Health Check");
-    const closeTplBtn = container.querySelector<HTMLButtonElement>(
+    expect(document.body.textContent).toContain("Device & Screen Health Check");
+    const closeTplBtn = document.body.querySelector<HTMLButtonElement>(
       'dialog button[aria-label="Close modal"]',
     );
     await act(async () => {
@@ -738,20 +738,20 @@ describe("@pilot/web console app", () => {
       monitorBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("Live Monitor");
+    expect(document.body.textContent).toContain("Live Monitor");
 
     activeNow = false;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 2100));
     });
-    expect(container.textContent).toContain("Run Logs");
-    expect(container.textContent).toContain("Decide");
-    expect(container.textContent).toContain("Details");
-    expect(container.textContent).toContain("Logs retained");
-    expect(container.textContent).not.toContain("No active runs");
+    expect(document.body.textContent).toContain("Run Logs");
+    expect(document.body.textContent).toContain("Decide");
+    expect(document.body.textContent).toContain("Details");
+    expect(document.body.textContent).toContain("Logs retained");
+    expect(document.body.textContent).not.toContain("No active runs");
 
     // Expand 详情 and assert structured OCR/UI snapshot lazy-loads & renders
-    const evidenceToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+    const evidenceToggle = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Details"),
     );
     expect(evidenceToggle).toBeDefined();
@@ -759,10 +759,10 @@ describe("@pilot/web console app", () => {
       evidenceToggle?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("OCR + UI Tree");
-    expect(container.textContent).toContain("Sample Target Node");
+    expect(document.body.textContent).toContain("OCR + UI Tree");
+    expect(document.body.textContent).toContain("Sample Target Node");
 
-    const closeMonitorBtn = container.querySelector(
+    const closeMonitorBtn = document.body.querySelector(
       'button[aria-label="Close live monitor"]',
     ) as HTMLButtonElement | null;
     await act(async () => {
@@ -800,16 +800,18 @@ describe("@pilot/web console app", () => {
       adjustParamsBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("Run Parameters");
-    expect(container.textContent).toContain("Max Steps");
-    expect(container.textContent).toContain("Dry Run Only");
-    expect(container.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe("5");
-    expect(container.querySelector('input[placeholder="e.g. demo-job"]')).toBeTruthy();
-    expect(container.textContent).toContain("Targets:");
-    expect(container.textContent).toContain("Save");
+    expect(document.body.textContent).toContain("Run Parameters");
+    expect(document.body.textContent).toContain("Max Steps");
+    expect(document.body.textContent).toContain("Dry Run Only");
+    expect(document.body.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe(
+      "5",
+    );
+    expect(document.body.querySelector('input[placeholder="e.g. demo-job"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("Targets:");
+    expect(document.body.textContent).toContain("Save");
 
     // 3. Close modal, select script for batch queue (without dryRun checkbox), and save directly as schedule draft
-    const closeParamBtn = container.querySelector<HTMLButtonElement>(
+    const closeParamBtn = document.body.querySelector<HTMLButtonElement>(
       'dialog button[aria-label="Close"]',
     );
     await act(async () => {
@@ -834,11 +836,11 @@ describe("@pilot/web console app", () => {
       saveSchedBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("Add Schedule");
-    expect(container.textContent).toContain("Script Tasks (1)");
+    expect(document.body.textContent).toContain("Add Schedule");
+    expect(document.body.textContent).toContain("Script Tasks (1)");
 
     // 4. Market overwrite confirmation dialog when installing same script ID from local source
-    const schedCancelBtn = Array.from(container.querySelectorAll("button")).find(
+    const schedCancelBtn = Array.from(document.body.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Cancel",
     );
     await act(async () => {
@@ -862,7 +864,7 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       upgradeBtn?.click();
     });
-    expect(container.textContent).toContain("Overwrite installed script?");
+    expect(document.body.textContent).toContain("Overwrite installed script?");
   });
 
   it("renders 3-column device workbench, truncates running bar, and shares interactive DeviceScreenConsole with single lock/power toggle", async () => {
@@ -1242,11 +1244,11 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       editBtn?.click();
     });
-    expect(container.textContent).toContain("Test");
-    expect(container.textContent).toContain("Delete Device");
-    const cancelEditBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Cancel",
-    );
+    expect(document.body.textContent).toContain("Test");
+    expect(document.body.textContent).toContain("Delete Device");
+    const cancelEditBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.trim() === "Cancel");
     await act(async () => {
       cancelEditBtn?.click();
     });
@@ -1301,8 +1303,8 @@ describe("@pilot/web console app", () => {
       openMonitorBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("Live Monitor");
-    const dockDialog = container.querySelector("dialog.pl-monitor-modal");
+    expect(document.body.textContent).toContain("Live Monitor");
+    const dockDialog = document.body.querySelector("dialog.pl-monitor-modal");
     expect(dockDialog?.querySelector(".pl-monitor-runbar")).toBeTruthy();
     expect(dockDialog?.querySelector(".pl-monitor-stage-card")).toBeTruthy();
     expect(dockDialog?.textContent).toContain("Script");
@@ -1514,7 +1516,7 @@ describe("@pilot/web console app", () => {
     await openTemplatesModal();
 
     // 首次点击「安装模板」应弹出二次确认弹窗，未确认前不发起安装请求
-    const installBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    const installBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Install Template"),
     );
     expect(installBtn).toBeDefined();
@@ -1522,11 +1524,11 @@ describe("@pilot/web console app", () => {
       installBtn?.click();
     });
     expect(installCalls).toHaveLength(0);
-    expect(container.textContent).toContain("Install starter template?");
-    expect(container.textContent).toContain("device.read");
+    expect(document.body.textContent).toContain("Install starter template?");
+    expect(document.body.textContent).toContain("device.read");
 
     // 点击「确认安装」后才真正调用接口并关闭模板弹窗
-    const confirmBtn = Array.from(container.querySelectorAll("button")).find(
+    const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Install",
     );
     expect(confirmBtn).toBeDefined();
@@ -1538,8 +1540,8 @@ describe("@pilot/web console app", () => {
 
     // 重新打开模板弹窗后，已安装的模板显示「已安装」与「重新安装」，点击弹出覆盖确认弹窗
     await openTemplatesModal();
-    expect(container.textContent).toContain("Installed");
-    const reinstallBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    expect(document.body.textContent).toContain("Installed");
+    const reinstallBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Reinstall"),
     );
     expect(reinstallBtn).toBeDefined();
@@ -1547,7 +1549,7 @@ describe("@pilot/web console app", () => {
       reinstallBtn?.click();
     });
     expect(installCalls).toHaveLength(1);
-    expect(container.textContent).toContain("Overwrite installed template?");
+    expect(document.body.textContent).toContain("Overwrite installed template?");
   });
 
   it("defaults new script to Headless mode when 0 devices exist and supports switching between Device and Headless templates", async () => {
@@ -1621,18 +1623,18 @@ describe("@pilot/web console app", () => {
     });
 
     // 默认应为 Headless 模式：无「分屏联调」按钮，「保存并试运行」在保存下拉菜单中可用
-    expect(container.textContent).toContain("Headless");
+    expect(document.body.textContent).toContain("Headless");
     expect(
-      Array.from(container.querySelectorAll("button")).find((b) =>
+      Array.from(document.body.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("Split Debug"),
       ),
     ).toBeUndefined();
-    const saveCaret = container.querySelector<HTMLButtonElement>(".pl-editor-save-caret");
+    const saveCaret = document.body.querySelector<HTMLButtonElement>(".pl-editor-save-caret");
     expect(saveCaret).toBeTruthy();
     await act(async () => {
       saveCaret?.click();
     });
-    const dryRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    const dryRunBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
     expect(dryRunBtn).toBeDefined();
@@ -1642,61 +1644,61 @@ describe("@pilot/web console app", () => {
     });
 
     // 切换到「基础信息」标签页：展开分组与发布信息后，隐藏 Android 包名 / iOS Bundle ID，显示所属服务 / 分组
-    const metaTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+    const metaTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Basic Info"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       metaTab?.click();
     });
-    const publishingToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+    const publishingToggle = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Grouping & Publishing"),
     );
     expect(publishingToggle).toBeDefined();
     await act(async () => {
       publishingToggle?.click();
     });
-    expect(container.textContent).not.toContain("Android Package");
-    expect(container.textContent).not.toContain("iOS Bundle ID");
-    expect(container.textContent).toContain("Service / Group (optional)");
+    expect(document.body.textContent).not.toContain("Android Package");
+    expect(document.body.textContent).not.toContain("iOS Bundle ID");
+    expect(document.body.textContent).toContain("Service / Group (optional)");
 
     // 切换到「权限」标签页：显示无设备推荐权限与仅设备标记
-    const permissionsTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+    const permissionsTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Permissions"),
     ) as HTMLButtonElement | undefined;
     expect(permissionsTab).toBeDefined();
     await act(async () => {
       permissionsTab?.click();
     });
-    expect(container.textContent).toContain("Apply Recommended");
-    expect(container.textContent).toContain("Device-only permissions (4)");
+    expect(document.body.textContent).toContain("Apply Recommended");
+    expect(document.body.textContent).toContain("Device-only permissions (4)");
 
     // 切回「基础信息」并切换为「设备脚本」模式：恢复「分屏联调」按钮与 Android 包名字段，0 设备下「保存并试运行」变为禁用
     await act(async () => {
       metaTab?.click();
     });
-    const publishingToggle2 = Array.from(container.querySelectorAll("button")).find((b) =>
+    const publishingToggle2 = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Grouping & Publishing"),
     );
     await act(async () => {
       publishingToggle2?.click();
     });
-    const deviceModeBtn = Array.from(container.querySelectorAll("button")).find(
+    const deviceModeBtn = Array.from(document.body.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Device",
     );
     expect(deviceModeBtn).toBeDefined();
     await act(async () => {
       deviceModeBtn?.click();
     });
-    expect(container.textContent).toContain("Android Package");
+    expect(document.body.textContent).toContain("Android Package");
     expect(
-      Array.from(container.querySelectorAll("button")).find((b) =>
+      Array.from(document.body.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("Split Debug"),
       ),
     ).toBeDefined();
     await act(async () => {
       saveCaret?.click();
     });
-    const dryRunBtnAfter = Array.from(container.querySelectorAll("button")).find((b) =>
+    const dryRunBtnAfter = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
     expect(dryRunBtnAfter?.disabled).toBe(true);
@@ -1839,9 +1841,9 @@ describe("@pilot/web console app", () => {
       openDetailBadge?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    const headlessChip = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Headless",
-    );
+    const headlessChip = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.trim() === "Headless");
     expect(headlessChip).toBeDefined();
     await act(async () => {
       headlessChip?.click();

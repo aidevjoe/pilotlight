@@ -1,5 +1,5 @@
-// Service Worker：PWA 可安装壳缓存 + Web Push 推送展示、通知栏快捷审批与深度链接跳转；/api 与 /ws 永远走网络。
-const CACHE = "pilotlight-shell-v5";
+// Service Worker：PWA 可安装壳缓存（带 hash 静态资源 Cache-First）+ Web Push 推送展示、角标同步与快捷审批；/api 与 /ws 永远走网络。
+const CACHE = "pilotlight-shell-v6";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -23,10 +23,29 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (
     e.request.method !== "GET" ||
+    url.origin !== self.location.origin ||
     url.pathname.startsWith("/api") ||
     url.pathname.startsWith("/ws")
   )
     return;
+
+  // Vite 产出的 /assets/* 均带内容 hash，走 Cache-First 加速 PWA 冷启动
+  if (url.pathname.startsWith("/assets/")) {
+    e.respondWith(
+      caches.match(e.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(e.request).then((res) => {
+          if (res.ok && res.type === "basic") {
+            const copy = res.clone();
+            void caches.open(CACHE).then((c) => c.put(e.request, copy));
+          }
+          return res;
+        });
+      }),
+    );
+    return;
+  }
+
   const isNavigation = e.request.mode === "navigate" || e.request.destination === "document";
   e.respondWith(
     fetch(e.request).catch(() =>
@@ -62,7 +81,9 @@ self.addEventListener("push", (e) => {
     : [];
   const extraData = data.data && typeof data.data === "object" ? data.data : {};
 
-  e.waitUntil(
+  const badgeCount =
+    typeof data.badgeCount === "number" && data.badgeCount > 0 ? data.badgeCount : undefined;
+  const tasks = [
     self.registration.showNotification(title, {
       body,
       icon: "/icon-192.png",
@@ -77,7 +98,17 @@ self.addEventListener("push", (e) => {
         runId: typeof data.runId === "string" ? data.runId : undefined,
       },
     }),
-  );
+  ];
+  if (typeof self.navigator?.setAppBadge === "function") {
+    tasks.push(
+      (badgeCount !== undefined
+        ? self.navigator.setAppBadge(badgeCount)
+        : self.navigator.setAppBadge()
+      ).catch(() => {}),
+    );
+  }
+
+  e.waitUntil(Promise.all(tasks));
 });
 
 async function focusOrOpenUrl(rawUrl) {

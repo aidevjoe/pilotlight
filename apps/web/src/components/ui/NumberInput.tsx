@@ -54,6 +54,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
 
   return (
     <Input
+      inputMode={integer ? "numeric" : "decimal"}
       {...rest}
       ref={ref}
       type="number"

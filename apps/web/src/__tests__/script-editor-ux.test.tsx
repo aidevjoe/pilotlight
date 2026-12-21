@@ -131,9 +131,9 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
       );
     });
 
-    expect(container.querySelector(".pl-editor-footer")).toBeNull();
+    expect(document.body.querySelector(".pl-editor-footer")).toBeNull();
 
-    const header = container.querySelector(".pl-editor-header");
+    const header = document.body.querySelector(".pl-editor-header");
     expect(header).toBeTruthy();
 
     const saveBtn = Array.from(header?.querySelectorAll("button") ?? []).find((b) =>
@@ -193,11 +193,11 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
       );
     });
 
-    expect(container.querySelector(".pl-editor-sidebar")).toBeNull();
+    expect(document.body.querySelector(".pl-editor-sidebar")).toBeNull();
 
     // Format and Word Wrap live exclusively in the bottom-right status bar (not top toolbar)
-    const toolbar = container.querySelector(".pl-editor-toolbar");
-    const statusBar = container.querySelector(".pl-editor-statusbar");
+    const toolbar = document.body.querySelector(".pl-editor-toolbar");
+    const statusBar = document.body.querySelector(".pl-editor-statusbar");
     expect(toolbar?.querySelector("button[aria-pressed]")).toBeNull();
     expect(statusBar?.textContent).toContain("Format");
 
@@ -232,18 +232,18 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
         </I18nProvider>,
       );
     });
-    expect(container.querySelector(".pl-editor-sidebar")).toBeTruthy();
+    expect(document.body.querySelector(".pl-editor-sidebar")).toBeTruthy();
 
     // Manually collapse sidebar -> preference saved and compact file switcher select appears
-    const toggleBtn = container.querySelector<HTMLButtonElement>(
+    const toggleBtn = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="Hide files sidebar"]',
     );
     await act(async () => {
       toggleBtn?.click();
     });
     expect(readEditorSidebarPref()).toBe("closed");
-    expect(container.querySelector(".pl-editor-sidebar")).toBeNull();
-    const fileSelect = container.querySelector<HTMLSelectElement>(".pl-editor-file-select");
+    expect(document.body.querySelector(".pl-editor-sidebar")).toBeNull();
+    const fileSelect = document.body.querySelector<HTMLSelectElement>(".pl-editor-file-select");
     expect(fileSelect).toBeTruthy();
     expect(fileSelect?.options.length).toBe(2);
   });
@@ -276,14 +276,14 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
         );
       });
 
-      const newBtn = container.querySelector<HTMLButtonElement>(
+      const newBtn = document.body.querySelector<HTMLButtonElement>(
         'button[aria-label="Create helper module file"]',
       );
       await act(async () => {
         newBtn?.click();
       });
 
-      const input = container.querySelector<HTMLInputElement>("input.pl-input");
+      const input = document.body.querySelector<HTMLInputElement>("input.pl-input");
       expect(input).toBeTruthy();
       expect(document.activeElement).toBe(input);
 
@@ -292,9 +292,9 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
         );
       });
-      expect(container.querySelector("input.pl-input")).toBeNull();
+      expect(document.body.querySelector("input.pl-input")).toBeNull();
 
-      const insertBtn = container.querySelector<HTMLButtonElement>(
+      const insertBtn = document.body.querySelector<HTMLButtonElement>(
         'button[aria-label="Insert findImage code for btn.png"]',
       );
       expect(insertBtn).toBeTruthy();
@@ -351,7 +351,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
 
     // Cross-file error jump button appears in banner and switches to helper.ts
-    const jumpBtn = container.querySelector<HTMLButtonElement>(".pl-editor-error-jump");
+    const jumpBtn = document.body.querySelector<HTMLButtonElement>(".pl-editor-error-jump");
     expect(jumpBtn?.textContent).toContain("helper.ts:2");
     await act(async () => {
       jumpBtn?.click();
@@ -359,14 +359,14 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     expect(onSelectFile).toHaveBeenCalledWith("helper.ts");
 
     // Open draft Params popover and change targetText value before running
-    const paramsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    const paramsBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Params"),
     );
     expect(paramsBtn).toBeTruthy();
     await act(async () => {
       paramsBtn?.click();
     });
-    const paramInput = container.querySelector<HTMLInputElement>(
+    const paramInput = document.body.querySelector<HTMLInputElement>(
       ".pl-editor-params-popover input[type='text']",
     );
     expect(paramInput?.value).toBe("DefaultVal");
@@ -377,13 +377,13 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
 
     // Open unified run split dropdown and trigger full script run
-    const caretBtn = container.querySelector<HTMLButtonElement>(".pl-editor-run-caret");
+    const caretBtn = document.body.querySelector<HTMLButtonElement>(".pl-editor-run-caret");
     expect(caretBtn).toBeTruthy();
     await act(async () => {
       caretBtn?.click();
     });
     const runFullItem = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((b) => b.textContent?.includes("Run full script"));
     expect(runFullItem).toBeTruthy();
     await act(async () => {
@@ -457,7 +457,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
 
     // Click "Add Missing (+1)" button
-    const addMissingBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    const addMissingBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Add Missing (+1)"),
     );
     expect(addMissingBtn).toBeTruthy();
@@ -468,7 +468,7 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
 
     // Env quick-pick chip toggles API_TOKEN into envText
     const apiTokenChip = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button.pl-filter-chip"),
+      document.body.querySelectorAll<HTMLButtonElement>("button.pl-filter-chip"),
     ).find((b) => b.textContent?.includes("API_TOKEN"));
     expect(apiTokenChip).toBeTruthy();
     await act(async () => {
@@ -497,13 +497,13 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
 
     // Customize draft param in session 1
-    const paramsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+    const paramsBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Params"),
     );
     await act(async () => {
       paramsBtn?.click();
     });
-    const input1 = container.querySelector<HTMLInputElement>(
+    const input1 = document.body.querySelector<HTMLInputElement>(
       ".pl-editor-params-popover input[type='text']",
     );
     await act(async () => {
@@ -535,22 +535,24 @@ describe("ScriptEditorModal Batch 1 UI/UX improvements", () => {
     });
 
     // Meta tab should auto-expand the collapsed Grouping & Publishing section to show minPilotVersion error
-    expect(container.textContent).toContain("Bad semver");
-    const invalidInput = container.querySelector<HTMLInputElement>('input[data-invalid="true"]');
+    expect(document.body.textContent).toContain("Bad semver");
+    const invalidInput = document.body.querySelector<HTMLInputElement>(
+      'input[data-invalid="true"]',
+    );
     expect(invalidInput).toBeTruthy();
 
     // Switch back to Code tab and verify Params popover has reset to FreshDefault
-    const codeTab = container.querySelector<HTMLButtonElement>("#editor-tab-code");
+    const codeTab = document.body.querySelector<HTMLButtonElement>("#editor-tab-code");
     await act(async () => {
       codeTab?.click();
     });
-    const paramsBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
+    const paramsBtn2 = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Params"),
     );
     await act(async () => {
       paramsBtn2?.click();
     });
-    const input2 = container.querySelector<HTMLInputElement>(
+    const input2 = document.body.querySelector<HTMLInputElement>(
       ".pl-editor-params-popover input[type='text']",
     );
     expect(input2?.value).toBe("FreshDefault");

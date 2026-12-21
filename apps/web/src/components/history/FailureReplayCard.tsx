@@ -14,6 +14,7 @@ import {
   Layers,
   Pause,
   Play,
+  Share2,
   SkipBack,
   SkipForward,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import type { RunFailureSnapshotPayload } from "../../lib/api/types.js";
 import { translate, useI18n } from "../../lib/i18n/index.js";
+import { canUseWebShare, shareFile } from "../../lib/pwa.js";
 import { type ReplayPlaybackSpeed, ScrcpyClipPlayer } from "../../lib/scrcpy-clip-player.js";
 import { muxReplayClipToMp4 } from "../../lib/scrcpy-mp4-recorder.js";
 import { Badge, Button, EmptyState, ErrorState, SegmentedControl, Skeleton } from "../ui/index.js";
@@ -558,6 +560,35 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
     onNotify?.(t("replay.exportMp4Success"), { tone: "success", detail: a.download });
   };
 
+  const supportsShare = canUseWebShare();
+
+  const handleShare = async () => {
+    if (!snapshot) return;
+    if (viewMode === "clip" && decodedClip) {
+      const mp4Blob = muxReplayClipToMp4(decodedClip);
+      if (mp4Blob) {
+        const file = new File([mp4Blob], `failure-${snapshot.runId}.mp4`, { type: "video/mp4" });
+        const result = await shareFile(file, `Pilotlight · ${snapshot.runId}`);
+        if (result !== "unsupported") return;
+      }
+    }
+    if (!imageObjectUrl) return;
+    try {
+      const res = await fetch(imageObjectUrl);
+      const blob = await res.blob();
+      const ext = snapshot.mime.includes("png") ? "png" : "jpg";
+      const file = new File([blob], `failure-${snapshot.runId}.${ext}`, {
+        type: snapshot.mime || blob.type || "image/png",
+      });
+      const result = await shareFile(file, `Pilotlight · ${snapshot.runId}`);
+      if (result === "unsupported") {
+        handleDownload();
+      }
+    } catch {
+      handleDownload();
+    }
+  };
+
   const scaleUnit = useMemo(() => {
     const w = snapshot?.width || 1080;
     return Math.max(1, w / 360);
@@ -655,6 +686,15 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
           <Button size="sm" disabled={!imageObjectUrl} onClick={handleDownload}>
             <Download size={12} /> {t("replay.downloadOriginal")}
           </Button>
+          {supportsShare && (
+            <Button
+              size="sm"
+              disabled={!imageObjectUrl && !(viewMode === "clip" && decodedClip)}
+              onClick={() => void handleShare()}
+            >
+              <Share2 size={12} /> {t("common.share")}
+            </Button>
+          )}
         </div>
       </div>
 

@@ -89,7 +89,7 @@ describe("DeviceShellDrawer", () => {
 
     // Click preset chip "电池信息"
     const batteryBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".pl-shell-preset-chip"),
+      document.body.querySelectorAll<HTMLButtonElement>(".pl-shell-preset-chip"),
     ).find((b) => b.textContent?.includes("Battery"));
     expect(batteryBtn).toBeDefined();
 
@@ -99,14 +99,14 @@ describe("DeviceShellDrawer", () => {
     });
 
     expect(shellSpy).toHaveBeenCalledWith("android:test-1", "dumpsys battery");
-    expect(container.textContent).toContain("level: 85");
-    expect(container.textContent).toContain("exit 0");
+    expect(document.body.textContent).toContain("level: 85");
+    expect(document.body.textContent).toContain("exit 0");
 
     // 通过输入框和表单提交自定义失败命令
-    const input = container.querySelector<HTMLInputElement>(
+    const input = document.body.querySelector<HTMLInputElement>(
       'input[aria-label="ADB Shell command input"]',
     );
-    const form = container.querySelector<HTMLFormElement>("form.pl-shell-input-row");
+    const form = document.body.querySelector<HTMLFormElement>("form.pl-shell-input-row");
     expect(input).not.toBeNull();
     expect(form).not.toBeNull();
 
@@ -124,8 +124,8 @@ describe("DeviceShellDrawer", () => {
     });
 
     expect(shellSpy).toHaveBeenCalledWith("android:test-1", "badcmd");
-    expect(container.textContent).toContain("exit 127");
-    expect(container.textContent).toContain("inaccessible or not found");
+    expect(document.body.textContent).toContain("exit 127");
+    expect(document.body.textContent).toContain("inaccessible or not found");
 
     // ArrowUp recalls history, ArrowDown walks forward and clears input at the end
     await act(async () => {
@@ -149,14 +149,14 @@ describe("DeviceShellDrawer", () => {
     expect(input?.value).toBe("");
 
     // Clear button empties output log
-    const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("Clear"),
+    const clearBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.includes("Clear"),
     );
     expect(clearBtn).toBeDefined();
     await act(async () => {
       clearBtn?.click();
     });
-    expect(container.textContent).not.toContain("level: 85");
+    expect(document.body.textContent).not.toContain("level: 85");
 
     // Start slow command on device 1, switch to device 2 before it resolves -> stale output ignored
     await act(async () => {
@@ -187,6 +187,6 @@ describe("DeviceShellDrawer", () => {
       });
       await Promise.resolve();
     });
-    expect(container.textContent).not.toContain("STALE_FROM_DEVICE_1");
+    expect(document.body.textContent).not.toContain("STALE_FROM_DEVICE_1");
   });
 });

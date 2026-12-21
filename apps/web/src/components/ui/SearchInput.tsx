@@ -51,6 +51,7 @@ export function SearchInput({
       <input
         ref={inputRef}
         type="search"
+        enterKeyHint="search"
         className={[
           "pl-input",
           "pl-search-input",

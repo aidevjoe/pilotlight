@@ -28,6 +28,7 @@ body,
   font-size: var(--text-base);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   overflow-x: clip;
 }
 
@@ -56,6 +57,14 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+button,
+a,
+[role="button"],
+[role="tab"],
+[role="switch"] {
+  touch-action: manipulation;
 }
 
 .mono {

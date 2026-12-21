@@ -28,6 +28,7 @@ import type {
 } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
+import { shareFile, useWakeLock } from "../../lib/pwa.js";
 import {
   computeMediaContentClientRect,
   type ScrcpyStatusEvent,
@@ -228,6 +229,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
     const showScriptOverlay = useShowScriptOverlay();
     const svgIdPrefix = useId().replace(/:/g, "");
+    useWakeLock(active && !streamDisconnected);
 
     const [screenSize, setScreenSize] = useState({ width: 1080, height: 2400 });
     const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
@@ -770,9 +772,21 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           navigator.clipboard?.write &&
           typeof ClipboardItem !== "undefined"
         ) {
-          const pngBlob = await blobToPngBlob(rawBlob);
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
-          onNotify?.(t("devices.player.captureCopied"), { tone: "success" });
+          try {
+            const pngBlob = await blobToPngBlob(rawBlob);
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+            onNotify?.(t("devices.player.captureCopied"), { tone: "success" });
+            return;
+          } catch {
+            // 部分移动端 PWA 剪贴板写入受限时，降级尝试系统分享或新窗口打开
+          }
+        }
+        const ext = rawBlob.type.includes("png") ? "png" : "jpg";
+        const file = new File([rawBlob], `screenshot-${deviceId}.${ext}`, {
+          type: rawBlob.type || "image/png",
+        });
+        const shared = await shareFile(file, `Pilotlight · ${deviceId}`);
+        if (shared === "shared" || shared === "cancelled") {
           return;
         }
         const objUrl = URL.createObjectURL(rawBlob);

@@ -730,7 +730,7 @@
 /* ---------- Floating Batch Bar (Automation Page) ---------- */
 .pl-batch-bar {
   position: sticky;
-  bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + 12px);
+  bottom: 12px;
   z-index: 25;
   padding: 12px 14px;
   border-radius: var(--radius-md);

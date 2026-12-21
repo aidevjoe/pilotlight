@@ -25,9 +25,16 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
 import { CopyButton } from "./CopyButton.js";
+
+/** 将模态/抽屉挂载到 document.body，避免被移动端内滚容器 (.pl-main-scroll) 的层叠上下文裁切或压在顶栏/底栏下方 */
+function portalToBody(node: ReactNode): ReactNode {
+  if (typeof document === "undefined") return node;
+  return createPortal(node, document.body);
+}
 
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
 export { Input, type InputProps } from "./Input.js";
@@ -798,9 +805,9 @@ export function Modal({
     </dialog>
   );
 
-  if (noBackdrop) return dialogEl;
+  if (noBackdrop) return portalToBody(dialogEl);
 
-  return (
+  return portalToBody(
     <div className={["pl-backdrop", backdropClassName].filter(Boolean).join(" ")}>
       <button
         type="button"
@@ -809,7 +816,7 @@ export function Modal({
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
       {dialogEl}
-    </div>
+    </div>,
   );
 }
 
@@ -942,7 +949,7 @@ export function Popover({
 
   if (!mobileSheetTitle) return panel;
 
-  return (
+  const sheetOverlay = (
     <>
       <button
         type="button"
@@ -953,6 +960,8 @@ export function Popover({
       {panel}
     </>
   );
+
+  return sheetLayerActive ? portalToBody(sheetOverlay) : sheetOverlay;
 }
 
 type PopoverMenuItemBaseProps = {
@@ -1079,7 +1088,7 @@ export function Drawer({
   useSheetSwipeDismiss(dialogRef, onClose, open);
 
   if (!open) return null;
-  return (
+  return portalToBody(
     <div
       className={
         elevated ? "pl-drawer-backdrop pl-drawer-backdrop--elevated" : "pl-drawer-backdrop"
@@ -1121,7 +1130,7 @@ export function Drawer({
         <div className="pl-drawer-body">{children}</div>
         {footer && <footer className="pl-drawer-footer">{footer}</footer>}
       </dialog>
-    </div>
+    </div>,
   );
 }
 
@@ -1459,7 +1468,7 @@ export function CommandPalette({
   };
 
   if (!open) return null;
-  return (
+  return portalToBody(
     <div className="pl-backdrop pl-cmd-backdrop">
       <button
         type="button"
@@ -1580,7 +1589,7 @@ export function CommandPalette({
           </span>
         </footer>
       </dialog>
-    </div>
+    </div>,
   );
 }
 

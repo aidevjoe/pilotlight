@@ -22,6 +22,7 @@ export const coreEnUS = {
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.copyFailed": "Copy failed, please copy manually",
+  "common.share": "Share",
   "common.enable": "Enable",
   "common.disable": "Disable",
   "common.idle": "Idle",

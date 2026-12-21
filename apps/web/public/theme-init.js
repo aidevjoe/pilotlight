@@ -5,7 +5,9 @@
     const dark =
       t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    const tc = document.querySelector('meta[name="theme-color"]');
-    if (tc) tc.setAttribute("content", dark ? "#09080e" : "#f6f5f2");
+    const color = dark ? "#09080e" : "#f6f5f2";
+    for (const tc of document.querySelectorAll('meta[name="theme-color"]')) {
+      tc.setAttribute("content", color);
+    }
   } catch (_e) {}
 })();

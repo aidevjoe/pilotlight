@@ -72,7 +72,7 @@ describe("ApprovalAttachments", () => {
     act(() => {
       imgs[0]?.click();
     });
-    const dialog = el.querySelector("dialog");
+    const dialog = document.querySelector("dialog");
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("1 / 2");
 
@@ -80,13 +80,13 @@ describe("ApprovalAttachments", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
     });
-    expect(el.querySelector("dialog")?.textContent).toContain("2 / 2");
+    expect(document.querySelector("dialog")?.textContent).toContain("2 / 2");
 
     // Close Lightbox on Escape
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
-    expect(el.querySelector("dialog")).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
   });
 
   it("keeps attachments expanded by default when approval is finished, shows redacted placeholder, and can collapse", () => {
@@ -217,7 +217,7 @@ describe("ApprovalAttachments", () => {
         img?.click();
       });
 
-      const dialog = el.querySelector("dialog");
+      const dialog = document.querySelector("dialog");
       expect(dialog).not.toBeNull();
       const downloadBtn = dialog?.querySelector("button.pl-approval-lightbox-action") as
         | HTMLButtonElement

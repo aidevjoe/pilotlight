@@ -24,6 +24,7 @@ export const coreZhCN = {
   "common.copy": "复制",
   "common.copied": "已复制",
   "common.copyFailed": "复制失败，请手动复制",
+  "common.share": "分享",
   "common.enable": "启用",
   "common.disable": "停用",
   "common.idle": "空闲",

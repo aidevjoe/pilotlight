@@ -363,13 +363,56 @@ export function AppShell({ children }: { children: ReactNode }) {
   const moreSheetRef = useRef<HTMLElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const closeMore = () => setMoreOpen(false);
+  const scrollToTop = useCallback(() => {
+    const el = mainScrollRef.current;
+    if (el) {
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        el.scrollTop = 0;
+      }
+    }
+    if (typeof window !== "undefined" && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
   useEffect(() => {
     if (tab || subTab) {
       if (mainScrollRef.current) {
         mainScrollRef.current.scrollTop = 0;
       }
+      if (typeof window !== "undefined" && (window.scrollX !== 0 || window.scrollY !== 0)) {
+        window.scrollTo(0, 0);
+      }
     }
   }, [tab, subTab]);
+
+  // iOS PWA 软键盘收起后可能残留 window 滚动偏移，兜底归零避免固定外壳错位
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    let resetTimer = 0;
+    const onFocusOut = () => {
+      if (!window.matchMedia("(max-width: 1023px)").matches) return;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        const active = document.activeElement;
+        const stillEditing =
+          active instanceof HTMLElement &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "TEXTAREA" ||
+            active.tagName === "SELECT" ||
+            active.isContentEditable);
+        if (!stillEditing && (window.scrollX !== 0 || window.scrollY !== 0)) {
+          window.scrollTo(0, 0);
+        }
+      }, 120);
+    };
+    window.addEventListener("focusout", onFocusOut);
+    return () => {
+      window.clearTimeout(resetTimer);
+      window.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
   const openCommandPalette = useCallback(() => {
     flushSync(() => {
       setMoreOpen(false);
@@ -457,6 +500,20 @@ export function AppShell({ children }: { children: ReactNode }) {
       i.id !== "history",
   );
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
+  const appBadgeCount = pendingApprovalsCount + expiredEnvCount;
+  // 将待审批与过期凭据数同步至 PWA 主屏幕图标角标（iOS 16.4+ / 支持 Badging API 的平台）
+  useEffect(() => {
+    if (typeof navigator === "undefined") return;
+    const nav = navigator as Navigator & {
+      setAppBadge?: (contents?: number) => Promise<void>;
+      clearAppBadge?: () => Promise<void>;
+    };
+    if (appBadgeCount > 0) {
+      void nav.setAppBadge?.(appBadgeCount).catch(() => {});
+    } else {
+      void nav.clearAppBadge?.().catch(() => {});
+    }
+  }, [appBadgeCount]);
   const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
   const overflowExpiredEnvCount = mobileOverflow.some((i) => i.id === "env") ? expiredEnvCount : 0;
   const overflowPendingApprovalsCount = mobileOverflow.some((i) => i.id === "approvals")
@@ -663,7 +720,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="pl-main-wrap">
-        <header className="pl-topbar">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: 仅移动端点击顶栏空白区域作为内滚容器回顶的快捷手势 */}
+        <header
+          className="pl-topbar"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) scrollToTop();
+          }}
+        >
           <div className="pl-row pl-min-w-0">
             <div className="pl-brand-inline pl-mobile-only">
               <img src="/logo.svg" alt="Pilotlight Logo" />
@@ -895,6 +958,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             data-active={!moreOpen && tab === item.id}
             aria-current={!moreOpen && tab === item.id ? "page" : undefined}
             onClick={() => {
+              if (!moreOpen && tab === item.id) {
+                scrollToTop();
+                return;
+              }
               setMoreOpen(false);
               setTab(item.id);
             }}

@@ -438,8 +438,10 @@ function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
   const effective = resolveEffectiveTheme(pref);
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = effective;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    themeMeta?.setAttribute("content", effective === "dark" ? "#09080e" : "#f6f5f2");
+    const color = effective === "dark" ? "#09080e" : "#f6f5f2";
+    for (const themeMeta of document.querySelectorAll('meta[name="theme-color"]')) {
+      themeMeta.setAttribute("content", color);
+    }
   }
   try {
     localStorage.setItem("pilot.theme", pref);

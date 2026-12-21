@@ -9,6 +9,11 @@ import "./styles/app.css";
 
 installChunkReloadHandler();
 
+// iOS WebKit 默认不触发 CSS :active 伪类，挂一个空的 passive touchstart 监听器即可启用原生按压反馈
+if (typeof document !== "undefined") {
+  document.addEventListener("touchstart", () => {}, { passive: true });
+}
+
 if (import.meta.env.PROD && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     void navigator.serviceWorker
@@ -22,6 +27,17 @@ if (import.meta.env.PROD && typeof navigator !== "undefined" && "serviceWorker" 
               window.dispatchEvent(new CustomEvent("pilot:sw-update"));
             }
           });
+        });
+
+        // Standalone PWA 切回前台时节流检查新版本，避免长期驻留后台感知不到更新
+        const SW_UPDATE_THROTTLE_MS = 5 * 60 * 1000;
+        let lastUpdateCheckAt = Date.now();
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") return;
+          const now = Date.now();
+          if (now - lastUpdateCheckAt < SW_UPDATE_THROTTLE_MS) return;
+          lastUpdateCheckAt = now;
+          void registration.update().catch(() => {});
         });
       })
       .catch(() => {

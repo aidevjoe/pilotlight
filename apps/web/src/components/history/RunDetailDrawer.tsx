@@ -30,6 +30,7 @@ import {
   formatRunKind,
   formatRunStatus,
 } from "../../lib/labels.js";
+import { canUseWebShare, isTouchOrStandalone, shareFile } from "../../lib/pwa.js";
 import { useAppStore } from "../../lib/store.js";
 import {
   type ApprovalActionSubmitPayload,
@@ -398,7 +399,7 @@ export function RunDetailDrawer({
     }
   };
 
-  const downloadRunLogs = (format: "text" | "jsonl" = "text") => {
+  const downloadRunLogs = async (format: "text" | "jsonl" = "text") => {
     if (!runId) return;
     const url = api.getRunLogDownloadUrl(runId, {
       format,
@@ -408,9 +409,27 @@ export function RunDetailDrawer({
       grep: grep.trim() || undefined,
       evidence: showDetails,
     });
+    const filename = `run-${runId}.${format === "jsonl" ? "jsonl" : "log"}`;
+    if (isTouchOrStandalone() && canUseWebShare()) {
+      try {
+        const res = await fetch(url, { credentials: "same-origin" });
+        if (res.ok) {
+          const blob = await res.blob();
+          const file = new File([blob], filename, {
+            type: format === "jsonl" ? "application/x-ndjson" : "text/plain;charset=utf-8",
+          });
+          const result = await shareFile(file, filename);
+          if (result === "shared" || result === "cancelled") {
+            return;
+          }
+        }
+      } catch {
+        // 系统分享不可用时降级为浏览器下载
+      }
+    }
     const a = document.createElement("a");
     a.href = url;
-    a.download = `run-${runId}.${format === "jsonl" ? "jsonl" : "log"}`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1031,7 +1050,7 @@ export function RunDetailDrawer({
                     <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
                       <ClipboardCopy size={12} /> {t("history.copyDiagLogs")}
                     </Button>
-                    <Button size="sm" onClick={() => downloadRunLogs("text")}>
+                    <Button size="sm" onClick={() => void downloadRunLogs("text")}>
                       <Download size={12} /> {t("history.downloadLogs")}
                     </Button>
                   </div>

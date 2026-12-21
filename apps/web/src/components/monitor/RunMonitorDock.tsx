@@ -20,6 +20,7 @@ import type {
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
+import { useWakeLock } from "../../lib/pwa.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "../device/DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
@@ -152,6 +153,7 @@ export function RunMonitorDock() {
   } = useAppStore();
 
   const activeRuns = status?.activeRuns ?? [];
+  useWakeLock(monitorOpen && activeRuns.length > 0);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
   const [lastActiveRun, setLastActiveRun] = useState<ActiveRunItem | null>(null);
   const [finishedRun, setFinishedRun] = useState<RunSummaryItem | null>(null);

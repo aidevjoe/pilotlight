@@ -78,7 +78,7 @@ describe("useDialogLayer focus restoration", () => {
       trigger?.click();
     });
 
-    const dialog = container.querySelector<HTMLDialogElement>("dialog");
+    const dialog = document.querySelector<HTMLDialogElement>("dialog");
     expect(dialog).toBeTruthy();
     await vi.waitFor(() => {
       expect(document.activeElement).toBe(dialog);
@@ -88,7 +88,7 @@ describe("useDialogLayer focus restoration", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
-    expect(container.querySelector("dialog")).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -98,7 +98,7 @@ describe("useDialogLayer focus restoration", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const deleteBtn = container.querySelector<HTMLButtonElement>('[data-testid="delete-btn"]');
+    const deleteBtn = document.querySelector<HTMLButtonElement>('[data-testid="delete-btn"]');
     expect(deleteBtn).toBeTruthy();
 
     await act(async () => {
@@ -107,10 +107,10 @@ describe("useDialogLayer focus restoration", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const dialogs = container.querySelectorAll<HTMLDialogElement>("dialog");
+    const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog");
     expect(dialogs.length).toBe(2);
 
-    const confirmBtn = Array.from(container.querySelectorAll("button")).find(
+    const confirmBtn = Array.from(document.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Remove",
     );
     expect(confirmBtn).toBeTruthy();
@@ -119,9 +119,9 @@ describe("useDialogLayer focus restoration", () => {
       confirmBtn?.click();
     });
 
-    const remainingDrawer = container.querySelector<HTMLDialogElement>("dialog.pl-drawer");
+    const remainingDrawer = document.querySelector<HTMLDialogElement>("dialog.pl-drawer");
     expect(remainingDrawer).toBeTruthy();
-    expect(container.querySelector('[data-testid="delete-btn"]')).toBeNull();
+    expect(document.querySelector('[data-testid="delete-btn"]')).toBeNull();
     expect(document.activeElement).toBe(remainingDrawer);
   });
 });

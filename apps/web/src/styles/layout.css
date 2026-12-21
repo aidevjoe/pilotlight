@@ -42,6 +42,9 @@
   background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-subtle);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 @media (max-width: 1023px) {
@@ -109,6 +112,23 @@
   }
 }
 
+/* iOS Standalone PWA (black-translucent + viewport-fit=cover) 下必须同步撑满 html/body/#root 到 100vh，否则根视口停在 100% 高度并硬裁切 .pl-shell 底部 */
+@media (max-width: 1023px) and (display-mode: standalone) {
+  html,
+  body,
+  #root {
+    height: 100vh;
+    overflow: hidden;
+  }
+  .pl-shell,
+  .pl-backdrop,
+  .pl-drawer-backdrop,
+  .pl-popover-backdrop {
+    bottom: auto;
+    height: 100vh;
+  }
+}
+
 @media (max-width: 480px) {
   .pl-topbar .pl-brand-inline > span {
     display: none;
@@ -165,10 +185,14 @@
   grid-auto-columns: minmax(0, 1fr);
   align-items: center;
   min-height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
-  padding: 4px 4px env(safe-area-inset-bottom);
+  padding: 4px 4px max(env(safe-area-inset-bottom), 4px);
   background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--border-subtle);
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .pl-bottom-item {
@@ -186,6 +210,16 @@
   border-radius: var(--radius-sm);
   padding: 4px 2px;
   overflow: hidden;
+  transition:
+    transform 100ms ease,
+    opacity 100ms ease,
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.pl-bottom-item:active {
+  transform: scale(0.94);
+  opacity: 0.78;
 }
 
 .pl-bottom-item[data-active="true"] {
@@ -468,7 +502,7 @@
 }
 
 .pl-bottom-more-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 28;
   border: 0;
@@ -480,7 +514,7 @@
 }
 
 .pl-bottom-more-sheet {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
   bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
