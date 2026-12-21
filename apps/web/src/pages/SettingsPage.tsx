@@ -1,6 +1,7 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { RotateCcw, Save } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Button,
   Card,
@@ -426,25 +427,36 @@ export function SettingsPage({
         )}
       </div>
 
-      {/* 仅在服务端配置分区存在未保存改动时浮现的底部居中操作条 */}
-      {isDirty && meta.configBacked && (
-        <aside className="pl-dirty-bar" aria-label={t("settings.dirtyBarAria")} aria-live="polite">
-          <span className="pl-text-sm pl-font-medium pl-nowrap">{t("common.unsavedChanges")}</span>
-          <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
-            <Button size="sm" variant="ghost" disabled={saving} onClick={discardChanges}>
-              <RotateCcw size={13} /> {t("common.discard")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              loading={saving}
-              onClick={() => void saveAllConfig()}
+      {/* 仅在服务端配置分区存在未保存改动时浮现的底部居中操作条（挂载至 body 避免被移动端内滚容器截断） */}
+      {isDirty &&
+        meta.configBacked &&
+        (() => {
+          const bar = (
+            <aside
+              className="pl-dirty-bar"
+              aria-label={t("settings.dirtyBarAria")}
+              aria-live="polite"
             >
-              {!saving && <Save size={13} />} {saving ? t("common.saving") : t("common.save")}
-            </Button>
-          </div>
-        </aside>
-      )}
+              <span className="pl-text-sm pl-font-medium pl-nowrap">
+                {t("common.unsavedChanges")}
+              </span>
+              <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
+                <Button size="sm" variant="ghost" disabled={saving} onClick={discardChanges}>
+                  <RotateCcw size={13} /> {t("common.discard")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={saving}
+                  onClick={() => void saveAllConfig()}
+                >
+                  {!saving && <Save size={13} />} {saving ? t("common.saving") : t("common.save")}
+                </Button>
+              </div>
+            </aside>
+          );
+          return typeof document !== "undefined" ? createPortal(bar, document.body) : bar;
+        })()}
 
       <ConfirmDialog
         open={Boolean(pendingNav)}

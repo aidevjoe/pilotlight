@@ -1353,6 +1353,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       const prevHtmlOverflow = html.style.overflow;
       const prevBodyOverflow = body.style.overflow;
 
+      html.classList.add("pl-screen-fullscreen");
       html.style.overscrollBehavior = "none";
       body.style.overscrollBehavior = "none";
       html.style.touchAction = "none";
@@ -1386,6 +1387,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       }
 
       return () => {
+        html.classList.remove("pl-screen-fullscreen");
         html.style.overscrollBehavior = prevHtmlOverscroll;
         body.style.overscrollBehavior = prevBodyOverscroll;
         html.style.touchAction = prevHtmlTouchAction;

@@ -1824,7 +1824,7 @@
 @media (max-width: 1023px) {
   .pl-mobile-workbench-bar {
     position: sticky;
-    top: calc(var(--header-height) + env(safe-area-inset-top) + 4px);
+    top: 4px;
     z-index: 18;
     display: flex;
     flex-direction: column;

@@ -123,10 +123,20 @@
   .pl-shell,
   .pl-backdrop,
   .pl-drawer-backdrop,
-  .pl-popover-backdrop {
+  .pl-popover-backdrop,
+  .pl-editor-workspace,
+  .pl-approval-lightbox,
+  .pl-approval-lightbox-backdrop,
+  .pl-screen-console[data-fullscreen="true"] {
     bottom: auto;
     height: 100vh;
   }
+}
+
+/* 投屏全屏态下隐藏外壳顶栏与底栏，避免被内滚容器层叠上下文遮挡，且不触发播放器重新挂载 */
+html.pl-screen-fullscreen .pl-topbar,
+html.pl-screen-fullscreen .pl-bottom-nav {
+  display: none !important;
 }
 
 @media (max-width: 480px) {
