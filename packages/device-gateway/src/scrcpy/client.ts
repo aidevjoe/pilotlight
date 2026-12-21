@@ -135,7 +135,6 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private sequence = 0n;
   private firstFrameSent = false;
   private stopped = false;
-  private cleaned = false;
   private screenWidth = 1080;
   private screenHeight = 2400;
 
@@ -145,20 +144,17 @@ export class ScrcpyClient implements ScrcpyClientContract {
     executor?: AdbExecutor,
   ) {
     this.deviceId = config.deviceId;
-    this.serverPath =
-      config.serverPath ??
-      process.env.SCRCPY_SERVER_PATH?.trim() ??
-      path.join(resolveDefaultAssetsDir(), "scrcpy-server");
+    this.serverPath = config.serverPath ?? path.join(resolveDefaultAssetsDir(), "scrcpy-server");
     this.config = {
       deviceId: config.deviceId,
       transportAddr: config.transportAddr,
       serverPath: this.serverPath,
       adbPath: config.adbPath,
       version: config.version ?? "5.0.1",
-      maxSize: config.maxSize ?? 960,
-      maxFps: config.maxFps ?? 24,
-      videoBitRate: config.videoBitRate ?? 2_000_000,
-      iFrameInterval: config.iFrameInterval ?? 4,
+      maxSize: config.maxSize ?? 1080,
+      maxFps: config.maxFps ?? 60,
+      videoBitRate: config.videoBitRate ?? 4_000_000,
+      iFrameInterval: config.iFrameInterval ?? 2,
       videoCodec: config.videoCodec ?? "h264",
       stayAwake: config.stayAwake ?? true,
       powerOffOnClose: config.powerOffOnClose ?? true,
@@ -178,38 +174,80 @@ export class ScrcpyClient implements ScrcpyClientContract {
     return this.config.transportAddr ? ["-s", this.config.transportAddr, ...args] : args;
   }
 
+  private async probeDeviceState(): Promise<{ online: boolean; stateText: string }> {
+    const res = await this.executor.run(this.adbArgs("get-state"), 3_000).catch(() => null);
+    const out = res?.stdout.trim() ?? "";
+    if (res && res.exitCode === 0 && !out.includes("offline") && !out.includes("unauthorized")) {
+      return { online: true, stateText: out };
+    }
+    return { online: false, stateText: out || res?.combined.trim() || "" };
+  }
+
   private async ensureDeviceConnected(): Promise<void> {
     const addr = this.config.transportAddr?.trim();
     if (!addr) {
       return;
     }
-    const probe = await this.executor.run(this.adbArgs("get-state"), 3_000).catch(() => null);
-    const probeOut = probe?.stdout.trim() ?? "";
-    if (
-      probe &&
-      probe.exitCode === 0 &&
-      !probeOut.includes("offline") &&
-      !probeOut.includes("unauthorized")
-    ) {
+    const probe = await this.probeDeviceState();
+    if (probe.online) {
       return;
     }
 
     const isTcpTarget = /^[^:\s]+:\d+$/.test(addr);
     let connectMsg = "";
     if (isTcpTarget) {
+      const wasStaleOffline = probe.stateText.includes("offline");
+      if (wasStaleOffline) {
+        // 无线 ADB 已有僵尸 offline 记录时，直接 adb connect 会返回 already connected 且不重建连接；先 disconnect 清掉旧传输层
+        await this.executor.run(["disconnect", addr], 3_000).catch(() => null);
+        this.assertNotStopped();
+      }
       const connectRes = await this.executor.run(["connect", addr], 5_000).catch(() => null);
+      this.assertNotStopped();
       connectMsg = connectRes?.combined.trim() ?? "";
-      const recheck = await this.executor.run(this.adbArgs("get-state"), 3_000).catch(() => null);
-      const recheckOut = recheck?.stdout.trim() ?? "";
-      if (
-        recheck &&
-        recheck.exitCode === 0 &&
-        !recheckOut.includes("offline") &&
-        !recheckOut.includes("unauthorized")
-      ) {
+      const connectHardFailed = /failed to connect|unable to connect|cannot connect/i.test(
+        connectMsg,
+      );
+
+      let recheck = await this.probeDeviceState();
+      if (recheck.online) {
         return;
       }
-      const stateText = recheckOut || recheck?.combined.trim() || "";
+      if (recheck.stateText.includes("unauthorized")) {
+        throw new Error(`Device ${addr} is unauthorized for debugging; tap Allow on the phone`);
+      }
+
+      // 无线 TLS 认证握手刚完成时 get-state 可能短暂返回 offline，留短窗口等待并在必要时 disconnect 重试一次
+      if (!connectHardFailed && recheck.stateText.includes("offline")) {
+        for (const waitMs of [150, 300]) {
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+          this.assertNotStopped();
+          recheck = await this.probeDeviceState();
+          if (recheck.online) {
+            return;
+          }
+          if (!recheck.stateText.includes("offline")) {
+            break;
+          }
+        }
+        if (!wasStaleOffline && recheck.stateText.includes("offline")) {
+          await this.executor.run(["disconnect", addr], 3_000).catch(() => null);
+          this.assertNotStopped();
+          const retryRes = await this.executor.run(["connect", addr], 5_000).catch(() => null);
+          this.assertNotStopped();
+          if (retryRes?.combined.trim()) {
+            connectMsg = retryRes.combined.trim();
+          }
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          this.assertNotStopped();
+          recheck = await this.probeDeviceState();
+          if (recheck.online) {
+            return;
+          }
+        }
+      }
+
+      const stateText = recheck.stateText;
       if (stateText.includes("unauthorized")) {
         throw new Error(`Device ${addr} is unauthorized for debugging; tap Allow on the phone`);
       }
@@ -221,7 +259,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
       );
     }
 
-    const stateText = probeOut || probe?.combined.trim() || "";
+    const stateText = probe.stateText;
     if (stateText.includes("unauthorized")) {
       throw new Error(
         `Device ${addr} is unauthorized for debugging; confirm the prompt on the phone`,
@@ -232,22 +270,30 @@ export class ScrcpyClient implements ScrcpyClientContract {
     );
   }
 
+  private assertNotStopped(): void {
+    if (this.stopped) {
+      throw new Error("ScrcpyClient stopped during startup");
+    }
+  }
+
   async start(): Promise<void> {
     if (this.proc) {
       throw new Error("ScrcpyClient is already started");
     }
     this.stopped = false;
-    this.cleaned = false;
     this.firstFrameSent = false;
     this.procExitedCode = undefined;
     this.recentServerLogs = [];
 
     try {
       await this.ensureDeviceConnected();
-      await this.cleanupStaleForwards();
-      const pushed = await this.needsPush();
+      this.assertNotStopped();
+      // 清理陈旧 forward 与探测设备端 jar 互相独立，并行执行以缩短首帧耗时
+      const [, pushed] = await Promise.all([this.cleanupStaleForwards(), this.needsPush()]);
+      this.assertNotStopped();
       if (pushed) {
         await this.pushServerBinary();
+        this.assertNotStopped();
       }
 
       try {
@@ -256,16 +302,21 @@ export class ScrcpyClient implements ScrcpyClientContract {
         // 若本次探测未推送但启动即以 134 (SIGABRT) 退出，常见于探测与启动之间设备端 jar 被清理（如上一会话 cleanup=true unlinkSelf）
         if (!pushed && !this.stopped && this.procExitedCode === 134) {
           await this.cleanupRuntimeResources();
+          this.assertNotStopped();
           this.procExitedCode = undefined;
           this.recentServerLogs = [];
           await this.pushServerBinary();
+          this.assertNotStopped();
           await this.launchAndConnect();
         } else {
           throw error;
         }
       }
+      this.assertNotStopped();
     } catch (error) {
-      await this.stop();
+      // 无论并发 stop() 是否已执行，此处都必须幂等回收已创建的端口与进程，杜绝孤儿泄漏
+      this.stopped = true;
+      await this.cleanupRuntimeResources();
       throw error;
     }
   }
@@ -285,15 +336,16 @@ export class ScrcpyClient implements ScrcpyClientContract {
     const scidHex = scidNum.toString(16).padStart(8, "0");
     const socketName = `${SOCKET_PREFIX}${scidHex}`;
     const port = await allocateFreePort();
+    this.assertNotStopped();
     this.forwardPort = port;
 
-    const fwdRes = await this.executor.run(
+    // forward 只是本机端口映射，与设备端 server 冷启动（JVM 数百毫秒）并行发起；acceptVideo 带重试，无需等 forward 先完成
+    const fwdPromise = this.executor.run(
       this.adbArgs("forward", `tcp:${port}`, `localabstract:${socketName}`),
       10_000,
     );
-    if (fwdRes.exitCode !== 0) {
-      throw new Error(`Failed to create scrcpy forward: ${fwdRes.combined}`);
-    }
+    // 避免 spawn 后 forward 失败时产生未处理拒绝
+    fwdPromise.catch(() => {});
 
     const params = [
       `scid=${scidHex}`,
@@ -308,7 +360,8 @@ export class ScrcpyClient implements ScrcpyClientContract {
       `video_bit_rate=${this.config.videoBitRate}`,
       `max_size=${this.config.maxSize}`,
       `max_fps=${this.config.maxFps}`,
-      `video_codec_options=i-frame-interval=${this.config.iFrameInterval}`,
+      // latency=0 / max-bframes=0：要求编码器低延迟出帧且不使用 B 帧（不支持的编码器会忽略未知键），降低编码端排队延迟
+      `video_codec_options=i-frame-interval=${this.config.iFrameInterval},latency:int=0,max-bframes:int=0`,
       `stay_awake=${this.config.stayAwake}`,
       `power_off_on_close=${this.config.powerOffOnClose}`,
       `cleanup=${this.config.cleanup}`,
@@ -328,9 +381,17 @@ export class ScrcpyClient implements ScrcpyClientContract {
     );
     this.drainServerOutput(this.proc);
 
+    const fwdRes = await fwdPromise;
+    if (fwdRes.exitCode !== 0) {
+      throw new Error(`Failed to create scrcpy forward: ${fwdRes.combined}`);
+    }
+    this.assertNotStopped();
+
     const { sock: videoSock, initialData } = await this.acceptVideo(port);
     this.videoSock = videoSock;
+    this.assertNotStopped();
     this.controlSock = await this.connectTunnel(port);
+    this.assertNotStopped();
     const videoHandoffErr = this.handoffErrorGuards.get(videoSock)?.error;
     if (videoHandoffErr) {
       throw videoHandoffErr;
@@ -371,23 +432,22 @@ export class ScrcpyClient implements ScrcpyClientContract {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    if (this.cleaned) {
-      return;
-    }
-    this.cleaned = true;
     await this.cleanupRuntimeResources();
   }
 
   private async cleanupRuntimeResources(): Promise<void> {
-    this.videoSock?.destroy();
+    const videoSock = this.videoSock;
     this.videoSock = undefined;
-    this.controlSock?.destroy();
-    this.controlSock = undefined;
+    videoSock?.destroy();
 
-    if (this.proc) {
+    const controlSock = this.controlSock;
+    this.controlSock = undefined;
+    controlSock?.destroy();
+
+    const proc = this.proc;
+    this.proc = undefined;
+    if (proc) {
       // 先等待设备端 scrcpy-server 检测到 socket 断开并完成 cleanup（含 power_off_on_close=true 锁屏息屏），超时再强杀
-      const proc = this.proc;
-      this.proc = undefined;
       let timer: NodeJS.Timeout | undefined;
       const exitedInTime = await Promise.race([
         proc.exited.then(() => true).catch(() => true),
@@ -402,11 +462,13 @@ export class ScrcpyClient implements ScrcpyClientContract {
         await proc.kill().catch(() => {});
       }
     }
-    if (this.forwardPort !== undefined) {
+
+    const forwardPort = this.forwardPort;
+    this.forwardPort = undefined;
+    if (forwardPort !== undefined) {
       await this.executor
-        .run(this.adbArgs("forward", "--remove", `tcp:${this.forwardPort}`), 5_000)
+        .run(this.adbArgs("forward", "--remove", `tcp:${forwardPort}`), 5_000)
         .catch(() => {});
-      this.forwardPort = undefined;
     }
   }
 
@@ -501,6 +563,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private async acceptVideo(port: number): Promise<{ sock: net.Socket; initialData: Buffer }> {
     const deadline = Date.now() + this.config.connectTimeoutMs;
     let lastError: Error | undefined;
+    let retryDelayMs = 20;
 
     while (Date.now() < deadline && !this.stopped) {
       if (this.procExitedCode !== undefined) {
@@ -577,9 +640,14 @@ export class ScrcpyClient implements ScrcpyClientContract {
         return accepted;
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (this.stopped) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        retryDelayMs = Math.min(100, retryDelayMs * 2);
       }
     }
+    this.assertNotStopped();
     const logs = this.recentServerLogs.join(" | ");
     throw new Error(
       `Timed out connecting to scrcpy video port ${port}: ${lastError?.message ?? "unknown"}${logs ? ` (${logs})` : ""}`,
@@ -589,7 +657,14 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private async connectTunnel(port: number): Promise<net.Socket> {
     const deadline = Date.now() + this.config.connectTimeoutMs;
     let lastError: Error | undefined;
+    let retryDelayMs = 20;
     while (Date.now() < deadline && !this.stopped) {
+      if (this.procExitedCode !== undefined) {
+        const logs = this.recentServerLogs.join(" | ");
+        throw new Error(
+          `scrcpy-server exited before control channel connected (${this.procExitedCode})${logs ? `: ${logs}` : ""}`,
+        );
+      }
       try {
         return await new Promise<net.Socket>((resolve, reject) => {
           const s = net.createConnection({ host: "127.0.0.1", port });
@@ -628,11 +703,17 @@ export class ScrcpyClient implements ScrcpyClientContract {
         });
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (this.stopped) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        retryDelayMs = Math.min(100, retryDelayMs * 2);
       }
     }
+    this.assertNotStopped();
+    const logs = this.recentServerLogs.join(" | ");
     throw new Error(
-      `Timed out connecting to scrcpy control port ${port}: ${lastError?.message ?? "unknown"}`,
+      `Timed out connecting to scrcpy control port ${port}: ${lastError?.message ?? "unknown"}${logs ? ` (${logs})` : ""}`,
     );
   }
 
@@ -686,12 +767,17 @@ export class ScrcpyClient implements ScrcpyClientContract {
 
     const msgReader = new ScrcpyDeviceMessageReader();
     controlSock.on("data", (chunk: Buffer) => {
+      if (this.stopped) {
+        return;
+      }
       try {
         for (const msg of msgReader.feed(chunk)) {
           this.callbacks.onDeviceMessage?.(msg);
         }
       } catch (error) {
         this.callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
+        // 控制通道协议失步时主动停流触发上层重连，避免后续数据包持续死循环报错
+        void this.stop();
       }
     });
 
@@ -742,7 +828,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
           };
           const onClose = () => {
             cleanup();
-            resolve();
+            reject(new Error("scrcpy control socket closed while draining"));
           };
           sock.once("drain", onDrain);
           sock.once("error", onError);
@@ -884,6 +970,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
         }),
       );
       for (let step = 1; step <= steps; step++) {
+        if (this.stopped || sock.destroyed) {
+          return;
+        }
         const y = yStart + Math.trunc(((yEnd - yStart) * step) / steps);
         await writeMsg(
           injectTouchMessage({
@@ -896,6 +985,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
           }),
         );
         await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      if (this.stopped || sock.destroyed) {
+        return;
       }
       await writeMsg(
         injectTouchMessage({

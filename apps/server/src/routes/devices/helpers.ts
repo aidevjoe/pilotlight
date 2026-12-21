@@ -1,5 +1,12 @@
 import net from "node:net";
-import { type DevicePlatform, type OcrBackend, ValidationError } from "@pilot/contracts";
+import {
+  type DevicePlatform,
+  type DeviceScrcpyHealthSnapshot,
+  extractDeviceScrcpyOverride,
+  type OcrBackend,
+  resolveDeviceScrcpyParams,
+  ValidationError,
+} from "@pilot/contracts";
 import {
   AdbCliRunner,
   AndroidPlatformAdapter,
@@ -237,6 +244,8 @@ export function resolveDeviceOcrBackend(
   });
 }
 
+export type { DeviceScrcpyHealthSnapshot };
+
 export interface DeviceHealthProbeResult {
   deviceId: string;
   platform: DevicePlatform;
@@ -249,6 +258,7 @@ export interface DeviceHealthProbeResult {
   ocrError?: string;
   lease: ReturnType<ControlPlaneContext["leaseRepo"]["getOwner"]> | null;
   scrcpyRunning: boolean;
+  scrcpy?: DeviceScrcpyHealthSnapshot;
 }
 
 /**
@@ -333,6 +343,12 @@ export async function probeDeviceHealth(
     dm.reportDeviceConnectionError(deviceId, `ADB device offline (${activeRec.transportAddr})`);
   }
 
+  const baseScrcpy = ctx.configRepo.getConfig().scrcpy;
+  const scrcpyOverride = extractDeviceScrcpyOverride(activeRec.metadata);
+  const resolvedScrcpy = resolveDeviceScrcpyParams(baseScrcpy, scrcpyOverride);
+  const policySnap = dm.getPolicySnapshot(deviceId);
+  const channelDiag = dm.scrcpyHub.getChannelDiagnostics(deviceId);
+
   return {
     deviceId,
     platform: "android",
@@ -344,7 +360,26 @@ export async function probeDeviceHealth(
     ocrLatencyMs: ocrProbe.latencyMs,
     ocrError: ocrProbe.error,
     lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
-    scrcpyRunning: dm.scrcpyHub.isStreamRunning(deviceId),
+    scrcpyRunning: channelDiag.running,
+    scrcpy: {
+      running: channelDiag.running,
+      params: {
+        source: scrcpyOverride ? "override" : "global",
+        maxSize: resolvedScrcpy.maxSize,
+        maxFps: resolvedScrcpy.maxFps,
+        videoBitRate: resolvedScrcpy.videoBitRate,
+        iFrameInterval: resolvedScrcpy.iFrameInterval,
+        videoCodec: resolvedScrcpy.videoCodec,
+      },
+      policy: {
+        mode: policySnap.mode,
+        wantConnect: policySnap.wantConnect,
+        reason: policySnap.reason,
+        holds: policySnap.holds,
+        releaseAt: policySnap.releaseAt,
+      },
+      channel: channelDiag,
+    },
   };
 }
 

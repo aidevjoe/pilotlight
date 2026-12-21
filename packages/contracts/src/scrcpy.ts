@@ -11,10 +11,10 @@ export interface ScrcpyQualityParams {
 }
 
 export const SCRCPY_QUALITY_PRESETS: Record<ScrcpyQualityPresetKey, ScrcpyQualityParams> = {
-  smooth: { maxSize: 720, maxFps: 15, videoBitRate: 1_000_000, iFrameInterval: 4 },
-  balanced: { maxSize: 960, maxFps: 24, videoBitRate: 2_000_000, iFrameInterval: 4 },
-  sharp: { maxSize: 1280, maxFps: 30, videoBitRate: 4_000_000, iFrameInterval: 2 },
-  ultra: { maxSize: 1080, maxFps: 60, videoBitRate: 4_000_000, iFrameInterval: 2 },
+  smooth: { maxSize: 720, maxFps: 20, videoBitRate: 1_200_000, iFrameInterval: 2 },
+  balanced: { maxSize: 1080, maxFps: 60, videoBitRate: 4_000_000, iFrameInterval: 2 },
+  sharp: { maxSize: 1280, maxFps: 30, videoBitRate: 4_500_000, iFrameInterval: 2 },
+  ultra: { maxSize: 1280, maxFps: 60, videoBitRate: 6_000_000, iFrameInterval: 2 },
   tablet: { maxSize: 1600, maxFps: 30, videoBitRate: 6_000_000, iFrameInterval: 2 },
   uhd: { maxSize: 1920, maxFps: 60, videoBitRate: 8_000_000, iFrameInterval: 2 },
 };
@@ -67,25 +67,25 @@ export function extractDeviceScrcpyOverride(
   if (obj.preset === "custom" || isScrcpyQualityPresetKey(obj.preset)) {
     out.preset = obj.preset;
   }
-  if (typeof obj.maxSize === "number" && Number.isFinite(obj.maxSize) && obj.maxSize >= 320) {
-    out.maxSize = Math.min(4096, Math.round(obj.maxSize));
+  if (typeof obj.maxSize === "number" && Number.isFinite(obj.maxSize) && obj.maxSize > 0) {
+    out.maxSize = Math.max(320, Math.min(4096, Math.round(obj.maxSize)));
   }
-  if (typeof obj.maxFps === "number" && Number.isFinite(obj.maxFps) && obj.maxFps >= 1) {
-    out.maxFps = Math.min(120, Math.round(obj.maxFps));
+  if (typeof obj.maxFps === "number" && Number.isFinite(obj.maxFps) && obj.maxFps > 0) {
+    out.maxFps = Math.max(1, Math.min(120, Math.round(obj.maxFps)));
   }
   if (
     typeof obj.videoBitRate === "number" &&
     Number.isFinite(obj.videoBitRate) &&
-    obj.videoBitRate >= 100_000
+    obj.videoBitRate > 0
   ) {
-    out.videoBitRate = Math.min(50_000_000, Math.round(obj.videoBitRate));
+    out.videoBitRate = Math.max(100_000, Math.min(50_000_000, Math.round(obj.videoBitRate)));
   }
   if (
     typeof obj.iFrameInterval === "number" &&
     Number.isFinite(obj.iFrameInterval) &&
-    obj.iFrameInterval >= 1
+    obj.iFrameInterval > 0
   ) {
-    out.iFrameInterval = Math.min(60, Math.round(obj.iFrameInterval));
+    out.iFrameInterval = Math.max(1, Math.min(60, Math.round(obj.iFrameInterval)));
   }
   if (obj.videoCodec === "auto" || obj.videoCodec === "h264" || obj.videoCodec === "h265") {
     out.videoCodec = obj.videoCodec;
@@ -207,4 +207,52 @@ export interface DeviceActionEvent {
   durationMs?: number;
   /** 可选动作标签（如返回、输入文本、启动应用等）。 */
   label?: string;
+}
+
+export interface ScrcpyScreenSummary {
+  screenOn: boolean | null;
+  awake: boolean | null;
+  locked: boolean | null;
+  known: boolean;
+  guardEnabled: boolean;
+  manualOnUntil: number;
+  note: string;
+  recoveries: number;
+}
+
+export interface ScrcpyChannelDiagnostics {
+  running: boolean;
+  viewerCount: number;
+  activeCodec: "h264" | "h265";
+  hevcFallbackToH264: boolean;
+  width: number;
+  height: number;
+  gopFrames: number;
+  gopBytes: number;
+  backpressureDrops: number;
+  evictedSlowClients: number;
+  wsBufferedBytes: number;
+  reconnectAttempts: number;
+  lastFrameAt: number;
+  screenSummary: ScrcpyScreenSummary;
+}
+
+export interface DeviceScrcpyHealthSnapshot {
+  running: boolean;
+  params: {
+    source: "global" | "override";
+    maxSize: number;
+    maxFps: number;
+    videoBitRate: number;
+    iFrameInterval: number;
+    videoCodec: ScrcpyVideoCodecPreference;
+  };
+  policy: {
+    mode: ScrcpyMode;
+    wantConnect: boolean;
+    reason: string;
+    holds: Array<{ key: string; reason: string; expiresAt?: number }>;
+    releaseAt: number;
+  };
+  channel: ScrcpyChannelDiagnostics;
 }

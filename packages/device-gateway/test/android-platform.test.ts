@@ -983,4 +983,49 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       rawOk: true,
     });
   });
+
+  it("resets stale wireless offline transport via adb disconnect before reconnecting", async () => {
+    const calls: string[] = [];
+    let disconnected = false;
+    const adapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 50,
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        calls.push(joined);
+        if (joined === "disconnect 192.168.1.100:33879") {
+          disconnected = true;
+          return { exitCode: 0, stdout: "disconnected", stderr: "", combined: "disconnected" };
+        }
+        if (joined === "connect 192.168.1.100:33879") {
+          return {
+            exitCode: 0,
+            stdout: disconnected
+              ? "connected to 192.168.1.100:33879"
+              : "already connected to 192.168.1.100:33879",
+            stderr: "",
+            combined: disconnected
+              ? "connected to 192.168.1.100:33879"
+              : "already connected to 192.168.1.100:33879",
+          };
+        }
+        if (joined === "-s 192.168.1.100:33879 get-state") {
+          if (!disconnected) {
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr: "error: device offline",
+              combined: "error: device offline",
+            };
+          }
+          return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const result = await adapter.ensureConnected("192.168.1.100:33879");
+    expect(result).toEqual({ transportAddr: "192.168.1.100:33879", state: "online" });
+    expect(calls).toContain("disconnect 192.168.1.100:33879");
+    expect(calls.filter((c) => c === "connect 192.168.1.100:33879")).toHaveLength(2);
+  });
 });

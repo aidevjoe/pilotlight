@@ -576,7 +576,7 @@ describe("@pilot/storage config validation", () => {
       allowProxyFakeIp: false,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
-    expect(cfg.scrcpy.maxSize).toBe(960);
+    expect(cfg.scrcpy.maxSize).toBe(1080);
 
     // 校验 httpProxy 非法格式会被拒绝，合法格式与 allowProxyFakeIp 布尔值可正常保存
     expect(() => repo.saveConfig({ scriptGateway: { httpProxy: "127.0.0.1:7890" } })).toThrow(

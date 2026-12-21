@@ -47,9 +47,15 @@ export class ScrcpyPolicyController {
 
   private manualHoldUntil = 0;
   private releaseAt = 0;
-  private connected = false;
+  // 显式区分 disconnected / connecting / connected，并用 connectEpoch 防止旧异步建连失败误覆盖新连接状态
+  private connState: "disconnected" | "connecting" | "connected" = "disconnected";
+  private connectEpoch = 0;
   private timer?: NodeJS.Timeout;
   private snapshot: ScrcpyPolicySnapshot;
+
+  private get isActiveOrConnecting(): boolean {
+    return this.connState !== "disconnected";
+  }
 
   constructor(providers: ScrcpyPolicyProviders) {
     this.deviceId = providers.deviceId;
@@ -101,12 +107,14 @@ export class ScrcpyPolicyController {
 
   /** 底层流由外部路径（如 WS 直连或文本输入）建立时同步 connected 状态，确保空闲释放策略接管。 */
   notifyConnected(): void {
-    this.connected = true;
+    this.connState = "connected";
+    this.releaseAt = 0;
   }
 
   /** 底层流意外崩溃时同步重置 connected 状态，避免策略层误判仍在线而不再触发重连。 */
   notifyDisconnected(): void {
-    this.connected = false;
+    this.connectEpoch += 1;
+    this.connState = "disconnected";
     this.releaseAt = 0;
   }
 
@@ -171,7 +179,7 @@ export class ScrcpyPolicyController {
 
     // 空闲延时释放：防止任务间隙短暂空窗频繁断开重连
     const releaseDelayMs = Math.max(0, this.config.idleReleaseDelaySeconds * 1000);
-    if (this.connected) {
+    if (this.isActiveOrConnecting) {
       if (this.releaseAt === 0) {
         this.releaseAt = nowMs + releaseDelayMs;
       }
@@ -203,19 +211,33 @@ export class ScrcpyPolicyController {
     nextTask: PolicyTaskTime | undefined,
     nowMs: number,
   ): ScrcpyPolicySnapshot {
+    const prevHoldKeys = this.snapshot.holds.map((h) => h.key).join(",");
+    const nextHoldKeys = holds.map((h) => h.key).join(",");
     const prevChanged =
+      this.snapshot.mode !== this.config.mode ||
       this.snapshot.wantConnect !== wantConnect ||
       this.snapshot.reason !== reason ||
-      this.snapshot.holds.length !== holds.length;
+      prevHoldKeys !== nextHoldKeys;
 
-    if (wantConnect && !this.connected) {
-      this.connected = true;
-      void Promise.resolve(this.onConnect?.()).catch(() => {
-        // 建连失败时回退 connected 状态，避免策略层误判仍在线而不再触发下次重连
-        this.connected = false;
-      });
-    } else if (!wantConnect && this.connected) {
-      this.connected = false;
+    if (wantConnect && this.connState === "disconnected") {
+      const epoch = ++this.connectEpoch;
+      this.connState = "connecting";
+      void Promise.resolve(this.onConnect?.())
+        .then(() => {
+          if (this.connectEpoch === epoch && this.connState === "connecting") {
+            this.connState = "connected";
+          }
+        })
+        .catch(() => {
+          // 仅当该建连仍属当前代数时才回退状态，防止旧失败覆盖新一轮已成功的连接
+          if (this.connectEpoch === epoch) {
+            this.connState = "disconnected";
+            this.releaseAt = 0;
+          }
+        });
+    } else if (!wantConnect && this.isActiveOrConnecting) {
+      this.connectEpoch += 1;
+      this.connState = "disconnected";
       void Promise.resolve(this.onDisconnect?.()).catch(() => {});
     }
 
@@ -254,8 +276,9 @@ export class ScrcpyPolicyController {
     }
     this.manualHoldUntil = 0;
     this.releaseAt = 0;
-    if (this.connected) {
-      this.connected = false;
+    this.connectEpoch += 1;
+    if (this.isActiveOrConnecting) {
+      this.connState = "disconnected";
       void Promise.resolve(this.onDisconnect?.()).catch(() => {});
     }
   }

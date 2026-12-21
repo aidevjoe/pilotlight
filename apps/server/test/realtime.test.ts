@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
+import type { VideoPacket } from "@pilot/contracts";
 import type { ScrcpyClientCallbacks } from "@pilot/device-gateway";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
@@ -826,5 +827,565 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     // Stopping channel restores the original 15s timeout
     await channel.stop();
     expect(timeoutCalls).toEqual([1_800_000, 15_000]);
+  });
+
+  it("ignores stale ScrcpyPolicyController onConnect rejection after a newer connection succeeds", async () => {
+    let rejectFirstConnect: ((err: Error) => void) | undefined;
+    let connectCalls = 0;
+    let viewerCount = 1;
+    let now = 10_000;
+
+    const policy = new ScrcpyPolicyController({
+      deviceId: "dev-epoch",
+      nowFn: () => now,
+      getViewerCount: () => viewerCount,
+      config: {
+        mode: "on_demand",
+        preconnectLeadSeconds: 180,
+        releaseIdleSeconds: 600,
+        policyIntervalSeconds: 2,
+        idleReleaseDelaySeconds: 10,
+        manualHoldTtlSeconds: 60,
+        deviceLeaseCountsAsHold: true,
+        maxSize: 960,
+        maxFps: 24,
+        videoBitRate: 2_000_000,
+        iFrameInterval: 4,
+        clipboardSync: true,
+        turnScreenOffOnConnect: true,
+        powerOffOnClose: true,
+        autoUnlock: true,
+        screenGuard: true,
+        screenGuardInterval: 5,
+        screenGuardHold: 30,
+      },
+      onConnect: () => {
+        connectCalls += 1;
+        if (connectCalls === 1) {
+          return new Promise<void>((_resolve, reject) => {
+            rejectFirstConnect = reject;
+          });
+        }
+        return Promise.resolve();
+      },
+    });
+
+    policy.evaluate(now);
+    expect(connectCalls).toBe(1);
+
+    // Simulate external disconnect + immediate reconnect via notifyConnected (new epoch)
+    policy.notifyDisconnected();
+    policy.notifyConnected();
+
+    // First onConnect finally rejects -> must NOT clear the active connected state
+    rejectFirstConnect?.(new Error("stale connect failed"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Dropping viewer now should enter idle release countdown instead of thinking already disconnected
+    viewerCount = 0;
+    now += 1_000;
+    const snap = policy.evaluate(now);
+    expect(snap.wantConnect).toBe(true);
+    expect(snap.releaseAt).toBe(now + 10_000);
+  });
+
+  it("closes WebSocket with policy_off and code 4003 when scrcpy mode is off or switched off live", async () => {
+    let startCalls = 0;
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+      scrcpyClientFactory: (deviceId) => {
+        let running = false;
+        return {
+          deviceId,
+          get running() {
+            return running;
+          },
+          start: async () => {
+            startCalls += 1;
+            running = true;
+          },
+          stop: async () => {
+            running = false;
+          },
+          injectTouch: async () => {},
+          injectScroll: async () => {},
+          injectKeycode: async () => {},
+          pressBack: async () => {},
+          pressHome: async () => {},
+          pressWakeup: async () => {},
+          setDisplayPower: async () => {},
+          resetVideo: async () => {},
+          setClipboard: async () => 1n,
+          getClipboard: async () => {},
+        };
+      },
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scrcpy: { mode: "off" } }),
+    });
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev-off-mode",
+        name: "Off Mode Phone",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    // 1. Connecting while mode === "off" sends policy_off and closes with code 4003 without starting scrcpy
+    const ws1 = new WebSocket(
+      `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-off-mode`,
+    );
+    const ws1Msgs: Array<Record<string, unknown>> = [];
+    const closeCode1 = await new Promise<number>((resolve, reject) => {
+      ws1.on("message", (data) => {
+        ws1Msgs.push(JSON.parse(String(data)) as Record<string, unknown>);
+      });
+      ws1.once("close", (code) => resolve(code));
+      ws1.once("error", reject);
+    });
+    expect(closeCode1).toBe(4003);
+    expect(ws1Msgs.some((m) => m.type === "stream_error" && m.code === "policy_off")).toBe(true);
+    expect(startCalls).toBe(0);
+
+    // 2. Switching mode from on_demand -> off while a subscriber is connected closes it with code 4003
+    await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scrcpy: { mode: "on_demand" } }),
+    });
+    const ws2 = new WebSocket(
+      `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-off-mode`,
+    );
+    await new Promise<void>((resolve, reject) => {
+      ws2.once("open", () => resolve());
+      ws2.once("error", reject);
+    });
+    const ws2Msgs: Array<Record<string, unknown>> = [];
+    ws2.on("message", (data) => {
+      try {
+        ws2Msgs.push(JSON.parse(String(data)) as Record<string, unknown>);
+      } catch {
+        // ignore binary
+      }
+    });
+    const closePromise2 = new Promise<number>((resolve) => {
+      ws2.once("close", (code) => resolve(code));
+    });
+    await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scrcpy: { mode: "off" } }),
+    });
+    expect(await closePromise2).toBe(4003);
+    expect(ws2Msgs.some((m) => m.type === "stream_error" && m.code === "policy_off")).toBe(true);
+  });
+
+  it("serializes concurrent restarts, protects in-flight startup from idle eviction, and skips long GOP bursts", async () => {
+    let startCalls = 0;
+    let resetCalls = 0;
+    let clipboardCalls = 0;
+    let onVideoCb: ((pkt: VideoPacket) => void) | undefined;
+    let releaseFirstStart: (() => void) | undefined;
+
+    const channel = new DeviceStreamChannel(
+      "dev-race-gop",
+      (deviceId, callbacks) => {
+        onVideoCb = callbacks.onVideo;
+        let running = false;
+        return {
+          deviceId,
+          get running() {
+            return running;
+          },
+          start: async () => {
+            startCalls += 1;
+            if (startCalls === 1) {
+              await new Promise<void>((resolve) => {
+                releaseFirstStart = resolve;
+              });
+            }
+            running = true;
+          },
+          stop: async () => {
+            running = false;
+          },
+          injectTouch: async () => {},
+          injectScroll: async () => {},
+          injectKeycode: async () => {},
+          pressBack: async () => {},
+          pressHome: async () => {},
+          pressWakeup: async () => {},
+          setDisplayPower: async () => {},
+          resetVideo: async () => {
+            resetCalls += 1;
+          },
+          setClipboard: async () => {
+            clipboardCalls += 1;
+            return BigInt(clipboardCalls);
+          },
+          getClipboard: async () => {},
+        };
+      },
+      undefined,
+      undefined,
+      {
+        getScrcpyConfig: () => ({
+          mode: "on_demand",
+          preconnectLeadSeconds: 180,
+          releaseIdleSeconds: 600,
+          policyIntervalSeconds: 2,
+          idleReleaseDelaySeconds: 60,
+          manualHoldTtlSeconds: 60,
+          deviceLeaseCountsAsHold: true,
+          maxSize: 960,
+          maxFps: 24,
+          videoBitRate: 2_000_000,
+          iFrameInterval: 2,
+          videoCodec: "h264",
+          clipboardSync: false,
+          turnScreenOffOnConnect: false,
+          powerOffOnClose: false,
+          autoUnlock: false,
+          screenGuard: false,
+          screenGuardInterval: 5,
+          screenGuardHold: 30,
+        }),
+      },
+    );
+
+    // 1. In-flight startup must NOT be considered idle
+    const firstStart = channel.ensureStarted();
+    expect(channel.isIdle).toBe(false);
+    releaseFirstStart?.();
+    await firstStart;
+    expect(channel.isRunning).toBe(true);
+
+    // 2. Concurrent restarts serialize cleanly
+    await Promise.all([channel.restart(), channel.restart()]);
+    expect(startCalls).toBe(3);
+
+    // 3. Long GOP (> 15 frames) does NOT burst-replay all frames to a new subscriber; requests fresh IDR instead
+    onVideoCb?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x67]),
+      pts: 0n,
+      config: true,
+      keyFrame: false,
+      session: false,
+      width: 960,
+      height: 2133,
+    });
+    onVideoCb?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x65]),
+      pts: 1n,
+      config: false,
+      keyFrame: true,
+      session: false,
+      width: 960,
+      height: 2133,
+    });
+    for (let i = 0; i < 20; i++) {
+      onVideoCb?.({
+        payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x41, i]),
+        pts: BigInt(i + 2),
+        config: false,
+        keyFrame: false,
+        session: false,
+        width: 960,
+        height: 2133,
+      });
+    }
+
+    const sentBinaries: Uint8Array[] = [];
+    const sentTexts: Array<Record<string, unknown>> = [];
+    const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const fakeWs = {
+      readyState: 1,
+      bufferedAmount: 0,
+      on: (evt: string, fn: (...args: unknown[]) => void) => {
+        const list = listeners.get(evt) ?? [];
+        list.push(fn);
+        listeners.set(evt, list);
+      },
+      send: (data: unknown, opts?: { binary?: boolean }) => {
+        if (opts?.binary || data instanceof Uint8Array) {
+          sentBinaries.push(data as Uint8Array);
+        } else if (typeof data === "string") {
+          sentTexts.push(JSON.parse(data) as Record<string, unknown>);
+        }
+      },
+      ping: () => {},
+      terminate: () => {},
+      close: () => {},
+    } as unknown as WebSocket;
+
+    channel.addSubscriber(fakeWs, { supportsHevc: false });
+    // Only the cached config frame is sent (not the 21-frame GOP burst), and resetVideo() is requested
+    expect(sentBinaries).toHaveLength(1);
+    expect(resetCalls).toBe(1);
+
+    // 4. Even with clipboardSync=false, IME paste is allowed while regular clipboard sync returns notice
+    const messageHandlers = listeners.get("message") ?? [];
+    for (const h of messageHandlers) {
+      h(JSON.stringify({ type: "clipboard:set", text: "blocked", paste: true }), false);
+      h(
+        JSON.stringify({ type: "clipboard:set", text: "ime-text", paste: true, source: "ime" }),
+        false,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(clipboardCalls).toBe(1);
+    expect(
+      sentTexts.some((m) => m.type === "control_notice" && m.code === "clipboard_sync_disabled"),
+    ).toBe(true);
+    expect(sentTexts.some((m) => m.type === "clipboard_sent" && m.source === "ime")).toBe(true);
+
+    await channel.stop();
+  });
+
+  it("reports scrcpy channel diagnostics and includes scrcpy snapshot in /api/devices/:id/health", async () => {
+    let onVideoCb: ((pkt: VideoPacket) => void) | undefined;
+    const channel = new DeviceStreamChannel(
+      "dev-diag-1",
+      (deviceId, callbacks) => {
+        onVideoCb = callbacks.onVideo;
+        let running = false;
+        return {
+          deviceId,
+          get running() {
+            return running;
+          },
+          start: async () => {
+            running = true;
+          },
+          stop: async () => {
+            running = false;
+          },
+          injectTouch: async () => {},
+          injectScroll: async () => {},
+          injectKeycode: async () => {},
+          pressBack: async () => {},
+          pressHome: async () => {},
+          pressWakeup: async () => {},
+          setDisplayPower: async () => {},
+          resetVideo: async () => {},
+          setClipboard: async () => 1n,
+          getClipboard: async () => {},
+        };
+      },
+      undefined,
+      undefined,
+      {
+        getScrcpyConfig: () => ({
+          mode: "on_demand",
+          preconnectLeadSeconds: 180,
+          releaseIdleSeconds: 600,
+          policyIntervalSeconds: 2,
+          idleReleaseDelaySeconds: 60,
+          manualHoldTtlSeconds: 60,
+          deviceLeaseCountsAsHold: true,
+          maxSize: 1080,
+          maxFps: 30,
+          videoBitRate: 3_000_000,
+          iFrameInterval: 2,
+          videoCodec: "h264",
+          clipboardSync: true,
+          turnScreenOffOnConnect: false,
+          powerOffOnClose: false,
+          autoUnlock: false,
+          screenGuard: false,
+          screenGuardInterval: 5,
+          screenGuardHold: 30,
+        }),
+      },
+    );
+
+    await channel.ensureStarted();
+    let terminated = false;
+    const slowWs = {
+      readyState: 1,
+      bufferedAmount: 300 * 1024,
+      on: () => {},
+      send: () => {},
+      ping: () => {},
+      terminate: () => {
+        terminated = true;
+      },
+      close: () => {},
+    } as unknown as WebSocket;
+
+    channel.addSubscriber(slowWs, { supportsHevc: false });
+    onVideoCb?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x65]),
+      pts: 1n,
+      config: false,
+      keyFrame: true,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+    onVideoCb?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x41]),
+      pts: 2n,
+      config: false,
+      keyFrame: false,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+
+    const diag1 = channel.getDiagnostics();
+    expect(diag1.running).toBe(true);
+    expect(diag1.viewerCount).toBe(1);
+    expect(diag1.gopFrames).toBe(2);
+    expect(diag1.backpressureDrops).toBe(2);
+    expect(diag1.wsBufferedBytes).toBe(300 * 1024);
+
+    // Exceeding the 2MB hard cap evicts the stalled subscriber and increments evictedSlowClients
+    (slowWs as unknown as { bufferedAmount: number }).bufferedAmount = 3 * 1024 * 1024;
+    onVideoCb?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x41]),
+      pts: 3n,
+      config: false,
+      keyFrame: false,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+    expect(terminated).toBe(true);
+    expect(channel.getDiagnostics().evictedSlowClients).toBe(1);
+    expect(channel.getDiagnostics().viewerCount).toBe(0);
+    await channel.stop();
+
+    // REST /api/devices/:id/health includes resolved scrcpy params, policy, and channel metrics
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev-health-scrcpy",
+        name: "Health Phone",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+        scrcpyOverride: {
+          maxSize: 1280,
+          maxFps: 60,
+          videoBitRate: 6_000_000,
+        },
+      }),
+    });
+
+    const healthRes = await fetch(`${baseUrl}/api/devices/dev-health-scrcpy/health`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      scrcpy?: {
+        params: {
+          source: string;
+          maxSize: number;
+          maxFps: number;
+          videoBitRate: number;
+          iFrameInterval: number;
+        };
+        policy: { mode: string };
+        channel: { viewerCount: number; gopFrames: number; backpressureDrops: number };
+      };
+    };
+    expect(health.scrcpy?.params.source).toBe("override");
+    expect(health.scrcpy?.params.maxSize).toBe(1280);
+    expect(health.scrcpy?.params.maxFps).toBe(60);
+    expect(health.scrcpy?.params.videoBitRate).toBe(6_000_000);
+    expect(health.scrcpy?.params.iFrameInterval).toBe(2);
+    expect(health.scrcpy?.policy.mode).toBe("on_demand");
+    expect(health.scrcpy?.channel.viewerCount).toBe(0);
+    expect(health.scrcpy?.channel.backpressureDrops).toBe(0);
+  });
+
+  it("allows burst reset_video requests for decoder_fallback while throttling regular reset_video", async () => {
+    let resetCalls = 0;
+    const channel = new DeviceStreamChannel("dev-fallback-reset", (deviceId) => {
+      let running = false;
+      return {
+        deviceId,
+        get running() {
+          return running;
+        },
+        start: async () => {
+          running = true;
+        },
+        stop: async () => {
+          running = false;
+        },
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {},
+        setDisplayPower: async () => {},
+        resetVideo: async () => {
+          resetCalls += 1;
+        },
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      };
+    });
+
+    await channel.ensureStarted();
+    const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const fakeWs = {
+      readyState: 1,
+      bufferedAmount: 0,
+      on: (evt: string, fn: (...args: unknown[]) => void) => {
+        const list = listeners.get(evt) ?? [];
+        list.push(fn);
+        listeners.set(evt, list);
+      },
+      send: () => {},
+      ping: () => {},
+      terminate: () => {},
+      close: () => {},
+    } as unknown as WebSocket;
+
+    channel.addSubscriber(fakeWs, { supportsHevc: false });
+    const messageHandlers = listeners.get("message") ?? [];
+    const sendCmd = async (payload: Record<string, unknown>) => {
+      for (const h of messageHandlers) {
+        h(JSON.stringify(payload), false);
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    };
+
+    // Regular reset_video triggers once, then is throttled by the 8s cooldown
+    resetCalls = 0;
+    await sendCmd({ type: "reset_video" });
+    await sendCmd({ type: "reset_video" });
+    expect(resetCalls).toBe(1);
+
+    // decoder_fallback resets use an independent 400ms short burst path
+    await sendCmd({ type: "reset_video", reason: "decoder_fallback" });
+    expect(resetCalls).toBe(2);
+    await new Promise((r) => setTimeout(r, 420));
+    await sendCmd({ type: "reset_video", reason: "decoder_fallback" });
+    expect(resetCalls).toBe(3);
+
+    await channel.stop();
   });
 });

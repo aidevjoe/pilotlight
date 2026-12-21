@@ -589,6 +589,18 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     if (state === "online") {
       return { transportAddr: addr, state: "online" };
     }
+    if (state === "offline" && netMatch) {
+      // 无线 ADB 偶发僵尸 offline 时，直接 adb connect 会返回 already connected 且不重建；先 disconnect 再重连一次
+      await this.executor.run(["disconnect", addr], 5_000).catch(() => undefined);
+      const retryRes = await this.executor.run(["connect", addr], 10_000).catch(() => undefined);
+      if (retryRes?.combined) {
+        connectMsg = retryRes.combined;
+      }
+      state = await this.waitOnline(addr, Math.min(this.waitOnlineMs, 1_500));
+      if (state === "online") {
+        return { transportAddr: addr, state: "online" };
+      }
+    }
     if (state === "unauthorized") {
       throw new DeviceOfflineError(
         addr,

@@ -109,9 +109,14 @@ export function injectTouchMessage(params: {
   ) {
     throw new Error(`invalid touch action: ${action}`);
   }
-  if (width <= 0 || height <= 0) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error("touch coordinates must be finite numbers");
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error("screen size must be positive");
   }
+  const safeWidth = Math.min(0xffff, Math.trunc(width));
+  const safeHeight = Math.min(0xffff, Math.trunc(height));
   const defaultPressure = action === ACTION_UP || action === ACTION_CANCEL ? 0.0 : 1.0;
   const clampedPressure = Math.min(1, Math.max(0, params.pressure ?? defaultPressure));
   const pressureU16 = Math.round(clampedPressure * 0xffff);
@@ -121,8 +126,8 @@ export function injectTouchMessage(params: {
   out.writeBigUInt64BE(BigInt.asUintN(64, params.pointerId ?? 1n), 2);
   out.writeInt32BE(Math.trunc(x), 10);
   out.writeInt32BE(Math.trunc(y), 14);
-  out.writeUInt16BE(width & 0xffff, 18);
-  out.writeUInt16BE(height & 0xffff, 20);
+  out.writeUInt16BE(safeWidth, 18);
+  out.writeUInt16BE(safeHeight, 20);
   out.writeUInt16BE(pressureU16, 22);
   out.writeInt32BE(params.actionButton ?? 0, 24);
   out.writeInt32BE(params.buttons ?? 0, 28);
@@ -149,16 +154,26 @@ export function injectScrollMessage(params: {
   buttons?: number;
 }): Uint8Array {
   const { x, y, width, height, hscroll, vscroll } = params;
-  if (width <= 0 || height <= 0) {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(hscroll) ||
+    !Number.isFinite(vscroll)
+  ) {
+    throw new Error("scroll parameters must be finite numbers");
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error("screen size must be positive");
   }
+  const safeWidth = Math.min(0xffff, Math.trunc(width));
+  const safeHeight = Math.min(0xffff, Math.trunc(height));
   const norm = (v: number) => Math.max(-1, Math.min(1, v / 16.0));
   const out = Buffer.allocUnsafe(21);
   out.writeUInt8(TYPE_INJECT_SCROLL_EVENT, 0);
   out.writeInt32BE(Math.trunc(x), 1);
   out.writeInt32BE(Math.trunc(y), 5);
-  out.writeUInt16BE(width & 0xffff, 9);
-  out.writeUInt16BE(height & 0xffff, 11);
+  out.writeUInt16BE(safeWidth, 9);
+  out.writeUInt16BE(safeHeight, 11);
   out.writeInt16BE(i16Fixed(norm(hscroll)), 13);
   out.writeInt16BE(i16Fixed(norm(vscroll)), 15);
   out.writeUInt32BE((params.buttons ?? 0) >>> 0, 17);
@@ -203,57 +218,174 @@ export function encodeFrame(
   return Buffer.concat([header, payload]);
 }
 
+const MAX_VIDEO_DIMENSION = 16_384;
+
 export class ScrcpyStreamReader {
-  private buf: Buffer = Buffer.alloc(0);
+  // 分片队列缓存半包，满帧时单次拷贝至 framed 缓冲，消除大关键帧分片到达时的 O(n^2) Buffer.concat
+  private chunks: Uint8Array[] = [];
+  private headOffset = 0;
+  private bufferedBytes = 0;
+  private readonly headerScratch = Buffer.allocUnsafe(12);
   private headerDone = false;
   codec?: number;
   width = 0;
   height = 0;
 
+  private resetQueue(): void {
+    this.chunks = [];
+    this.headOffset = 0;
+    this.bufferedBytes = 0;
+  }
+
+  private peekByte(offset: number): number | undefined {
+    if (offset < 0 || offset >= this.bufferedBytes) {
+      return undefined;
+    }
+    let remaining = offset;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const chunk = this.chunks[i];
+      if (!chunk) {
+        continue;
+      }
+      const start = i === 0 ? this.headOffset : 0;
+      const avail = chunk.byteLength - start;
+      if (remaining < avail) {
+        return chunk[start + remaining];
+      }
+      remaining -= avail;
+    }
+    return undefined;
+  }
+
+  private peekHeader(length: number): Buffer {
+    const first = this.chunks[0];
+    if (first && first.byteLength - this.headOffset >= length) {
+      return Buffer.from(first.buffer, first.byteOffset + this.headOffset, length);
+    }
+    let copied = 0;
+    for (let i = 0; i < this.chunks.length && copied < length; i++) {
+      const chunk = this.chunks[i];
+      if (!chunk) {
+        continue;
+      }
+      const start = i === 0 ? this.headOffset : 0;
+      const take = Math.min(length - copied, chunk.byteLength - start);
+      this.headerScratch.set(chunk.subarray(start, start + take), copied);
+      copied += take;
+    }
+    return this.headerScratch;
+  }
+
+  private discard(count: number): void {
+    let remaining = count;
+    while (remaining > 0 && this.chunks.length > 0) {
+      const first = this.chunks[0];
+      if (!first) {
+        this.chunks.shift();
+        this.headOffset = 0;
+        continue;
+      }
+      const avail = first.byteLength - this.headOffset;
+      if (remaining < avail) {
+        this.headOffset += remaining;
+        this.bufferedBytes -= remaining;
+        return;
+      }
+      remaining -= avail;
+      this.bufferedBytes -= avail;
+      this.chunks.shift();
+      this.headOffset = 0;
+    }
+    if (this.bufferedBytes <= 0) {
+      this.resetQueue();
+    }
+  }
+
+  private copyPayloadInto(target: Buffer, targetOffset: number, length: number): void {
+    let copied = 0;
+    while (copied < length && this.chunks.length > 0) {
+      const first = this.chunks[0];
+      if (!first) {
+        this.chunks.shift();
+        this.headOffset = 0;
+        continue;
+      }
+      const avail = first.byteLength - this.headOffset;
+      const take = Math.min(length - copied, avail);
+      target.set(first.subarray(this.headOffset, this.headOffset + take), targetOffset + copied);
+      copied += take;
+      this.bufferedBytes -= take;
+      if (take < avail) {
+        this.headOffset += take;
+      } else {
+        this.chunks.shift();
+        this.headOffset = 0;
+      }
+    }
+    if (this.bufferedBytes <= 0) {
+      this.resetQueue();
+    }
+  }
+
   feed(data: Uint8Array): VideoPacket[] {
     if (data.byteLength === 0) {
       return [];
     }
-    this.buf =
-      this.buf.byteLength === 0
-        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
-        : Buffer.concat([this.buf, data]);
+    this.chunks.push(data);
+    this.bufferedBytes += data.byteLength;
     const packets: VideoPacket[] = [];
 
     while (true) {
       if (!this.headerDone) {
-        if (this.buf.byteLength < 4) {
+        if (this.bufferedBytes < 4) {
           break;
         }
-        this.codec = this.buf.readUInt32BE(0);
-        this.buf = this.buf.subarray(4);
+        const hdr = this.peekHeader(4);
+        this.codec = hdr.readUInt32BE(0);
+        this.discard(4);
         this.headerDone = true;
       }
 
-      const firstByte = this.buf[0];
+      const firstByte = this.peekByte(0);
       if (firstByte !== undefined && (firstByte & 0x80) !== 0) {
-        if (this.buf.byteLength < 12) {
+        if (this.bufferedBytes < 12) {
           break;
         }
-        const flags = this.buf.readInt32BE(0);
-        if ((flags & 0x80000000) !== 0) {
-          this.width = this.buf.readUInt32BE(4);
-          this.height = this.buf.readUInt32BE(8);
-          this.buf = this.buf.subarray(12);
-          continue;
+        const hdr = this.peekHeader(12);
+        const flags = hdr.readInt32BE(0);
+        if (flags !== -0x80000000) {
+          this.resetQueue();
+          throw new Error(`invalid session meta flags: 0x${(flags >>> 0).toString(16)}`);
         }
+        const width = hdr.readUInt32BE(4);
+        const height = hdr.readUInt32BE(8);
+        if (
+          width === 0 ||
+          height === 0 ||
+          width > MAX_VIDEO_DIMENSION ||
+          height > MAX_VIDEO_DIMENSION
+        ) {
+          this.resetQueue();
+          throw new Error(`invalid session video dimensions: ${width}x${height}`);
+        }
+        this.width = width;
+        this.height = height;
+        this.discard(12);
+        continue;
       }
 
-      if (this.buf.byteLength < 12) {
+      if (this.bufferedBytes < 12) {
         break;
       }
 
-      const flags = this.buf.readBigUInt64BE(0);
-      const size = this.buf.readUInt32BE(8);
+      const hdr = this.peekHeader(12);
+      const flags = hdr.readBigUInt64BE(0);
+      const size = hdr.readUInt32BE(8);
       if (size > 32 * 1024 * 1024) {
+        this.resetQueue();
         throw new Error(`invalid frame size: ${size}`);
       }
-      if (this.buf.byteLength < 12 + size) {
+      if (this.bufferedBytes < 12 + size) {
         break;
       }
       const isConfig = (flags & FLAG_CONFIG) !== 0n;
@@ -262,9 +394,9 @@ export class ScrcpyStreamReader {
       // 单次分配并写入 [frameType, ...payload]，避免协议层与 WS 广播层重复整帧拷贝
       const framed = Buffer.allocUnsafe(1 + size);
       framed[0] = frameType;
-      this.buf.copy(framed, 1, 12, 12 + size);
+      this.discard(12);
+      this.copyPayloadInto(framed, 1, size);
       const payload = framed.subarray(1);
-      this.buf = this.buf.byteLength === 12 + size ? Buffer.alloc(0) : this.buf.subarray(12 + size);
       packets.push({
         payload,
         framed,
@@ -286,7 +418,13 @@ export class ScrcpyDeviceMessageReader {
   private buf: Buffer = Buffer.alloc(0);
 
   feed(data: Uint8Array): DeviceMessage[] {
-    this.buf = Buffer.concat([this.buf, data]);
+    if (data.byteLength === 0) {
+      return [];
+    }
+    this.buf =
+      this.buf.byteLength === 0
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+        : Buffer.concat([this.buf, data]);
     const messages: DeviceMessage[] = [];
 
     while (this.buf.byteLength > 0) {
@@ -297,20 +435,21 @@ export class ScrcpyDeviceMessageReader {
         }
         const size = this.buf.readUInt32BE(1);
         if (size > MAX_DEVICE_CLIPBOARD_TEXT_BYTES) {
+          this.buf = Buffer.alloc(0);
           throw new Error(`invalid clipboard text size: ${size}`);
         }
         if (this.buf.byteLength < 5 + size) {
           break;
         }
         const text = this.buf.subarray(5, 5 + size).toString("utf8");
-        this.buf = this.buf.subarray(5 + size);
+        this.buf = this.buf.byteLength === 5 + size ? Buffer.alloc(0) : this.buf.subarray(5 + size);
         messages.push({ type: "clipboard", text });
       } else if (kind === DEVICE_MSG_ACK_CLIPBOARD) {
         if (this.buf.byteLength < 9) {
           break;
         }
         const sequence = this.buf.readBigUInt64BE(1);
-        this.buf = this.buf.subarray(9);
+        this.buf = this.buf.byteLength === 9 ? Buffer.alloc(0) : this.buf.subarray(9);
         messages.push({ type: "ack_clipboard", sequence });
       } else if (kind === DEVICE_MSG_UHID_OUTPUT) {
         if (this.buf.byteLength < 5) {
@@ -320,8 +459,9 @@ export class ScrcpyDeviceMessageReader {
         if (this.buf.byteLength < 5 + size) {
           break;
         }
-        this.buf = this.buf.subarray(5 + size);
+        this.buf = this.buf.byteLength === 5 + size ? Buffer.alloc(0) : this.buf.subarray(5 + size);
       } else {
+        this.buf = Buffer.alloc(0);
         throw new Error(`unknown device message type: ${kind}`);
       }
     }

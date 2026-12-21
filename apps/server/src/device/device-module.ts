@@ -36,8 +36,16 @@ import { DeviceSessionManager } from "../execution/device-session.js";
 import { HumanInterventionManager } from "../execution/intervention-manager.js";
 import { DeviceTargetRuntime } from "../execution/runtime/device-runtime.js";
 import type { SessionFactory } from "../execution/types.js";
-import { type PolicyTaskTime, ScrcpyPolicyController } from "../realtime/scrcpy-policy.js";
-import { type ScrcpyClientFactory, ScrcpyStreamHub } from "../realtime/ws-scrcpy.js";
+import {
+  type PolicyTaskTime,
+  ScrcpyPolicyController,
+  type ScrcpyPolicySnapshot,
+} from "../realtime/scrcpy-policy.js";
+import {
+  type ScrcpyClientFactory,
+  ScrcpyStreamHub,
+  WS_CLOSE_POLICY_DISABLED,
+} from "../realtime/ws-scrcpy.js";
 import { disposeActiveDeviceStreams } from "../routes/devices.js";
 import { extractTransportHost } from "../utils.js";
 
@@ -194,6 +202,7 @@ export class DeviceModule {
         );
         return {
           transportAddr: rec.transportAddr,
+          serverPath: path.join(opts.assetsDir, "scrcpy-server"),
           maxSize: resolved.maxSize,
           maxFps: resolved.maxFps,
           videoBitRate: resolved.videoBitRate,
@@ -229,6 +238,23 @@ export class DeviceModule {
             iFrameInterval: resolved.iFrameInterval,
             videoCodec: resolved.videoCodec,
           };
+        },
+        canAcceptUpgrade: (deviceId) => {
+          // mode === "off" 放行至 addSubscriber 发送 policy_off + ws.close(4003)，让浏览器识别业务拒连码并停止重连
+          const rec = opts.deviceRepo.getById(deviceId);
+          if (rec) {
+            if (!rec.enabled) {
+              return { allowed: false, status: 403, reason: "Device Disabled" };
+            }
+            if (rec.platform !== "android") {
+              return { allowed: false, status: 400, reason: "Scrcpy Only Supported On Android" };
+            }
+            return { allowed: true };
+          }
+          if (!opts.scrcpyClientFactory) {
+            return { allowed: false, status: 404, reason: "Device Not Found" };
+          }
+          return { allowed: true };
         },
         readPowerState: async (deviceId) => {
           const rec = opts.deviceRepo.getById(deviceId);
@@ -725,6 +751,62 @@ export class DeviceModule {
     return last > 0 && Date.now() - last < 10_000;
   }
 
+  /** 纯只读获取策略快照，供健康探针与诊断接口使用，避免懒创建控制器与定时器产生副作用。 */
+  getPolicySnapshot(deviceId: string): ScrcpyPolicySnapshot {
+    const existing = this.policies.get(deviceId);
+    if (existing) {
+      return existing.getSnapshot();
+    }
+    const mode = this.opts.configRepo.getConfig().scrcpy.mode;
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    const now = Date.now();
+    if (!rec || !rec.enabled || rec.platform !== "android") {
+      return {
+        deviceId,
+        mode,
+        wantConnect: false,
+        reason:
+          rec && !rec.enabled
+            ? "Device is disabled"
+            : "Scrcpy casting is only supported on Android devices",
+        holds: [],
+        releaseAt: 0,
+        decidedAt: now,
+      };
+    }
+    if (mode === "off") {
+      return {
+        deviceId,
+        mode,
+        wantConnect: false,
+        reason: "Casting policy is disabled (off)",
+        holds: [],
+        releaseAt: 0,
+        decidedAt: now,
+      };
+    }
+    if (mode === "resident") {
+      return {
+        deviceId,
+        mode,
+        wantConnect: true,
+        reason: "Resident casting mode (resident)",
+        holds: [{ key: "resident", reason: "Resident mode" }],
+        releaseAt: 0,
+        decidedAt: now,
+      };
+    }
+    return {
+      deviceId,
+      mode,
+      wantConnect: false,
+      reason: "Idle standby (on_demand)",
+      holds: [],
+      releaseAt: 0,
+      decidedAt: now,
+    };
+  }
+
   getPolicy(deviceId: string): ScrcpyPolicyController {
     let controller = this.policies.get(deviceId);
     if (!controller) {
@@ -983,6 +1065,11 @@ export class DeviceModule {
       ctrl.updateConfig(next.scrcpy);
     }
     if (next.scrcpy.mode === "off") {
+      this.scrcpyHub.closeAllSubscribers(
+        WS_CLOSE_POLICY_DISABLED,
+        "Casting policy disabled",
+        "policy_off",
+      );
       for (const devId of this.scrcpyHub.listRunningDeviceIds()) {
         await this.scrcpyHub.stopDeviceStream(devId);
       }

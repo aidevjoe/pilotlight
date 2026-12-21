@@ -1432,7 +1432,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       allowProxyFakeIp: false,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
-    expect(cfg.scrcpy.maxSize).toBe(960);
+    expect(cfg.scrcpy.maxSize).toBe(1080);
 
     // 切到 OCR API 但没有服务地址：直接拒绝，避免保存出跑不通的配置
     const apiNoUrl = await fetch(`${baseUrl}/api/config`, {

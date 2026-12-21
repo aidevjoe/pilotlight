@@ -1,6 +1,12 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import type { DeviceMessage, ScrcpyPolicyConfig, VideoPacket } from "@pilot/contracts";
+import type {
+  DeviceMessage,
+  ScrcpyChannelDiagnostics,
+  ScrcpyPolicyConfig,
+  ScrcpyScreenSummary,
+  VideoPacket,
+} from "@pilot/contracts";
 import {
   type AndroidPowerState,
   ScrcpyClient,
@@ -11,6 +17,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 export const FRAME_TYPE_CONFIG = 0;
 export const FRAME_TYPE_KEY = 1;
 export const FRAME_TYPE_DELTA = 2;
+export const WS_CLOSE_POLICY_DISABLED = 4003;
 
 const CTRL_BIN_TOUCH = 0x01;
 const CTRL_BIN_SCROLL = 0x02;
@@ -19,12 +26,21 @@ const CODEC_H265 = 0x68323635;
 const MAX_WS_PAYLOAD_BYTES = 1024 * 1024;
 const MAX_SUBSCRIBERS_PER_DEVICE = 16;
 const MAX_TOTAL_SUBSCRIBERS = 64;
-const MAX_SUBSCRIBER_BUFFERED_BYTES = 512 * 1024;
+// 按码率动态约束背压阈值（~400ms 缓冲），避免低码率下积压数秒旧帧，超过 2MB 硬上限直接断开假死客户端
+const MIN_SUBSCRIBER_BUFFERED_BYTES = 64 * 1024;
+const MAX_SUBSCRIBER_BUFFERED_BYTES = 256 * 1024;
+const HARD_MAX_SUBSCRIBER_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MAX_GOP_CACHE_BYTES = 1_536 * 1024;
 const MAX_GOP_CACHE_FRAMES = 120;
+// 仅在短 GOP（帧数与年龄均可控）时直接重放，避免新订阅者瞬时灌入上百帧冲爆浏览器解码队列
+const MAX_GOP_REPLAY_FRAMES = 15;
+const MAX_GOP_REPLAY_AGE_MS = 800;
+const NEW_VIEWER_RESET_COOLDOWN_MS = 1_000;
 const PING_INTERVAL_MS = 25_000;
 const FRAME_STALL_MS = 10_000;
 const RESET_VIDEO_COOLDOWN_MS = 8_000;
+const FALLBACK_RESET_VIDEO_COOLDOWN_MS = 400;
+const FALLBACK_RESET_BURST_LIMIT = 3;
 const BACKPRESSURE_RESET_COOLDOWN_MS = 3_000;
 const UNLOCK_RETRY_COOLDOWN_MS = 60_000;
 const UNPLUGGED_MIN_SCREEN_TIMEOUT_MS = 300_000;
@@ -41,19 +57,15 @@ function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
   socket.destroy();
 }
 
-export interface ScrcpyScreenStateSummary {
-  screenOn: boolean | null;
-  awake: boolean | null;
-  locked: boolean | null;
-  known: boolean;
-  guardEnabled: boolean;
-  manualOnUntil: number;
-  note: string;
-  recoveries: number;
-}
+export type ScrcpyScreenStateSummary = ScrcpyScreenSummary;
+export type { ScrcpyChannelDiagnostics };
+
+export type ScrcpyUpgradeGuardResult =
+  { allowed: true } | { allowed: false; status: number; reason: string };
 
 export interface ScrcpyGuardOptions {
   getScrcpyConfig?: (deviceId?: string) => ScrcpyPolicyConfig;
+  canAcceptUpgrade?: (deviceId: string) => ScrcpyUpgradeGuardResult;
   readPowerState?: (deviceId: string) => Promise<AndroidPowerState | null>;
   wakeupDevice?: (deviceId: string) => Promise<void>;
   unlockKeyguard?: (deviceId: string) => Promise<{ wasLocked: boolean; unlocked: boolean }>;
@@ -113,10 +125,13 @@ interface SubscriberState {
 export class DeviceStreamChannel {
   private client?: StreamableScrcpyClient;
   private startPromise?: Promise<void>;
+  private restartChain: Promise<void> = Promise.resolve();
+  private lifecycleGen = 0;
   private lastConfigFrame?: Uint8Array;
   private lastGopFrames: Buffer[] = [];
   private gopCacheBytes = 0;
   private gopCacheValid = false;
+  private gopStartAt = 0;
   private width = 0;
   private height = 0;
   private videoCodec: "h264" | "h265" = "h264";
@@ -126,7 +141,10 @@ export class DeviceStreamChannel {
   private lastFrameAt = 0;
   private lastStallResetAt = 0;
   private lastClientResetAt = 0;
+  private fallbackResetTimestamps: number[] = [];
+  private lastNewViewerResetAt = 0;
   private lastBackpressureResetAt = 0;
+  private readonly pendingImeSequences = new Set<bigint>();
   private lastPowerCheckAt = 0;
   private manualOnUntil = 0;
   private unlockBlockedUntil = 0;
@@ -137,6 +155,8 @@ export class DeviceStreamChannel {
   private guardTimer?: NodeJS.Timeout;
   private reconnectTimer?: NodeJS.Timeout;
   private reconnectAttempts = 0;
+  private backpressureDrops = 0;
+  private evictedSlowClients = 0;
   private guardTicking = false;
   private screenSummary: ScrcpyScreenStateSummary;
   private readonly subscribers = new Set<SubscriberState>();
@@ -172,6 +192,17 @@ export class DeviceStreamChannel {
     return Boolean(this.client?.running);
   }
 
+  /** 仅当无订阅者、未运行、未在建连/重启/自动重连中时才允许从 Hub 清理，防止误删在途通道形成幽灵流。 */
+  get isIdle(): boolean {
+    return (
+      this.subscribers.size === 0 &&
+      !this.isRunning &&
+      !this.startPromise &&
+      !this.reconnectTimer &&
+      !this.restarting
+    );
+  }
+
   /** 当前 scrcpy 会话；输入兜底（剪贴板粘贴）复用它，避免重复建连。 */
   getClient(): StreamableScrcpyClient | undefined {
     return this.client;
@@ -183,6 +214,32 @@ export class DeviceStreamChannel {
       ...this.screenSummary,
       guardEnabled: cfg?.screenGuard ?? this.screenSummary.guardEnabled,
       manualOnUntil: this.manualOnUntil,
+    };
+  }
+
+  /** 返回通道实时只读诊断指标（供健康接口与诊断抽屉展示）。 */
+  getDiagnostics(): ScrcpyChannelDiagnostics {
+    let wsBufferedBytes = 0;
+    for (const sub of this.subscribers) {
+      if (sub.ws.readyState === 1) {
+        wsBufferedBytes += sub.ws.bufferedAmount;
+      }
+    }
+    return {
+      running: this.isRunning,
+      viewerCount: this.subscribers.size,
+      activeCodec: this.videoCodec,
+      hevcFallbackToH264: this.hevcFallbackToH264,
+      width: this.width,
+      height: this.height,
+      gopFrames: this.lastGopFrames.length,
+      gopBytes: this.gopCacheBytes,
+      backpressureDrops: this.backpressureDrops,
+      evictedSlowClients: this.evictedSlowClients,
+      wsBufferedBytes,
+      reconnectAttempts: this.reconnectAttempts,
+      lastFrameAt: this.lastFrameAt,
+      screenSummary: this.getScreenSummary(),
     };
   }
 
@@ -267,8 +324,9 @@ export class DeviceStreamChannel {
         return;
       }
 
-      // A3：投屏活跃期间若超过 10s 未收到新视频帧，主动催一次编码器关键帧防止画面冻结
+      // 仅在首帧尚未送达时催促编码器关键帧；已出帧后的静止画面本身不产出新帧，避免每 10s 反复重置编解码器
       if (
+        !this.firstFrameHandled &&
         this.lastFrameAt > 0 &&
         now - this.lastFrameAt >= FRAME_STALL_MS &&
         now - this.lastStallResetAt >= FRAME_STALL_MS
@@ -461,6 +519,21 @@ export class DeviceStreamChannel {
   }
 
   addSubscriber(ws: WebSocket, options?: { supportsHevc?: boolean }): void {
+    const scrcpyCfg = this.guardOptions.getScrcpyConfig?.(this.deviceId);
+    if (scrcpyCfg?.mode === "off") {
+      this.sendText(ws, {
+        type: "stream_error",
+        code: "policy_off",
+        message: "Casting policy is disabled (off)",
+      });
+      try {
+        ws.close(WS_CLOSE_POLICY_DISABLED, "Casting policy disabled");
+      } catch {
+        // socket may already be closed
+      }
+      return;
+    }
+
     const sub: SubscriberState = {
       ws,
       alive: true,
@@ -536,8 +609,15 @@ export class DeviceStreamChannel {
       if (this.lastConfigFrame) {
         this.sendBinary(sub, this.lastConfigFrame);
       }
-      // 优先重放最近完整 GOP（关键帧 + 后续 delta），实现 0ms 秒出画面且不打断手机编码器
-      if (this.gopCacheValid && this.lastGopFrames.length > 0) {
+      // 仅在短 GOP（帧数与年龄均可控）时直接重放，否则催促新鲜 IDR，避免一次性灌入上百帧冲爆浏览器解码队列
+      const gopAgeMs =
+        this.gopStartAt > 0 ? Date.now() - this.gopStartAt : Number.POSITIVE_INFINITY;
+      const canReplayGop =
+        this.gopCacheValid &&
+        this.lastGopFrames.length > 0 &&
+        this.lastGopFrames.length <= MAX_GOP_REPLAY_FRAMES &&
+        gopAgeMs <= MAX_GOP_REPLAY_AGE_MS;
+      if (canReplayGop) {
         let ok = true;
         for (const frame of this.lastGopFrames) {
           if (!this.sendBinary(sub, frame)) {
@@ -547,17 +627,23 @@ export class DeviceStreamChannel {
         }
         sub.needKeyFrame = !ok;
       } else {
-        void this.client.resetVideo().catch(() => {});
+        sub.needKeyFrame = true;
+        const now = Date.now();
+        if (now - this.lastNewViewerResetAt >= NEW_VIEWER_RESET_COOLDOWN_MS) {
+          this.lastNewViewerResetAt = now;
+          void this.client.resetVideo().catch(() => {});
+        }
       }
     } else {
-      if (this.lastConfigFrame) {
-        this.sendBinary(sub, this.lastConfigFrame);
-      }
       void this.ensureStarted().catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
+        if (message === "Scrcpy start superseded") {
+          return;
+        }
         console.error(`[scrcpy:${this.deviceId}] Startup failed: ${message}`);
         this.sendText(sub.ws, {
-          type: "control_error",
+          type: "stream_error",
+          code: "startup_failed",
           message,
         });
       });
@@ -568,6 +654,7 @@ export class DeviceStreamChannel {
     this.lastGopFrames = [];
     this.gopCacheBytes = 0;
     this.gopCacheValid = false;
+    this.gopStartAt = 0;
   }
 
   private clearReconnectTimer(): void {
@@ -578,12 +665,15 @@ export class DeviceStreamChannel {
   }
 
   private scheduleAutoReconnect(): void {
-    if (
-      this.restarting ||
-      this.reconnectTimer ||
-      this.subscribers.size === 0 ||
-      this.reconnectAttempts >= AUTO_RECONNECT_DELAYS_MS.length
-    ) {
+    if (this.restarting || this.reconnectTimer || this.subscribers.size === 0) {
+      return;
+    }
+    if (this.reconnectAttempts >= AUTO_RECONNECT_DELAYS_MS.length) {
+      this.broadcastText({
+        type: "stream_error",
+        code: "reconnect_exhausted",
+        message: "Stream disconnected; auto-reconnect exhausted",
+      });
       return;
     }
     const delayMs =
@@ -591,9 +681,13 @@ export class DeviceStreamChannel {
       AUTO_RECONNECT_DELAYS_MS[AUTO_RECONNECT_DELAYS_MS.length - 1] ??
       10_000;
     this.reconnectAttempts += 1;
+    const retryInSec = Math.max(1, Math.round(delayMs / 1000));
     this.broadcastText({
-      type: "stream_error",
-      message: `Stream disconnected unexpectedly; reconnecting in ${Math.round(delayMs / 1000)}s (attempt ${this.reconnectAttempts})`,
+      type: "stream_reconnecting",
+      code: "server_reconnecting",
+      attempt: this.reconnectAttempts,
+      retryInSec,
+      message: `Stream disconnected unexpectedly; reconnecting in ${retryInSec}s (attempt ${this.reconnectAttempts})`,
     });
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -612,17 +706,28 @@ export class DeviceStreamChannel {
     this.reconnectTimer.unref();
   }
 
-  private async startWithCodec(codec: "h264" | "h265"): Promise<void> {
+  private async startWithCodec(codec: "h264" | "h265", gen: number): Promise<void> {
+    if (this.lifecycleGen !== gen) {
+      throw new Error("Scrcpy start superseded");
+    }
     this.videoCodec = codec;
     this.broadcastText({ type: "video_codec", codec });
     const client = this.clientFactory(
       this.deviceId,
       {
-        onVideo: (packet) => this.broadcastVideo(packet),
-        onDeviceMessage: (msg) => this.broadcastDeviceMessage(msg),
+        onVideo: (packet) => {
+          if (this.client === client && this.lifecycleGen === gen) {
+            this.broadcastVideo(packet);
+          }
+        },
+        onDeviceMessage: (msg) => {
+          if (this.client === client && this.lifecycleGen === gen) {
+            this.broadcastDeviceMessage(msg);
+          }
+        },
         onError: (err) => {
           console.error(`[scrcpy:${this.deviceId}] Stream error: ${err.message}`);
-          if (this.client === client && !this.restarting) {
+          if (this.client === client && !this.restarting && this.lifecycleGen === gen) {
             this.client = undefined;
             this.lastConfigFrame = undefined;
             this.clearGopCache();
@@ -643,9 +748,27 @@ export class DeviceStreamChannel {
     );
     this.client = client;
     this.firstFrameHandled = false;
+    this.backpressureDrops = 0;
+    this.evictedSlowClients = 0;
+    this.fallbackResetTimestamps = [];
     this.clearGopCache();
     this.lastFrameAt = Date.now();
-    await client.start();
+    try {
+      await client.start();
+    } catch (err) {
+      if (this.client === client) {
+        this.client = undefined;
+      }
+      await client.stop().catch(() => {});
+      throw err;
+    }
+    if (this.lifecycleGen !== gen) {
+      if (this.client === client) {
+        this.client = undefined;
+      }
+      await client.stop().catch(() => {});
+      throw new Error("Scrcpy start superseded");
+    }
   }
 
   private isConnectionFailureMessage(message: string): boolean {
@@ -662,14 +785,19 @@ export class DeviceStreamChannel {
       return await this.startPromise;
     }
     this.clearReconnectTimer();
+    const myGen = this.lifecycleGen;
 
-    this.startPromise = (async () => {
+    let task!: Promise<void>;
+    task = (async () => {
       const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
       const codec = this.resolveEffectiveCodec();
       const startWithRecovery = async (targetCodec: "h264" | "h265") => {
         try {
-          await this.startWithCodec(targetCodec);
+          await this.startWithCodec(targetCodec, myGen);
         } catch (err) {
+          if (this.lifecycleGen !== myGen) {
+            throw err;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           if (this.guardOptions.prepareDeviceConnection && this.isConnectionFailureMessage(msg)) {
             this.client = undefined;
@@ -678,8 +806,11 @@ export class DeviceStreamChannel {
             const recovered = await this.guardOptions
               .prepareDeviceConnection(this.deviceId)
               .catch(() => false);
+            if (this.lifecycleGen !== myGen) {
+              throw new Error("Scrcpy start superseded");
+            }
             if (recovered) {
-              await this.startWithCodec(targetCodec);
+              await this.startWithCodec(targetCodec, myGen);
               return;
             }
           }
@@ -690,6 +821,9 @@ export class DeviceStreamChannel {
         try {
           await startWithRecovery(codec);
         } catch (firstError) {
+          if (this.lifecycleGen !== myGen) {
+            throw firstError;
+          }
           const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
           if (pref === "auto" && codec === "h265" && !this.isConnectionFailureMessage(firstMsg)) {
             console.warn(
@@ -704,30 +838,40 @@ export class DeviceStreamChannel {
             throw firstError;
           }
         }
+        if (this.lifecycleGen !== myGen) {
+          return;
+        }
         this.reconnectAttempts = 0;
         this.startGuardLoop();
         this.guardOptions.onStreamReady?.(this.deviceId);
         this.broadcastText({ type: "stream_ready", deviceId: this.deviceId });
       } catch (error) {
-        this.client = undefined;
-        this.lastConfigFrame = undefined;
-        this.clearGopCache();
-        this.stopGuardLoop();
-        const message = error instanceof Error ? error.message : String(error);
-        this.guardOptions.onStreamError?.(this.deviceId, message);
+        if (this.lifecycleGen === myGen) {
+          this.client = undefined;
+          this.lastConfigFrame = undefined;
+          this.clearGopCache();
+          this.stopGuardLoop();
+          const message = error instanceof Error ? error.message : String(error);
+          this.guardOptions.onStreamError?.(this.deviceId, message);
+        }
         throw error;
       } finally {
-        this.startPromise = undefined;
+        if (this.startPromise === task) {
+          this.startPromise = undefined;
+        }
       }
     })();
 
-    return await this.startPromise;
+    this.startPromise = task;
+    return await task;
   }
 
   async stop(): Promise<void> {
+    this.lifecycleGen += 1;
     this.clearReconnectTimer();
     this.stopGuardLoop();
     const client = this.client;
+    const inflightStart = this.startPromise;
     this.client = undefined;
     this.lastConfigFrame = undefined;
     this.clearGopCache();
@@ -735,6 +879,8 @@ export class DeviceStreamChannel {
     this.manualOnUntil = 0;
     this.reconnectAttempts = 0;
     this.recoveryTimestamps = [];
+    this.fallbackResetTimestamps = [];
+    this.pendingImeSequences.clear();
     if (!this.restarting) {
       const origTimeout = this.savedScreenOffTimeoutMs;
       this.savedScreenOffTimeoutMs = null;
@@ -746,29 +892,61 @@ export class DeviceStreamChannel {
     if (client) {
       await client.stop().catch(() => {});
     }
+    if (inflightStart) {
+      await inflightStart.catch(() => {});
+    }
     if (!this.restarting) {
       this.broadcastText({ type: "stream_stopped", deviceId: this.deviceId });
     }
   }
 
-  /** 热更新画质或断开锁屏配置时重连投屏流，保留当前浏览器订阅者不断开 WS。 */
-  async restart(options?: { resetFallback?: boolean }): Promise<void> {
-    if (options?.resetFallback) {
-      this.hevcFallbackToH264 = false;
-    }
-    if (!this.client && !this.startPromise) {
+  /** 按业务关闭码主动断开当前所有 WS 订阅者（如策略切换为 off 时立即下发 4003 阻止重连循环）。 */
+  closeSubscribers(code: number, reason: string, errorCode?: string): void {
+    const subs = Array.from(this.subscribers);
+    if (subs.length === 0) {
       return;
     }
-    this.restarting = true;
-    try {
-      await this.stop();
-      for (const sub of this.subscribers) {
-        sub.needKeyFrame = true;
+    this.subscribers.clear();
+    for (const sub of subs) {
+      if (errorCode) {
+        this.sendText(sub.ws, {
+          type: "stream_error",
+          code: errorCode,
+          message: reason,
+        });
       }
-      await this.ensureStarted();
-    } finally {
-      this.restarting = false;
+      try {
+        sub.ws.close(code, reason);
+      } catch {
+        // socket may already be closed
+      }
     }
+    this.onViewerCountChange?.(this.deviceId, 0);
+  }
+
+  /** 热更新画质或断开锁屏配置时重连投屏流，保留当前浏览器订阅者不断开 WS，并串行化并发重启。 */
+  async restart(options?: { resetFallback?: boolean }): Promise<void> {
+    const run = async () => {
+      if (options?.resetFallback) {
+        this.hevcFallbackToH264 = false;
+      }
+      if (!this.client && !this.startPromise) {
+        return;
+      }
+      this.restarting = true;
+      try {
+        await this.stop();
+        for (const sub of this.subscribers) {
+          sub.needKeyFrame = true;
+        }
+        await this.ensureStarted();
+      } finally {
+        this.restarting = false;
+      }
+    };
+    const next = this.restartChain.then(run, run);
+    this.restartChain = next.catch(() => {});
+    return await next;
   }
 
   closeAllSubscribers(): void {
@@ -859,6 +1037,7 @@ export class DeviceStreamChannel {
           this.lastGopFrames = [framed];
           this.gopCacheBytes = framed.byteLength;
           this.gopCacheValid = true;
+          this.gopStartAt = this.lastFrameAt;
         } else {
           this.clearGopCache();
         }
@@ -884,30 +1063,55 @@ export class DeviceStreamChannel {
       }
     }
 
+    const bitRate = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoBitRate ?? 2_000_000;
+    const maxBufferedBytes = Math.max(
+      MIN_SUBSCRIBER_BUFFERED_BYTES,
+      Math.min(MAX_SUBSCRIBER_BUFFERED_BYTES, Math.round((bitRate / 8) * 0.4)),
+    );
     let needBackpressureReset = false;
+    const evictedSubscribers: SubscriberState[] = [];
     for (const sub of this.subscribers) {
       if (sub.ws.readyState !== 1) {
+        continue;
+      }
+      if (sub.ws.bufferedAmount > HARD_MAX_SUBSCRIBER_BUFFERED_BYTES) {
+        evictedSubscribers.push(sub);
         continue;
       }
       if (frameType === FRAME_TYPE_CONFIG) {
         this.sendBinary(sub, framed);
         continue;
       }
-      // 慢客户端背压保护：丢弃积压 delta 帧，并带冷却催促一次关键帧加快恢复
-      if (sub.ws.bufferedAmount > MAX_SUBSCRIBER_BUFFERED_BYTES) {
-        if (!sub.needKeyFrame) {
+      // 慢客户端背压保护：按当前码率动态限流，单订阅者时带冷却催促关键帧，多订阅者时避免慢端连坐快端
+      if (sub.ws.bufferedAmount > maxBufferedBytes) {
+        if (!sub.needKeyFrame && this.subscribers.size === 1) {
           needBackpressureReset = true;
         }
         sub.needKeyFrame = true;
+        this.backpressureDrops += 1;
         continue;
       }
       if (sub.needKeyFrame) {
         if (frameType !== FRAME_TYPE_KEY) {
+          this.backpressureDrops += 1;
           continue;
         }
         sub.needKeyFrame = false;
       }
       this.sendBinary(sub, framed);
+    }
+
+    if (evictedSubscribers.length > 0) {
+      this.evictedSlowClients += evictedSubscribers.length;
+      for (const sub of evictedSubscribers) {
+        this.subscribers.delete(sub);
+        try {
+          sub.ws.terminate();
+        } catch {
+          // socket may already be destroyed
+        }
+      }
+      this.onViewerCountChange?.(this.deviceId, this.subscribers.size);
     }
 
     if (needBackpressureReset && this.client?.running) {
@@ -927,7 +1131,11 @@ export class DeviceStreamChannel {
     if (cfg?.autoUnlock !== false && this.guardOptions.unlockKeyguard) {
       await this.guardOptions.unlockKeyguard(this.deviceId).catch(() => undefined);
     }
-    if (this.client === client && cfg?.turnScreenOffOnConnect !== false) {
+    if (
+      this.client === client &&
+      cfg?.turnScreenOffOnConnect !== false &&
+      this.manualOnUntil <= Date.now()
+    ) {
       await this.setDisplayPower(
         false,
         "Connected; turned off physical screen (--turn-screen-off)",
@@ -945,9 +1153,11 @@ export class DeviceStreamChannel {
         this.broadcastText({ type: "clipboard", text: msg.text ?? "" });
       }
     } else if (msg.type === "ack_clipboard") {
+      const isIme = msg.sequence !== undefined && this.pendingImeSequences.delete(msg.sequence);
       this.broadcastText({
         type: "ack_clipboard",
         sequence: msg.sequence?.toString() ?? "0",
+        ...(isIme ? { source: "ime" } : {}),
       });
     }
   }
@@ -1160,7 +1370,21 @@ export class DeviceStreamChannel {
           break;
         case "reset_video": {
           const now = Date.now();
-          if (now - this.lastClientResetAt >= RESET_VIDEO_COOLDOWN_MS) {
+          if (msg.reason === "decoder_fallback") {
+            // 浏览器异步硬解三级降级链允许短窗内最多 3 次突发关键帧请求，避免静止画面被 8s 冷却截断卡死
+            this.fallbackResetTimestamps = this.fallbackResetTimestamps.filter(
+              (ts) => now - ts < RESET_VIDEO_COOLDOWN_MS,
+            );
+            const lastFallback =
+              this.fallbackResetTimestamps[this.fallbackResetTimestamps.length - 1] ?? 0;
+            if (
+              this.fallbackResetTimestamps.length < FALLBACK_RESET_BURST_LIMIT &&
+              now - lastFallback >= FALLBACK_RESET_VIDEO_COOLDOWN_MS
+            ) {
+              this.fallbackResetTimestamps.push(now);
+              await client.resetVideo();
+            }
+          } else if (now - this.lastClientResetAt >= RESET_VIDEO_COOLDOWN_MS) {
             this.lastClientResetAt = now;
             await client.resetVideo();
           }
@@ -1180,13 +1404,31 @@ export class DeviceStreamChannel {
           break;
         }
         case "clipboard:set": {
-          if (this.guardOptions.getScrcpyConfig?.().clipboardSync === false) {
+          const isIme = msg.source === "ime" && Boolean(msg.paste);
+          if (!isIme && this.guardOptions.getScrcpyConfig?.().clipboardSync === false) {
+            this.sendText(sub.ws, {
+              type: "control_notice",
+              code: "clipboard_sync_disabled",
+            });
             break;
           }
           const seq = await client.setClipboard(String(msg.text ?? ""), {
             paste: Boolean(msg.paste),
           });
-          this.sendText(sub.ws, { type: "clipboard_sent", sequence: seq.toString() });
+          if (isIme) {
+            this.pendingImeSequences.add(seq);
+            if (this.pendingImeSequences.size > 64) {
+              const oldest = this.pendingImeSequences.values().next().value;
+              if (oldest !== undefined) {
+                this.pendingImeSequences.delete(oldest);
+              }
+            }
+          }
+          this.sendText(sub.ws, {
+            type: "clipboard_sent",
+            sequence: seq.toString(),
+            source: isIme ? "ime" : "clipboard",
+          });
           break;
         }
         case "clipboard:get":
@@ -1231,7 +1473,7 @@ export class ScrcpyStreamHub {
     this.pingTimer = setInterval(() => {
       for (const [id, ch] of this.channels.entries()) {
         ch.heartbeat();
-        if (ch.viewerCount === 0 && !ch.isRunning) {
+        if (ch.isIdle) {
           this.channels.delete(id);
         }
       }
@@ -1244,6 +1486,7 @@ export class ScrcpyStreamHub {
       | string
       | {
           transportAddr: string;
+          serverPath?: string;
           maxSize?: number;
           maxFps?: number;
           videoBitRate?: number;
@@ -1264,6 +1507,7 @@ export class ScrcpyStreamHub {
           : {
               deviceId,
               transportAddr: target.transportAddr,
+              serverPath: target.serverPath,
               maxSize: target.maxSize,
               maxFps: target.maxFps,
               videoBitRate: target.videoBitRate,
@@ -1315,6 +1559,30 @@ export class ScrcpyStreamHub {
     };
   }
 
+  /** 返回指定设备通道的实时诊断快照；无活跃通道时返回空态指标。 */
+  getChannelDiagnostics(deviceId: string): ScrcpyChannelDiagnostics {
+    const ch = this.channels.get(deviceId);
+    if (ch) {
+      return ch.getDiagnostics();
+    }
+    return {
+      running: false,
+      viewerCount: 0,
+      activeCodec: "h264",
+      hevcFallbackToH264: false,
+      width: 0,
+      height: 0,
+      gopFrames: 0,
+      gopBytes: 0,
+      backpressureDrops: 0,
+      evictedSlowClients: 0,
+      wsBufferedBytes: 0,
+      reconnectAttempts: 0,
+      lastFrameAt: 0,
+      screenSummary: this.getScreenSummary(deviceId),
+    };
+  }
+
   async setDeviceDisplayPower(deviceId: string, on: boolean): Promise<ScrcpyScreenStateSummary> {
     const ch = this.channels.get(deviceId);
     if (!ch?.isRunning) {
@@ -1346,6 +1614,13 @@ export class ScrcpyStreamHub {
     }
   }
 
+  /** 以指定业务关闭码断开全部通道上的 WS 订阅者（例如策略切换为 off 时）。 */
+  closeAllSubscribers(code: number, reason: string, errorCode?: string): void {
+    for (const ch of this.channels.values()) {
+      ch.closeSubscribers(code, reason, errorCode);
+    }
+  }
+
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     let url: URL;
     let deviceId: string;
@@ -1362,6 +1637,14 @@ export class ScrcpyStreamHub {
     if (!deviceId) {
       rejectUpgrade(socket, 400, "Bad Request");
       return true;
+    }
+
+    if (this.guardOptions.canAcceptUpgrade) {
+      const check = this.guardOptions.canAcceptUpgrade(deviceId);
+      if (!check.allowed) {
+        rejectUpgrade(socket, check.status, check.reason);
+        return true;
+      }
     }
 
     let totalSubscribers = 0;

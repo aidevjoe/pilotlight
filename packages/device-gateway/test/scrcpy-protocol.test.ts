@@ -66,12 +66,12 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     expect(key.byteLength).toBe(14);
     expect(Buffer.from(key).readUInt32BE(2)).toBe(4);
 
-    const clip = setClipboardMessage("你好scrcpy", 42n, { paste: true });
+    const clip = setClipboardMessage("\u4f60\u597dscrcpy", 42n, { paste: true });
     const clipBuf = Buffer.from(clip);
     expect(clipBuf.readUInt8(0)).toBe(9);
     expect(clipBuf.readBigUInt64BE(1)).toBe(42n);
     expect(clipBuf.readUInt8(9)).toBe(1);
-    expect(clipBuf.subarray(14).toString("utf8")).toBe("你好scrcpy");
+    expect(clipBuf.subarray(14).toString("utf8")).toBe("\u4f60\u597dscrcpy");
   });
 
   it("parses codec header, session meta, and fragmented video packets byte-by-byte", () => {
@@ -103,8 +103,8 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     expect(Array.from(collected[1]?.payload ?? [])).toEqual([0xaa, 0xbb, 0xcc]);
   });
 
-  it("parses clipboard, ack, skips UHID output, and throws on unknown device messages", () => {
-    const textBytes = Buffer.from("剪贴板内容", "utf8");
+  it("parses clipboard, ack, skips UHID output, and clears buffer after unknown device message", () => {
+    const textBytes = Buffer.from("clipboard-utf8-\u2713", "utf8");
     const clipMsg = Buffer.allocUnsafe(5 + textBytes.byteLength);
     clipMsg.writeUInt8(DEVICE_MSG_CLIPBOARD, 0);
     clipMsg.writeUInt32BE(textBytes.byteLength, 1);
@@ -123,11 +123,13 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     const reader = new ScrcpyDeviceMessageReader();
     const msgs = reader.feed(Buffer.concat([uhidMsg, clipMsg, ackMsg]));
     expect(msgs).toEqual([
-      { type: "clipboard", text: "剪贴板内容" },
+      { type: "clipboard", text: "clipboard-utf8-\u2713" },
       { type: "ack_clipboard", sequence: 99n },
     ]);
 
     expect(() => reader.feed(Uint8Array.from([250]))).toThrow("unknown device message type");
+    // Buffer must be reset on error so subsequent valid frames parse cleanly
+    expect(reader.feed(ackMsg)).toEqual([{ type: "ack_clipboard", sequence: 99n }]);
   });
 
   it("strips 1B dummy + 64B device_meta even when coalesced with codec, session_meta, and frames", async () => {
@@ -327,6 +329,82 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     await expect(client.start()).rejects.toThrow(/Device 192\.168\.1\.100:5555 is not connected/);
     expect(calls.some((c) => c[0] === "connect" && c[1] === "192.168.1.100:5555")).toBe(true);
     expect(calls.some((c) => c.includes("push"))).toBe(false);
+  });
+
+  it("disconnects stale wireless offline entries before reconnecting and tolerates brief TLS handshake offline", async () => {
+    const calls: string[][] = [];
+    let disconnected = false;
+    let stateChecksAfterConnect = 0;
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        calls.push(args);
+        if (args[0] === "disconnect") {
+          disconnected = true;
+          return {
+            exitCode: 0,
+            stdout: "disconnected 192.168.1.100:33879",
+            stderr: "",
+            combined: "",
+          };
+        }
+        if (args[0] === "connect") {
+          return {
+            exitCode: 0,
+            stdout: "connected to 192.168.1.100:33879",
+            stderr: "",
+            combined: "connected to 192.168.1.100:33879",
+          };
+        }
+        if (args.includes("get-state")) {
+          if (!disconnected) {
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr: "error: device offline",
+              combined: "error: device offline",
+            };
+          }
+          stateChecksAfterConnect += 1;
+          // First check after reconnect still shows transient offline during TLS auth, second check succeeds
+          if (stateChecksAfterConnect === 1) {
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr: "error: device offline",
+              combined: "error: device offline",
+            };
+          }
+          return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
+        }
+        if (args.includes("forward") && args.includes("--list")) {
+          throw new Error("stop-after-connected");
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      },
+      spawn: () => {
+        throw new Error("should not reach spawn in this test");
+      },
+    };
+
+    const client = new ScrcpyClient(
+      {
+        deviceId: "android:stale-offline",
+        transportAddr: "192.168.1.100:33879",
+        serverPath: "/dev/null",
+        connectTimeoutMs: 1_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    await expect(client.start()).rejects.toThrow("stop-after-connected");
+    const disconnectIdx = calls.findIndex(
+      (c) => c[0] === "disconnect" && c[1] === "192.168.1.100:33879",
+    );
+    const connectIdx = calls.findIndex((c) => c[0] === "connect" && c[1] === "192.168.1.100:33879");
+    expect(disconnectIdx).toBeGreaterThan(-1);
+    expect(connectIdx).toBeGreaterThan(disconnectIdx);
+    expect(stateChecksAfterConnect).toBe(2);
   });
 
   it("handles video socket TCP RST during control-channel handoff without uncaughtException", async () => {
@@ -674,6 +752,174 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
       }
       await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects invalid session dimensions and non-finite touch/scroll coordinates", () => {
+    const badMeta = Buffer.allocUnsafe(12);
+    badMeta.writeInt32BE(-0x80000000, 0);
+    badMeta.writeUInt32BE(99_999, 4);
+    badMeta.writeUInt32BE(2400, 8);
+    const reader = new ScrcpyStreamReader();
+    expect(() => reader.feed(Buffer.concat([encodeCodecId(CODEC_H264), badMeta]))).toThrow(
+      "invalid session video dimensions",
+    );
+
+    expect(() =>
+      injectTouchMessage({ action: ACTION_DOWN, x: Number.NaN, y: 100, width: 1080, height: 2400 }),
+    ).toThrow("finite numbers");
+    expect(() =>
+      injectScrollMessage({
+        x: 10,
+        y: 20,
+        width: 1080,
+        height: 2400,
+        hscroll: Number.POSITIVE_INFINITY,
+        vscroll: 0,
+      }),
+    ).toThrow("finite numbers");
+  });
+
+  it("aborts cleanly without spawning orphan server when stop() races with start()", async () => {
+    let releasePush: (() => void) | undefined;
+    let spawnCalls = 0;
+    let removedForwards = 0;
+
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        if (args.includes("push")) {
+          await new Promise<void>((resolve) => {
+            releasePush = resolve;
+          });
+        } else if (args.includes("forward") && args.includes("--remove")) {
+          removedForwards += 1;
+        }
+        return { exitCode: 0, stdout: "SIZE:-1\n", stderr: "", combined: "" };
+      },
+      spawn: () => {
+        spawnCalls += 1;
+        return {
+          stdout: (async function* () {})(),
+          exited: Promise.resolve(0),
+          kill: async () => {},
+        };
+      },
+    };
+
+    const client = new ScrcpyClient(
+      {
+        deviceId: "android:test-stop-race",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: "/dev/null",
+        connectTimeoutMs: 2_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    const startPromise = client.start();
+    // Wait until start() pauses inside pushServerBinary()
+    const deadline = Date.now() + 2_000;
+    while (!releasePush && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(releasePush).toBeDefined();
+
+    await client.stop();
+    releasePush?.();
+
+    await expect(startPromise).rejects.toThrow("stopped during startup");
+    expect(spawnCalls).toBe(0);
+    expect(removedForwards).toBe(0);
+  });
+
+  it("fails fast in connectTunnel when scrcpy-server exits before control channel connects", async () => {
+    let forwardPort = 0;
+    let forwardPortRedirect = 0;
+    let resolveExited: ((code: number | null) => void) | undefined;
+    const serverSockets: net.Socket[] = [];
+
+    const tcpServer = net.createServer((sock) => {
+      serverSockets.push(sock);
+      if (serverSockets.length === 1) {
+        sock.write(Buffer.from([0x00]));
+        // Simulate server crashing right after video dummy byte
+        setTimeout(() => resolveExited?.(1), 15);
+      } else {
+        sock.destroy();
+      }
+    });
+
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const addr = tcpServer.address();
+    forwardPort = typeof addr === "object" && addr ? addr.port : 0;
+
+    const origCreateConnection = net.createConnection;
+    let connAttempt = 0;
+    (net as { createConnection: typeof net.createConnection }).createConnection = ((
+      options: net.NetConnectOpts | string,
+      ...rest: unknown[]
+    ) => {
+      if (
+        typeof options === "object" &&
+        "port" in options &&
+        options.port === forwardPortRedirect
+      ) {
+        connAttempt += 1;
+        if (connAttempt >= 2) {
+          // Force control connect failure so loop checks procExitedCode immediately
+          const badSock = origCreateConnection({ host: "127.0.0.1", port: 1 });
+          return badSock;
+        }
+        return origCreateConnection({ ...options, port: forwardPort }, ...(rest as []));
+      }
+      return origCreateConnection(options as net.NetConnectOpts, ...(rest as []));
+    }) as typeof net.createConnection;
+
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        if (args.includes("forward") && args.some((a) => a.startsWith("tcp:"))) {
+          const tcpArg = args.find((a) => a.startsWith("tcp:"));
+          forwardPortRedirect = Number(tcpArg?.slice(4) ?? 0);
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      },
+      spawn: () => ({
+        stdout: (async function* () {
+          yield "MediaCodec encoder init failed\n";
+        })(),
+        exited: new Promise<number | null>((resolve) => {
+          resolveExited = resolve;
+        }),
+        kill: async () => {
+          resolveExited?.(1);
+        },
+      }),
+    };
+
+    const client = new ScrcpyClient(
+      {
+        deviceId: "android:test-fast-fail",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: "/dev/null",
+        connectTimeoutMs: 10_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    const startedAt = Date.now();
+    try {
+      await expect(client.start()).rejects.toThrow(/exited before control channel connected \(1\)/);
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+    } finally {
+      (net as { createConnection: typeof net.createConnection }).createConnection =
+        origCreateConnection;
+      await client.stop();
+      for (const s of serverSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
     }
   });
 });
