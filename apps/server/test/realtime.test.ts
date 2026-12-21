@@ -1388,4 +1388,87 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
 
     await channel.stop();
   });
+
+  it("maintains a GOP-aligned replay ring buffer and clears it on stop", async () => {
+    const { decodeReplayClip, REPLAY_CLIP_FRAME_CONFIG, REPLAY_CLIP_FRAME_KEY } = await import(
+      "@pilot/contracts"
+    );
+    let onVideoCb: ((packet: import("@pilot/contracts").VideoPacket) => void) | undefined;
+    const channel = new DeviceStreamChannel("dev-replay-ring", (deviceId, callbacks) => {
+      let running = false;
+      onVideoCb = callbacks.onVideo;
+      return {
+        deviceId,
+        get running() {
+          return running;
+        },
+        start: async () => {
+          running = true;
+        },
+        stop: async () => {
+          running = false;
+        },
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {},
+        setDisplayPower: async () => {},
+        resetVideo: async () => {},
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      };
+    });
+
+    await channel.ensureStarted();
+    expect(channel.exportRecentClip()).toBeNull();
+
+    const sps = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x20]);
+    const key1 = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x65, 0x01]);
+    const delta1 = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x02]);
+
+    onVideoCb?.({
+      payload: sps,
+      pts: 0n,
+      config: true,
+      keyFrame: false,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+    onVideoCb?.({
+      payload: key1,
+      pts: 1000n,
+      config: false,
+      keyFrame: true,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+    onVideoCb?.({
+      payload: delta1,
+      pts: 2000n,
+      config: false,
+      keyFrame: false,
+      session: false,
+      width: 1080,
+      height: 2400,
+    });
+
+    const exported = channel.exportRecentClip();
+    expect(exported).not.toBeNull();
+    if (!exported) return;
+    const decoded = decodeReplayClip(exported.bytes);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.meta.width).toBe(1080);
+    expect(decoded?.meta.height).toBe(2400);
+    // Always starts with Config followed by KeyFrame
+    expect(decoded?.frames[0]?.frameType).toBe(REPLAY_CLIP_FRAME_CONFIG);
+    expect(decoded?.frames[1]?.frameType).toBe(REPLAY_CLIP_FRAME_KEY);
+    expect(decoded?.frames).toHaveLength(3);
+
+    await channel.stop();
+    expect(channel.exportRecentClip()).toBeNull();
+  });
 });

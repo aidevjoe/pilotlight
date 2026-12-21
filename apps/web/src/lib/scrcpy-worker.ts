@@ -4,6 +4,7 @@ type WorkerInMessage =
   | { type: "init"; wsUrl: string; canvas: OffscreenCanvas }
   | { type: "send_json"; payload: Record<string, unknown> }
   | { type: "send_bin"; data: ArrayBuffer }
+  | { type: "record_tap"; enabled: boolean }
   | { type: "foreground" }
   | { type: "stop" };
 
@@ -17,7 +18,11 @@ self.onmessage = (event: MessageEvent<WorkerInMessage>) => {
       msg.wsUrl,
       msg.canvas,
       (out: ScrcpyEngineOutEvent) => {
-        self.postMessage(out);
+        if (out.type === "audio_packet" || out.type === "record_video") {
+          self.postMessage(out, { transfer: [out.payload.buffer] });
+        } else {
+          self.postMessage(out);
+        }
       },
       "unsupported_worker_webcodecs",
     );
@@ -26,6 +31,8 @@ self.onmessage = (event: MessageEvent<WorkerInMessage>) => {
     session?.sendJson(msg.payload);
   } else if (msg.type === "send_bin") {
     session?.sendBinary(msg.data);
+  } else if (msg.type === "record_tap") {
+    session?.setRecordTap(msg.enabled);
   } else if (msg.type === "foreground") {
     session?.handleForeground();
   } else if (msg.type === "stop") {

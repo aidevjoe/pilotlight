@@ -38,6 +38,8 @@ import {
   Undo2,
   Unlock,
   Upload,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from "lucide-react";
@@ -91,6 +93,8 @@ export interface ConsoleToolboxState {
   xrayActive: boolean;
   xrayLoading: boolean;
   logcatOpen: boolean;
+  videoRecording: boolean;
+  videoElapsedSec: number;
 }
 
 export interface DeviceScreenConsoleHandle {
@@ -100,6 +104,7 @@ export interface DeviceScreenConsoleHandle {
   toggleProbe: () => void;
   toggleXray: () => void;
   toggleLogcat: () => void;
+  toggleVideoRecord: () => void;
   enterFullscreen: () => void;
   togglePause: () => void;
 }
@@ -388,21 +393,31 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onSizeChangeRef.current?.(next);
     }, []);
 
+    const activeDisplayMode = deviceScrcpyOverride?.newDisplay ?? "";
+
     const handleApplyDeviceQuality = useCallback(
       async (preset: "inherit" | ScrcpyQualityPresetKey) => {
         if (qualitySaving || platform !== "android") return;
         setQualityMenuOpen(false);
         setQualitySaving(true);
         try {
+          const carried: Partial<DeviceScrcpyOverride> = {
+            ...(deviceScrcpyOverride?.videoCodec
+              ? { videoCodec: deviceScrcpyOverride.videoCodec }
+              : {}),
+            ...(deviceScrcpyOverride?.newDisplay
+              ? { newDisplay: deviceScrcpyOverride.newDisplay }
+              : {}),
+          };
           const nextOverride: DeviceScrcpyOverride | null =
             preset === "inherit"
-              ? null
+              ? Object.keys(carried).length > 0
+                ? carried
+                : null
               : {
                   preset,
                   ...SCRCPY_QUALITY_PRESETS[preset],
-                  ...(deviceScrcpyOverride?.videoCodec
-                    ? { videoCodec: deviceScrcpyOverride.videoCodec }
-                    : {}),
+                  ...carried,
                 };
           await api.updateDevice(deviceId, { scrcpyOverride: nextOverride });
           await refreshDevices();
@@ -424,6 +439,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       },
       [
         deviceId,
+        deviceScrcpyOverride?.newDisplay,
         deviceScrcpyOverride?.videoCodec,
         onNotify,
         platform,
@@ -431,6 +447,42 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         refreshDevices,
         t,
       ],
+    );
+
+    const handleApplyDisplayMode = useCallback(
+      async (mode: "" | "1080x1920/320" | "1920x1080/240") => {
+        if (qualitySaving || platform !== "android") return;
+        setQualityMenuOpen(false);
+        setQualitySaving(true);
+        try {
+          const base: DeviceScrcpyOverride = { ...(deviceScrcpyOverride ?? {}) };
+          if (mode) {
+            base.newDisplay = mode;
+          } else {
+            delete base.newDisplay;
+          }
+          const nextOverride = Object.keys(base).length > 0 ? base : null;
+          await api.updateDevice(deviceId, { scrcpyOverride: nextOverride });
+          await refreshDevices();
+          onNotify?.(t("devices.console.displayUpdatedToast"), {
+            tone: "success",
+            detail:
+              mode === ""
+                ? t("devices.console.displayMain")
+                : mode === "1080x1920/320"
+                  ? t("devices.console.displayVirtualPortrait")
+                  : t("devices.console.displayVirtualLandscape"),
+          });
+        } catch (err) {
+          onNotify?.(t("devices.console.qualityUpdateFailed"), {
+            tone: "danger",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          setQualitySaving(false);
+        }
+      },
+      [deviceId, deviceScrcpyOverride, onNotify, platform, qualitySaving, refreshDevices, t],
     );
 
     const iosCastDisabled = platform === "ios" && iosCastMode === "off";
@@ -972,6 +1024,74 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onTelemetryChangeRef.current?.(telemetry);
     }, []);
 
+    const [audioAvailable, setAudioAvailable] = useState(false);
+    const [audioEnabled, setAudioEnabled] = useState(false);
+    const [mp4Recording, setMp4Recording] = useState(false);
+    const [mp4ElapsedSec, setMp4ElapsedSec] = useState(0);
+
+    useEffect(() => {
+      if (!audioAvailable) {
+        setAudioEnabled(false);
+      }
+    }, [audioAvailable]);
+
+    useEffect(() => {
+      if (!mp4Recording) {
+        setMp4ElapsedSec(0);
+        return;
+      }
+      const startedAt = Date.now();
+      const timer = window.setInterval(() => {
+        setMp4ElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+      }, 500);
+      return () => window.clearInterval(timer);
+    }, [mp4Recording]);
+
+    // 切换设备时重置本地音频与录屏状态
+    useEffect(() => {
+      void deviceId;
+      setAudioAvailable(false);
+      setAudioEnabled(false);
+      setMp4Recording(false);
+    }, [deviceId]);
+
+    const handleToggleAudio = useCallback(() => {
+      const next = !audioEnabled;
+      const ok = playerRef.current?.setAudioEnabled(next) ?? false;
+      if (ok) {
+        setAudioEnabled(next);
+      } else if (next) {
+        onNotify?.(t("devices.console.audioUnsupported"), { tone: "danger" });
+      }
+    }, [audioEnabled, onNotify, t]);
+
+    const handleToggleMp4Record = useCallback(() => {
+      if (!mp4Recording) {
+        const started = playerRef.current?.startRecording() ?? false;
+        if (started) {
+          setMp4Recording(true);
+        }
+        return;
+      }
+      const blob = playerRef.current?.stopRecording() ?? null;
+      setMp4Recording(false);
+      if (!blob) {
+        onNotify?.(t("devices.console.mp4RecordEmpty"), { tone: "info" });
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safeId = deviceId.replace(/[^a-zA-Z0-9._-]/g, "_");
+      a.href = url;
+      a.download = `scrcpy-${safeId}-${Date.now()}.mp4`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5_000);
+      onNotify?.(t("devices.console.mp4RecordSaved"), {
+        tone: "success",
+        detail: `${(blob.size / (1024 * 1024)).toFixed(2)} MB`,
+      });
+    }, [deviceId, mp4Recording, onNotify, t]);
+
     // 定期拉取 iOS 真实锁屏/亮屏状态，供单一电源按钮实时切换展示
     const refreshIosPower = useCallback(
       async (force = false) => {
@@ -1308,6 +1428,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         xrayActive: Boolean(xrayData),
         xrayLoading,
         logcatOpen: effectiveLogcatOpen,
+        videoRecording: mp4Recording,
+        videoElapsedSec: mp4ElapsedSec,
       });
     }, [
       onToolboxStateChange,
@@ -1317,6 +1439,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       xrayData,
       xrayLoading,
       effectiveLogcatOpen,
+      mp4Recording,
+      mp4ElapsedSec,
     ]);
 
     const openToolsWithMode = useCallback((initial: ScreenToolsMode = "elements") => {
@@ -1333,6 +1457,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         toggleProbe: () => handleToggleProbe(),
         toggleXray: () => handleToggleXray(),
         toggleLogcat: () => handleToggleLogcat(),
+        toggleVideoRecord: () => handleToggleMp4Record(),
         enterFullscreen: () => {
           void enterFullscreen();
         },
@@ -1345,6 +1470,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         handleToggleProbe,
         handleToggleXray,
         handleToggleLogcat,
+        handleToggleMp4Record,
       ],
     );
 
@@ -1488,6 +1614,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               onStatusEvent={handleStreamStatusEvent}
               onFpsChange={setFps}
               onTelemetryChange={handleTelemetryChange}
+              onAudioStateChange={setAudioAvailable}
               onSizeChange={handleScreenSizeChange}
               onScreenSummaryChange={handleScreenSummary}
               onNotify={onNotify}
@@ -2029,6 +2156,36 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       </PopoverMenuItem>
                     );
                   })}
+                  <PopoverMenuDivider />
+                  <PopoverMenuLabel>{t("devices.console.displayMenuTitle")}</PopoverMenuLabel>
+                  {(
+                    [
+                      { key: "", label: t("devices.console.displayMain") },
+                      {
+                        key: "1080x1920/320",
+                        label: t("devices.console.displayVirtualPortrait"),
+                      },
+                      {
+                        key: "1920x1080/240",
+                        label: t("devices.console.displayVirtualLandscape"),
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = activeDisplayMode === opt.key;
+                    return (
+                      <PopoverMenuItem
+                        key={opt.key || "main"}
+                        role="menuitemradio"
+                        active={selected}
+                        onClick={() => void handleApplyDisplayMode(opt.key)}
+                      >
+                        <span className="pl-console-quality-check" aria-hidden="true">
+                          {selected ? <Check size={13} /> : null}
+                        </span>
+                        <span>{opt.label}</span>
+                      </PopoverMenuItem>
+                    );
+                  })}
                   {onOpenSettings && (
                     <>
                       <PopoverMenuDivider />
@@ -2059,6 +2216,27 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               </span>
             )}
             <div className="pl-console-meta-actions">
+              {platform === "android" && audioAvailable && (
+                <Button
+                  variant={audioEnabled ? "accent-soft" : "ghost"}
+                  size="sm"
+                  iconOnly
+                  aria-pressed={audioEnabled}
+                  title={
+                    audioEnabled
+                      ? t("devices.console.audioMuteTitle")
+                      : t("devices.console.audioUnmuteTitle")
+                  }
+                  aria-label={
+                    audioEnabled
+                      ? t("devices.console.audioMuteTitle")
+                      : t("devices.console.audioUnmuteTitle")
+                  }
+                  onClick={handleToggleAudio}
+                >
+                  {audioEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"

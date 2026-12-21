@@ -78,6 +78,7 @@ export function DeviceFormModal({
   const [castingCodec, setCastingCodec] = useState<"inherit" | ScrcpyVideoCodecPreference>(
     "inherit",
   );
+  const [castingDisplay, setCastingDisplay] = useState<string>("");
   const [existingCustomOverride, setExistingCustomOverride] = useState<DeviceScrcpyOverride | null>(
     null,
   );
@@ -175,6 +176,7 @@ export function DeviceFormModal({
       if (!override) {
         setCastingPreset("inherit");
         setCastingCodec("inherit");
+        setCastingDisplay("");
       } else {
         const resolvedPreset =
           override.preset && override.preset !== "custom"
@@ -192,6 +194,7 @@ export function DeviceFormModal({
               : "inherit";
         setCastingPreset(resolvedPreset);
         setCastingCodec(override.videoCodec ?? "inherit");
+        setCastingDisplay(override.newDisplay ?? "");
       }
       return;
     }
@@ -199,6 +202,7 @@ export function DeviceFormModal({
     setExistingCustomOverride(null);
     setCastingPreset("inherit");
     setCastingCodec("inherit");
+    setCastingDisplay("");
 
     const preset = target.preset;
     const nextPlatform = preset?.platform ?? "android";
@@ -314,7 +318,7 @@ export function DeviceFormModal({
 
   const buildScrcpyOverridePayload = (): DeviceScrcpyOverride | null | undefined => {
     if (platform !== "android") return undefined;
-    if (castingPreset === "inherit" && castingCodec === "inherit") {
+    if (castingPreset === "inherit" && castingCodec === "inherit" && !castingDisplay) {
       return null;
     }
     const next: DeviceScrcpyOverride = {};
@@ -328,6 +332,11 @@ export function DeviceFormModal({
       next.videoCodec = castingCodec;
     } else {
       delete next.videoCodec;
+    }
+    if (castingDisplay) {
+      next.newDisplay = castingDisplay;
+    } else {
+      delete next.newDisplay;
     }
     return Object.keys(next).length > 0 ? next : null;
   };
@@ -559,7 +568,8 @@ export function DeviceFormModal({
           key={`adv:${modalSessionKey}`}
           title={t("devices.form.advancedExpand")}
           defaultOpen={
-            platform === "android" && (castingPreset !== "inherit" || castingCodec !== "inherit")
+            platform === "android" &&
+            (castingPreset !== "inherit" || castingCodec !== "inherit" || Boolean(castingDisplay))
           }
         >
           {!editing && (
@@ -591,7 +601,7 @@ export function DeviceFormModal({
                   : {}),
               }}
             >
-              <div className={editing ? "pl-grid pl-grid-2" : undefined}>
+              <div className="pl-grid pl-grid-2">
                 <label className="pl-field pl-mb-0">
                   <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
                   <Select
@@ -630,6 +640,26 @@ export function DeviceFormModal({
                     </Select>
                   </label>
                 )}
+                <label className="pl-field pl-mb-0">
+                  <span className="pl-label">{t("devices.console.displayMenuTitle")}</span>
+                  <Select
+                    value={castingDisplay}
+                    onChange={(e) => setCastingDisplay(e.target.value)}
+                  >
+                    <option value="">{t("devices.console.displayMain")}</option>
+                    <option value="1080x1920/320">
+                      {t("devices.console.displayVirtualPortrait")}
+                    </option>
+                    <option value="1920x1080/240">
+                      {t("devices.console.displayVirtualLandscape")}
+                    </option>
+                    {castingDisplay &&
+                      castingDisplay !== "1080x1920/320" &&
+                      castingDisplay !== "1920x1080/240" && (
+                        <option value={castingDisplay}>{castingDisplay}</option>
+                      )}
+                  </Select>
+                </label>
               </div>
               <div className="muted pl-text-xs">{t("devices.form.castingPresetHint")}</div>
             </div>

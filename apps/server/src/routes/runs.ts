@@ -8,6 +8,9 @@ import {
   type LogKind,
   type LogLevel,
   type PipelineStep,
+  parseReplayClipHeader,
+  REPLAY_CLIP_ARTIFACT_NAME,
+  REPLAY_CLIP_MIME,
   type TargetKind,
   ValidationError,
 } from "@pilot/contracts";
@@ -217,6 +220,30 @@ export async function routeRunRequests(
     return true;
   }
 
+  const failureSnapshotClipMatch = /^\/api\/runs\/([^/]+)\/failure-snapshot\/clip$/.exec(pathname);
+  if (method === "GET" && failureSnapshotClipMatch?.[1]) {
+    const runId = safeDecodeURIComponent(failureSnapshotClipMatch[1]).trim();
+    const clipRecord = ctx.runRepo
+      .listArtifacts(runId)
+      .find((a) => a.name === REPLAY_CLIP_ARTIFACT_NAME || a.mimeType === REPLAY_CLIP_MIME);
+    if (!clipRecord) {
+      sendJson(res, 404, { error: "CLIP_NOT_FOUND", runId });
+      return true;
+    }
+    const content = ctx.artifactStore.readContent(clipRecord);
+    if (!content) {
+      sendJson(res, 404, { error: "CLIP_FILE_MISSING", runId });
+      return true;
+    }
+    res.statusCode = 200;
+    applySecurityHeaders(res);
+    res.setHeader("Content-Type", REPLAY_CLIP_MIME);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("Content-Length", String(content.byteLength));
+    res.end(content);
+    return true;
+  }
+
   const failureSnapshotImageMatch = /^\/api\/runs\/([^/]+)\/failure-snapshot\/image$/.exec(
     pathname,
   );
@@ -243,9 +270,27 @@ export async function routeRunRequests(
       sendJson(res, 404, { error: "SNAPSHOT_NOT_FOUND", runId });
       return true;
     }
+    const clipRecord = ctx.runRepo
+      .listArtifacts(runId)
+      .find((a) => a.name === REPLAY_CLIP_ARTIFACT_NAME || a.mimeType === REPLAY_CLIP_MIME);
+    const clipHeader = clipRecord
+      ? (() => {
+          const head = ctx.artifactStore.readHeader(clipRecord, 30);
+          if (!head) return null;
+          const parsed = parseReplayClipHeader(head);
+          return parsed
+            ? {
+                ...parsed,
+                sizeBytes: clipRecord.sizeBytes,
+                url: `/api/runs/${encodeURIComponent(meta.runId)}/failure-snapshot/clip`,
+              }
+            : null;
+        })()
+      : null;
     sendJson(res, 200, {
       ...meta,
       imageUrl: `/api/runs/${encodeURIComponent(meta.runId)}/failure-snapshot/image`,
+      ...(clipHeader ? { clip: clipHeader } : {}),
     });
     return true;
   }

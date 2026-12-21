@@ -4,6 +4,7 @@ import { stat } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import type {
+  AudioPacket,
   DeviceMessage,
   ScrcpyClientContract,
   ScrcpyConfig,
@@ -22,6 +23,7 @@ import {
   ANDROID_KEYCODE_VOLUME_DOWN,
   ANDROID_KEYCODE_VOLUME_UP,
   ANDROID_KEYCODE_WAKEUP,
+  CODEC_OPUS,
   COPY_KEY_NONE,
   collapsePanelsMessage,
   expandNotificationPanelMessage,
@@ -33,6 +35,7 @@ import {
   keycodeMessage,
   resetVideoMessage,
   rotateDeviceMessage,
+  ScrcpyAudioStreamReader,
   ScrcpyDeviceMessageReader,
   ScrcpyStreamReader,
   setClipboardMessage,
@@ -109,6 +112,8 @@ async function isPortLive(port: number): Promise<boolean> {
 
 export interface ScrcpyClientCallbacks {
   onVideo?: (packet: VideoPacket) => void;
+  onAudio?: (packet: AudioPacket) => void;
+  onAudioState?: (available: boolean, codec?: "opus") => void;
   onFirstFrame?: () => void;
   onError?: (error: Error) => void;
   onDeviceMessage?: (message: DeviceMessage) => void;
@@ -126,6 +131,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private procExitedCode?: number | null;
   private recentServerLogs: string[] = [];
   private videoSock?: net.Socket;
+  private audioSock?: net.Socket;
   private controlSock?: net.Socket;
   private readonly handoffErrorGuards = new WeakMap<
     net.Socket,
@@ -156,6 +162,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
       videoBitRate: config.videoBitRate ?? 4_000_000,
       iFrameInterval: config.iFrameInterval ?? 2,
       videoCodec: config.videoCodec ?? "h264",
+      audio: config.audio ?? true,
+      audioBitRate: config.audioBitRate ?? 128_000,
+      newDisplay: config.newDisplay,
       stayAwake: config.stayAwake ?? true,
       powerOffOnClose: config.powerOffOnClose ?? true,
       cleanup: config.cleanup ?? true,
@@ -347,12 +356,19 @@ export class ScrcpyClient implements ScrcpyClientContract {
     // 避免 spawn 后 forward 失败时产生未处理拒绝
     fwdPromise.catch(() => {});
 
+    const isVirtualDisplay = Boolean(this.config.newDisplay);
     const params = [
       `scid=${scidHex}`,
       "log_level=info",
       "tunnel_forward=true",
       "video=true",
-      "audio=false",
+      ...(this.config.audio
+        ? [
+            "audio=true",
+            "audio_codec=opus",
+            `audio_bit_rate=${this.config.audioBitRate ?? 128_000}`,
+          ]
+        : ["audio=false"]),
       "control=true",
       "send_frame_meta=true",
       "send_stream_meta=true",
@@ -362,10 +378,18 @@ export class ScrcpyClient implements ScrcpyClientContract {
       `max_fps=${this.config.maxFps}`,
       // latency=0 / max-bframes=0：要求编码器低延迟出帧且不使用 B 帧（不支持的编码器会忽略未知键），降低编码端排队延迟
       `video_codec_options=i-frame-interval=${this.config.iFrameInterval},latency:int=0,max-bframes:int=0`,
-      `stay_awake=${this.config.stayAwake}`,
-      `power_off_on_close=${this.config.powerOffOnClose}`,
+      // 虚拟副屏模式独立运行且自带 FLAG_ALWAYS_UNLOCKED，不唤醒也不干涉物理主屏开关
+      `stay_awake=${isVirtualDisplay ? false : this.config.stayAwake}`,
+      `power_off_on_close=${isVirtualDisplay ? false : this.config.powerOffOnClose}`,
       `cleanup=${this.config.cleanup}`,
-      `power_on=${this.config.powerOn}`,
+      `power_on=${isVirtualDisplay ? false : this.config.powerOn}`,
+      ...(this.config.newDisplay
+        ? [
+            this.config.newDisplay === "auto"
+              ? "new_display"
+              : `new_display=${this.config.newDisplay}`,
+          ]
+        : []),
     ];
 
     this.proc = this.executor.spawn(
@@ -390,6 +414,10 @@ export class ScrcpyClient implements ScrcpyClientContract {
     const { sock: videoSock, initialData } = await this.acceptVideo(port);
     this.videoSock = videoSock;
     this.assertNotStopped();
+    if (this.config.audio) {
+      this.audioSock = await this.connectTunnel(port);
+      this.assertNotStopped();
+    }
     this.controlSock = await this.connectTunnel(port);
     this.assertNotStopped();
     const videoHandoffErr = this.handoffErrorGuards.get(videoSock)?.error;
@@ -403,7 +431,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
     if (controlHandoffErr) {
       throw controlHandoffErr;
     }
-    this.startLoops(this.videoSock, initialData, this.controlSock);
+    this.startLoops(this.videoSock, initialData, this.controlSock, this.audioSock);
   }
 
   private drainServerOutput(proc: U2SpawnedProcess): void {
@@ -439,6 +467,10 @@ export class ScrcpyClient implements ScrcpyClientContract {
     const videoSock = this.videoSock;
     this.videoSock = undefined;
     videoSock?.destroy();
+
+    const audioSock = this.audioSock;
+    this.audioSock = undefined;
+    audioSock?.destroy();
 
     const controlSock = this.controlSock;
     this.controlSock = undefined;
@@ -717,7 +749,12 @@ export class ScrcpyClient implements ScrcpyClientContract {
     );
   }
 
-  private startLoops(videoSock: net.Socket, initialData: Buffer, controlSock: net.Socket): void {
+  private startLoops(
+    videoSock: net.Socket,
+    initialData: Buffer,
+    controlSock: net.Socket,
+    audioSock?: net.Socket,
+  ): void {
     const stripper = new ScrcpyStreamPrefixStripper();
     const videoReader = new ScrcpyStreamReader();
 
@@ -764,6 +801,50 @@ export class ScrcpyClient implements ScrcpyClientContract {
       }
     });
     this.detachHandoffErrorGuard(videoSock);
+
+    if (audioSock) {
+      const audioReader = new ScrcpyAudioStreamReader();
+      let audioNotified = false;
+      const markAudioUnavailable = () => {
+        if (audioNotified) {
+          audioNotified = false;
+          this.callbacks.onAudioState?.(false);
+        }
+      };
+      audioSock.on("data", (chunk: Buffer) => {
+        if (this.stopped) {
+          return;
+        }
+        try {
+          const packets = audioReader.feed(chunk);
+          if (audioReader.disabled) {
+            markAudioUnavailable();
+            if (!audioSock.destroyed) {
+              audioSock.destroy();
+            }
+            return;
+          }
+          if (!audioNotified && audioReader.codec === CODEC_OPUS) {
+            audioNotified = true;
+            this.callbacks.onAudioState?.(true, "opus");
+          }
+          for (const packet of packets) {
+            this.callbacks.onAudio?.(packet);
+          }
+        } catch {
+          // 音频流异常不影响视频与触控主通道，静默关闭音频通道
+          markAudioUnavailable();
+          if (!audioSock.destroyed) {
+            audioSock.destroy();
+          }
+        }
+      });
+      audioSock.on("close", markAudioUnavailable);
+      audioSock.on("error", () => {
+        markAudioUnavailable();
+      });
+      this.detachHandoffErrorGuard(audioSock);
+    }
 
     const msgReader = new ScrcpyDeviceMessageReader();
     controlSock.on("data", (chunk: Buffer) => {

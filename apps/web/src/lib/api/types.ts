@@ -303,6 +303,18 @@ export interface RunHealthReport {
   abnormalEnvs: RunHealthAbnormalEnv[];
 }
 
+export interface RunFailureClipPayload {
+  codec: "h264" | "h265";
+  width: number;
+  height: number;
+  startTsMs: number;
+  endTsMs: number;
+  durationMs: number;
+  frameCount: number;
+  sizeBytes: number;
+  url: string;
+}
+
 export interface RunFailureSnapshotPayload {
   runId: string;
   deviceId: string;
@@ -313,6 +325,7 @@ export interface RunFailureSnapshotPayload {
   actions: DeviceActionEvent[];
   errorMessage?: string;
   imageUrl: string;
+  clip?: RunFailureClipPayload;
 }
 
 export interface InspectNodeItem {

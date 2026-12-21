@@ -760,6 +760,8 @@ export const api = {
     request<RunFailureSnapshotPayload>(`/api/runs/${encodeURIComponent(runId)}/failure-snapshot`),
   runFailureSnapshotImageUrl: (runId: string) =>
     `/api/runs/${encodeURIComponent(runId)}/failure-snapshot/image`,
+  runFailureSnapshotClipUrl: (runId: string) =>
+    `/api/runs/${encodeURIComponent(runId)}/failure-snapshot/clip`,
   clearRuns: (opts?: { targetId?: string; targetKind?: TargetKind }) => {
     const q = new URLSearchParams();
     if (opts?.targetId) q.set("targetId", opts.targetId);

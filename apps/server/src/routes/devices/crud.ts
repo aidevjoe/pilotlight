@@ -2,6 +2,7 @@ import {
   type DeviceScrcpyOverride,
   extractDeviceScrcpyOverride,
   isScrcpyQualityPresetKey,
+  normalizeScrcpyNewDisplay,
   SCRCPY_QUALITY_PRESETS,
   ValidationError,
 } from "@pilot/contracts";
@@ -88,6 +89,14 @@ function parseScrcpyOverrideInput(raw: unknown): DeviceScrcpyOverride | null | u
       throw new ValidationError(`Invalid scrcpyOverride.videoCodec: ${String(obj.videoCodec)}`);
     }
     out.videoCodec = obj.videoCodec;
+  }
+
+  if (obj.newDisplay !== undefined && obj.newDisplay !== null && obj.newDisplay !== "") {
+    const normalized = normalizeScrcpyNewDisplay(obj.newDisplay);
+    if (!normalized) {
+      throw new ValidationError(`Invalid scrcpyOverride.newDisplay: ${String(obj.newDisplay)}`);
+    }
+    out.newDisplay = normalized;
   }
 
   return Object.keys(out).length > 0 ? out : null;

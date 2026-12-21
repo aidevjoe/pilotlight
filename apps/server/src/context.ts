@@ -431,6 +431,7 @@ export function createControlPlaneContext(options: {
           scheduleRepo,
           patrolRepo,
           runRepo,
+          artifactStore,
           eventBus,
           approvalManager,
         })

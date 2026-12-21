@@ -1,4 +1,4 @@
-import type { DeviceMessage, VideoPacket } from "@pilot/contracts";
+import type { AudioPacket, DeviceMessage, VideoPacket } from "@pilot/contracts";
 
 export const CODEC_H264 = 0x68323634;
 export const CODEC_H265 = 0x68323635;
@@ -407,6 +407,74 @@ export class ScrcpyStreamReader {
         session: false,
         width: this.width,
         height: this.height,
+      });
+    }
+
+    return packets;
+  }
+}
+
+export const CODEC_OPUS = 0x6f707573; // "opus"
+const MAX_AUDIO_PACKET_BYTES = 1024 * 1024;
+
+/**
+ * 解析 Scrcpy 音频流（4 字节 codec 头 + [8B flags+pts][4B size][payload]）；
+ * 设备不支持音频（Android < 11）时会发送 codec=0/1 并断开，此处静默标记 disabled。
+ */
+export class ScrcpyAudioStreamReader {
+  private buf: Buffer = Buffer.alloc(0);
+  private headerDone = false;
+  codec = 0;
+  disabled = false;
+
+  feed(data: Uint8Array): AudioPacket[] {
+    if (this.disabled || data.byteLength === 0) {
+      return [];
+    }
+    this.buf = this.buf.byteLength === 0 ? Buffer.from(data) : Buffer.concat([this.buf, data]);
+    const packets: AudioPacket[] = [];
+
+    while (true) {
+      if (!this.headerDone) {
+        if (this.buf.byteLength < 4) {
+          break;
+        }
+        this.codec = this.buf.readUInt32BE(0);
+        this.buf = this.buf.subarray(4);
+        this.headerDone = true;
+        // scrcpy 协议：0 = 音频被设备端禁用，1 = 音频编码器初始化失败
+        if (this.codec === 0 || this.codec === 1) {
+          this.disabled = true;
+          this.buf = Buffer.alloc(0);
+          return packets;
+        }
+      }
+
+      if (this.buf.byteLength < 12) {
+        break;
+      }
+      const flags = this.buf.readBigUInt64BE(0);
+      const size = this.buf.readUInt32BE(8);
+      if (size > MAX_AUDIO_PACKET_BYTES) {
+        this.disabled = true;
+        this.buf = Buffer.alloc(0);
+        throw new Error(`invalid audio frame size: ${size}`);
+      }
+      if (this.buf.byteLength < 12 + size) {
+        break;
+      }
+      const isConfig = (flags & FLAG_CONFIG) !== 0n;
+      const frameType = isConfig ? 3 : 4;
+      const framed = Buffer.allocUnsafe(1 + size);
+      framed.writeUInt8(frameType, 0);
+      this.buf.copy(framed, 1, 12, 12 + size);
+      this.buf = this.buf.subarray(12 + size);
+      packets.push({
+        payload: framed.subarray(1),
+        framed,
+        codec: this.codec,
+        pts: flags & ~(FLAG_SESSION | FLAG_CONFIG | FLAG_KEY_FRAME),
+        config: isConfig,
       });
     }
 

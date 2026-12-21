@@ -370,6 +370,7 @@ export async function probeDeviceHealth(
         videoBitRate: resolvedScrcpy.videoBitRate,
         iFrameInterval: resolvedScrcpy.iFrameInterval,
         videoCodec: resolvedScrcpy.videoCodec,
+        ...(resolvedScrcpy.newDisplay ? { newDisplay: resolvedScrcpy.newDisplay } : {}),
       },
       policy: {
         mode: policySnap.mode,

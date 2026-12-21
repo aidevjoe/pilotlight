@@ -1,11 +1,18 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import type {
-  DeviceMessage,
-  ScrcpyChannelDiagnostics,
-  ScrcpyPolicyConfig,
-  ScrcpyScreenSummary,
-  VideoPacket,
+import {
+  type AudioPacket,
+  type DeviceMessage,
+  encodeReplayClip,
+  REPLAY_CLIP_FRAME_CONFIG,
+  REPLAY_CLIP_FRAME_DELTA,
+  REPLAY_CLIP_FRAME_KEY,
+  type ReplayClipFrame,
+  type ReplayClipMeta,
+  type ScrcpyChannelDiagnostics,
+  type ScrcpyPolicyConfig,
+  type ScrcpyScreenSummary,
+  type VideoPacket,
 } from "@pilot/contracts";
 import {
   type AndroidPowerState,
@@ -17,6 +24,8 @@ import { type WebSocket, WebSocketServer } from "ws";
 export const FRAME_TYPE_CONFIG = 0;
 export const FRAME_TYPE_KEY = 1;
 export const FRAME_TYPE_DELTA = 2;
+export const FRAME_TYPE_AUDIO_CONFIG = 3;
+export const FRAME_TYPE_AUDIO_DATA = 4;
 export const WS_CLOSE_POLICY_DISABLED = 4003;
 
 const CTRL_BIN_TOUCH = 0x01;
@@ -32,6 +41,10 @@ const MAX_SUBSCRIBER_BUFFERED_BYTES = 256 * 1024;
 const HARD_MAX_SUBSCRIBER_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MAX_GOP_CACHE_BYTES = 1_536 * 1024;
 const MAX_GOP_CACHE_FRAMES = 120;
+// 失败现场环形回放缓冲：按完整 GOP 保留最近 10 秒，上限 4 MB / 600 帧，仅驻留内存、通道停止即释放
+const REPLAY_RING_MAX_DURATION_MS = 10_000;
+const REPLAY_RING_MAX_BYTES = 4 * 1024 * 1024;
+const REPLAY_RING_MAX_FRAMES = 600;
 // 仅在短 GOP（帧数与年龄均可控）时直接重放，避免新订阅者瞬时灌入上百帧冲爆浏览器解码队列
 const MAX_GOP_REPLAY_FRAMES = 15;
 const MAX_GOP_REPLAY_AGE_MS = 800;
@@ -120,6 +133,19 @@ interface SubscriberState {
   alive: boolean;
   needKeyFrame: boolean;
   supportsHevc: boolean;
+  audioEnabled: boolean;
+}
+
+interface ReplayRingGop {
+  codec: "h264" | "h265";
+  width: number;
+  height: number;
+  configPayload: Uint8Array;
+  startTsMs: number;
+  endTsMs: number;
+  totalBytes: number;
+  truncated: boolean;
+  frames: Array<{ frameType: 1 | 2; tsMs: number; payload: Uint8Array }>;
 }
 
 export class DeviceStreamChannel {
@@ -128,10 +154,17 @@ export class DeviceStreamChannel {
   private restartChain: Promise<void> = Promise.resolve();
   private lifecycleGen = 0;
   private lastConfigFrame?: Uint8Array;
+  private lastConfigPayload?: Uint8Array;
+  private lastAudioConfigFrame?: Uint8Array;
+  private audioAvailable = false;
+  private audioCodec: "opus" | null = null;
   private lastGopFrames: Buffer[] = [];
   private gopCacheBytes = 0;
   private gopCacheValid = false;
   private gopStartAt = 0;
+  private replayGops: ReplayRingGop[] = [];
+  private replayRingBytes = 0;
+  private replayRingFrames = 0;
   private width = 0;
   private height = 0;
   private videoCodec: "h264" | "h265" = "h264";
@@ -345,7 +378,10 @@ export class DeviceStreamChannel {
         return;
       }
 
-      const cfg = this.guardOptions.getScrcpyConfig?.();
+      const cfg = this.guardOptions.getScrcpyConfig?.(this.deviceId);
+      if (cfg?.newDisplay) {
+        return;
+      }
       const baseIntervalMs = Math.max(1_000, (cfg?.screenGuardInterval ?? 5) * 1_000);
       // 投屏帧流持续顺畅且物理屏已知熄灭未锁屏时，降低 dumpsys 轮询频率以减少无线 ADB 抖动
       const streamHealthyAndOff =
@@ -539,6 +575,7 @@ export class DeviceStreamChannel {
       alive: true,
       needKeyFrame: true,
       supportsHevc: options?.supportsHevc ?? false,
+      audioEnabled: false,
     };
     this.subscribers.add(sub);
     this.onViewerCountChange?.(this.deviceId, this.subscribers.size);
@@ -591,6 +628,8 @@ export class DeviceStreamChannel {
       height: this.height,
       codec: this.videoCodec,
       running: this.isRunning,
+      audioAvailable: this.audioAvailable,
+      audioCodec: this.audioCodec ?? undefined,
     });
     this.sendText(sub.ws, {
       type: "screen_state",
@@ -657,6 +696,146 @@ export class DeviceStreamChannel {
     this.gopStartAt = 0;
   }
 
+  private clearReplayRing(): void {
+    this.replayGops = [];
+    this.replayRingBytes = 0;
+    this.replayRingFrames = 0;
+  }
+
+  private trimReplayRing(nowMs: number): void {
+    while (this.replayGops.length > 1) {
+      const oldest = this.replayGops[0];
+      if (!oldest) {
+        break;
+      }
+      const expired = nowMs - oldest.endTsMs > REPLAY_RING_MAX_DURATION_MS;
+      const overBytes = this.replayRingBytes > REPLAY_RING_MAX_BYTES;
+      const overFrames = this.replayRingFrames > REPLAY_RING_MAX_FRAMES;
+      if (!expired && !overBytes && !overFrames) {
+        break;
+      }
+      this.replayGops.shift();
+      this.replayRingBytes -= oldest.totalBytes;
+      this.replayRingFrames -= oldest.frames.length;
+    }
+  }
+
+  private appendReplayFrame(packet: VideoPacket, framed: Buffer, nowMs: number): void {
+    const payload = framed.subarray(1);
+    if (packet.config) {
+      this.lastConfigPayload = payload;
+      return;
+    }
+    if (packet.keyFrame) {
+      if (!this.lastConfigPayload || payload.byteLength > REPLAY_RING_MAX_BYTES) {
+        return;
+      }
+      const gop: ReplayRingGop = {
+        codec: this.videoCodec,
+        width: this.width,
+        height: this.height,
+        configPayload: this.lastConfigPayload,
+        startTsMs: nowMs,
+        endTsMs: nowMs,
+        totalBytes: payload.byteLength,
+        truncated: false,
+        frames: [{ frameType: REPLAY_CLIP_FRAME_KEY, tsMs: nowMs, payload }],
+      };
+      this.replayGops.push(gop);
+      this.replayRingBytes += payload.byteLength;
+      this.replayRingFrames += 1;
+      this.trimReplayRing(nowMs);
+      return;
+    }
+    const current = this.replayGops[this.replayGops.length - 1];
+    if (!current || current.truncated || current.codec !== this.videoCodec) {
+      return;
+    }
+    if (
+      current.totalBytes + payload.byteLength > REPLAY_RING_MAX_BYTES ||
+      current.frames.length + 1 > REPLAY_RING_MAX_FRAMES
+    ) {
+      current.truncated = true;
+      return;
+    }
+    current.frames.push({ frameType: REPLAY_CLIP_FRAME_DELTA, tsMs: nowMs, payload });
+    current.endTsMs = nowMs;
+    current.totalBytes += payload.byteLength;
+    this.replayRingBytes += payload.byteLength;
+    this.replayRingFrames += 1;
+    this.trimReplayRing(nowMs);
+  }
+
+  /** 导出当前通道最近 5-10 秒的完整 GOP 环形回放片段；无可用关键帧时返回 null。 */
+  exportRecentClip(): { bytes: Uint8Array; meta: ReplayClipMeta } | null {
+    if (this.replayGops.length === 0) {
+      return null;
+    }
+    const nowMs = Date.now();
+    this.trimReplayRing(nowMs);
+    const latest = this.replayGops[this.replayGops.length - 1];
+    if (!latest) {
+      return null;
+    }
+    const codec = latest.codec;
+    const eligible = this.replayGops.filter((g) => g.codec === codec && g.frames.length > 0);
+    if (eligible.length === 0) {
+      return null;
+    }
+    const firstEligible = eligible[0];
+    const lastEligible = eligible[eligible.length - 1];
+    if (!firstEligible || !lastEligible) {
+      return null;
+    }
+    const startTsMs = firstEligible.startTsMs;
+    const endTsMs = lastEligible.endTsMs;
+    const width = latest.width || this.width;
+    const height = latest.height || this.height;
+
+    const frames: ReplayClipFrame[] = [];
+    let lastConfigRef: Uint8Array | undefined;
+    for (const gop of eligible) {
+      if (gop.configPayload !== lastConfigRef) {
+        frames.push({
+          frameType: REPLAY_CLIP_FRAME_CONFIG,
+          offsetMs: Math.max(0, gop.startTsMs - startTsMs),
+          payload: gop.configPayload,
+        });
+        lastConfigRef = gop.configPayload;
+      }
+      for (const f of gop.frames) {
+        frames.push({
+          frameType: f.frameType,
+          offsetMs: Math.max(0, f.tsMs - startTsMs),
+          payload: f.payload,
+        });
+      }
+    }
+
+    const bytes = encodeReplayClip({
+      codec,
+      width,
+      height,
+      startTsMs,
+      endTsMs,
+      frames,
+    });
+    const videoFrameCount = frames.filter((f) => f.frameType !== REPLAY_CLIP_FRAME_CONFIG).length;
+    return {
+      bytes,
+      meta: {
+        codec,
+        width,
+        height,
+        startTsMs,
+        endTsMs,
+        durationMs: Math.max(0, Math.round(endTsMs - startTsMs)),
+        frameCount: videoFrameCount,
+        sizeBytes: bytes.byteLength,
+      },
+    };
+  }
+
   private clearReconnectTimer(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -718,6 +897,25 @@ export class DeviceStreamChannel {
         onVideo: (packet) => {
           if (this.client === client && this.lifecycleGen === gen) {
             this.broadcastVideo(packet);
+          }
+        },
+        onAudio: (packet) => {
+          if (this.client === client && this.lifecycleGen === gen) {
+            this.broadcastAudio(packet);
+          }
+        },
+        onAudioState: (available, codec) => {
+          if (this.client === client && this.lifecycleGen === gen) {
+            this.audioAvailable = available;
+            this.audioCodec = available ? (codec ?? "opus") : null;
+            if (!available) {
+              this.lastAudioConfigFrame = undefined;
+            }
+            this.broadcastText({
+              type: "audio_state",
+              available: this.audioAvailable,
+              codec: this.audioCodec ?? undefined,
+            });
           }
         },
         onDeviceMessage: (msg) => {
@@ -874,7 +1072,12 @@ export class DeviceStreamChannel {
     const inflightStart = this.startPromise;
     this.client = undefined;
     this.lastConfigFrame = undefined;
+    this.lastConfigPayload = undefined;
+    this.lastAudioConfigFrame = undefined;
+    this.audioAvailable = false;
+    this.audioCodec = null;
     this.clearGopCache();
+    this.clearReplayRing();
     this.firstFrameHandled = false;
     this.manualOnUntil = 0;
     this.reconnectAttempts = 0;
@@ -1028,6 +1231,7 @@ export class DeviceStreamChannel {
     }
 
     this.lastFrameAt = Date.now();
+    this.appendReplayFrame(packet, framed, this.lastFrameAt);
     if (packet.config) {
       this.lastConfigFrame = framed;
       this.clearGopCache();
@@ -1127,19 +1331,21 @@ export class DeviceStreamChannel {
     if (this.client !== client) {
       return;
     }
-    const cfg = this.guardOptions.getScrcpyConfig?.();
-    if (cfg?.autoUnlock !== false && this.guardOptions.unlockKeyguard) {
-      await this.guardOptions.unlockKeyguard(this.deviceId).catch(() => undefined);
-    }
-    if (
-      this.client === client &&
-      cfg?.turnScreenOffOnConnect !== false &&
-      this.manualOnUntil <= Date.now()
-    ) {
-      await this.setDisplayPower(
-        false,
-        "Connected; turned off physical screen (--turn-screen-off)",
-      ).catch(() => undefined);
+    const cfg = this.guardOptions.getScrcpyConfig?.(this.deviceId);
+    if (!cfg?.newDisplay) {
+      if (cfg?.autoUnlock !== false && this.guardOptions.unlockKeyguard) {
+        await this.guardOptions.unlockKeyguard(this.deviceId).catch(() => undefined);
+      }
+      if (
+        this.client === client &&
+        cfg?.turnScreenOffOnConnect !== false &&
+        this.manualOnUntil <= Date.now()
+      ) {
+        await this.setDisplayPower(
+          false,
+          "Connected; turned off physical screen (--turn-screen-off)",
+        ).catch(() => undefined);
+      }
     }
     if (this.onFirstFrame && this.client === client) {
       await this.onFirstFrame(this.deviceId, client);
@@ -1171,6 +1377,36 @@ export class DeviceStreamChannel {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  private broadcastAudio(packet: AudioPacket): void {
+    const frameType = packet.config ? FRAME_TYPE_AUDIO_CONFIG : FRAME_TYPE_AUDIO_DATA;
+    let framed: Buffer;
+    if (packet.framed && packet.framed.byteLength === 1 + packet.payload.byteLength) {
+      framed = Buffer.from(
+        packet.framed.buffer,
+        packet.framed.byteOffset,
+        packet.framed.byteLength,
+      );
+    } else {
+      framed = Buffer.allocUnsafe(1 + packet.payload.byteLength);
+      framed.writeUInt8(frameType, 0);
+      framed.set(packet.payload, 1);
+    }
+
+    if (packet.config) {
+      this.lastAudioConfigFrame = framed;
+    }
+
+    for (const sub of this.subscribers) {
+      if (sub.ws.readyState !== 1 || !sub.audioEnabled) {
+        continue;
+      }
+      if (sub.ws.bufferedAmount > MAX_SUBSCRIBER_BUFFERED_BYTES) {
+        continue;
+      }
+      this.sendBinary(sub, framed);
     }
   }
 
@@ -1258,6 +1494,14 @@ export class DeviceStreamChannel {
     try {
       const type = String(msg.type ?? "");
       switch (type) {
+        case "audio": {
+          const enabled = Boolean(msg.enabled);
+          sub.audioEnabled = enabled;
+          if (enabled && this.lastAudioConfigFrame) {
+            this.sendBinary(sub, this.lastAudioConfigFrame);
+          }
+          break;
+        }
         case "touch": {
           const action = Number(msg.action ?? 0);
           const pointerRaw = Number(msg.pointerId ?? 1);
@@ -1492,6 +1736,7 @@ export class ScrcpyStreamHub {
           videoBitRate?: number;
           iFrameInterval?: number;
           videoCodec?: "auto" | "h264" | "h265";
+          newDisplay?: string;
           powerOffOnClose?: boolean;
         },
   ): ScrcpyClientFactory {
@@ -1513,6 +1758,7 @@ export class ScrcpyStreamHub {
               videoBitRate: target.videoBitRate,
               iFrameInterval: target.iFrameInterval,
               videoCodec: overrides?.videoCodec ?? (target.videoCodec === "h265" ? "h265" : "h264"),
+              newDisplay: target.newDisplay,
               powerOffOnClose: target.powerOffOnClose,
             };
       return new ScrcpyClient(opts, callbacks);
@@ -1581,6 +1827,11 @@ export class ScrcpyStreamHub {
       lastFrameAt: 0,
       screenSummary: this.getScreenSummary(deviceId),
     };
+  }
+
+  /** 导出指定设备通道最近 5-10 秒的环形回放片段；通道未运行或尚无关键帧时返回 null。 */
+  exportRecentClip(deviceId: string): { bytes: Uint8Array; meta: ReplayClipMeta } | null {
+    return this.channels.get(deviceId)?.exportRecentClip() ?? null;
   }
 
   async setDeviceDisplayPower(deviceId: string, on: boolean): Promise<ScrcpyScreenStateSummary> {

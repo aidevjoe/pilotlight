@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SCRCPY_POLICY,
+  decodeReplayClip,
   detectScrcpyQualityPreset,
+  encodeReplayClip,
   extractDeviceScrcpyOverride,
+  normalizeScrcpyNewDisplay,
+  parseReplayClipHeader,
+  REPLAY_CLIP_FRAME_CONFIG,
+  REPLAY_CLIP_FRAME_DELTA,
+  REPLAY_CLIP_FRAME_KEY,
   resolveDeviceScrcpyParams,
   SCRCPY_QUALITY_PRESETS,
 } from "../src/index.js";
@@ -91,5 +98,65 @@ describe("@pilot/contracts scrcpy presets and per-device overrides", () => {
       iFrameInterval: 2,
       videoCodec: "h265",
     });
+  });
+
+  it("encodes, parses header, and decodes .plclip binary replay clips accurately", () => {
+    const cfg = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x20]);
+    const key = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x01]);
+    const delta = Uint8Array.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x9a]);
+
+    const encoded = encodeReplayClip({
+      codec: "h265",
+      width: 1080,
+      height: 2400,
+      startTsMs: 1_700_000_000_000,
+      endTsMs: 1_700_000_005_250,
+      frames: [
+        { frameType: REPLAY_CLIP_FRAME_CONFIG, offsetMs: 0, payload: cfg },
+        { frameType: REPLAY_CLIP_FRAME_KEY, offsetMs: 0, payload: key },
+        { frameType: REPLAY_CLIP_FRAME_DELTA, offsetMs: 5_250, payload: delta },
+      ],
+    });
+
+    const header = parseReplayClipHeader(encoded.subarray(0, 30));
+    expect(header).toEqual({
+      codec: "h265",
+      width: 1080,
+      height: 2400,
+      startTsMs: 1_700_000_000_000,
+      endTsMs: 1_700_000_005_250,
+      durationMs: 5_250,
+      frameCount: 3,
+      sizeBytes: 30,
+    });
+
+    const decoded = decodeReplayClip(encoded);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.meta.sizeBytes).toBe(encoded.byteLength);
+    expect(decoded?.frames).toHaveLength(3);
+    expect(Array.from(decoded?.frames[0]?.payload ?? [])).toEqual(Array.from(cfg));
+    expect(decoded?.frames[2]?.offsetMs).toBe(5_250);
+    expect(Array.from(decoded?.frames[2]?.payload ?? [])).toEqual(Array.from(delta));
+
+    // Rejects invalid magic and truncated payload
+    expect(parseReplayClipHeader(new Uint8Array(10))).toBeNull();
+    expect(decodeReplayClip(encoded.subarray(0, encoded.byteLength - 2))).toBeNull();
+  });
+
+  it("validates and propagates per-device virtual display (newDisplay) specs", () => {
+    expect(normalizeScrcpyNewDisplay("1080x1920/320")).toBe("1080x1920/320");
+    expect(normalizeScrcpyNewDisplay("  AUTO ")).toBe("auto");
+    expect(normalizeScrcpyNewDisplay("1920x1080")).toBe("1920x1080");
+    expect(normalizeScrcpyNewDisplay("100x100/320")).toBeUndefined();
+    expect(normalizeScrcpyNewDisplay("1080x1920/999")).toBeUndefined();
+    expect(normalizeScrcpyNewDisplay("bad;rm -rf /")).toBeUndefined();
+
+    const extracted = extractDeviceScrcpyOverride({
+      scrcpy: { newDisplay: "1080x1920/320" },
+    });
+    expect(extracted).toEqual({ newDisplay: "1080x1920/320" });
+
+    const resolved = resolveDeviceScrcpyParams(DEFAULT_SCRCPY_POLICY, extracted);
+    expect(resolved.newDisplay).toBe("1080x1920/320");
   });
 });

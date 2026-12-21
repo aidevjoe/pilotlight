@@ -12,8 +12,10 @@ import {
   PanelLeftOpen,
   PanelTop,
   ScanSearch,
+  Square,
   SquareTerminal,
   Terminal,
+  Video,
   Wrench,
 } from "lucide-react";
 import {
@@ -124,6 +126,8 @@ export function DeviceStageColumn({
     xrayActive: false,
     xrayLoading: false,
     logcatOpen: false,
+    videoRecording: false,
+    videoElapsedSec: 0,
   });
 
   const iosCastDisabled = selectedDev.platform === "ios" && appConfig?.iosCast?.mode === "off";
@@ -133,6 +137,7 @@ export function DeviceStageColumn({
     toolboxState.recorderOpen ||
     toolboxState.probeOpen ||
     toolboxState.xrayActive ||
+    toolboxState.videoRecording ||
     effectiveLogcatOpen ||
     shellOpen ||
     diagOpen;
@@ -293,6 +298,30 @@ export function DeviceStageColumn({
                     <Camera size={14} />
                     <span>{t("devices.toolbox.screenshot")}</span>
                   </PopoverMenuItem>
+                  {selectedDev.platform === "android" && (
+                    <PopoverMenuItem
+                      disabled={streamPaused && !toolboxState.videoRecording}
+                      active={toolboxState.videoRecording}
+                      badge={
+                        toolboxState.videoRecording ? `${toolboxState.videoElapsedSec}s` : undefined
+                      }
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        screenConsoleRef.current?.toggleVideoRecord();
+                      }}
+                    >
+                      {toolboxState.videoRecording ? (
+                        <Square size={13} className="pl-text-danger" />
+                      ) : (
+                        <Video size={14} />
+                      )}
+                      <span>
+                        {toolboxState.videoRecording
+                          ? t("devices.console.mp4RecordStopTitle")
+                          : t("devices.console.mp4RecordStartTitle")}
+                      </span>
+                    </PopoverMenuItem>
+                  )}
                   <PopoverMenuItem
                     active={diagOpen}
                     badge={diagOpen ? t("devices.toolbox.activeTag") : undefined}

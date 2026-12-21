@@ -1,5 +1,7 @@
 export const FRAME_CONFIG = 0;
 export const FRAME_KEY = 1;
+export const FRAME_AUDIO_CONFIG = 3;
+export const FRAME_AUDIO_DATA = 4;
 
 export const CTRL_BIN_TOUCH = 0x01;
 export const CTRL_BIN_SCROLL = 0x02;

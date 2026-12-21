@@ -4,6 +4,8 @@ import {
   extractHevcCodecFromConfig,
   FALLBACK_AVC_CODEC,
   FALLBACK_HEVC_CODEC,
+  FRAME_AUDIO_CONFIG,
+  FRAME_AUDIO_DATA,
   FRAME_CONFIG,
   FRAME_KEY,
 } from "./scrcpy-codec.js";
@@ -71,6 +73,17 @@ export type ScrcpyEngineOutEvent =
   | { type: "clipboard_ack"; source: "clipboard" | "ime" }
   | { type: "control_notice"; code: string; message?: string }
   | { type: "screen_state"; state: ScrcpyScreenSummary }
+  | { type: "audio_state"; available: boolean }
+  | { type: "audio_packet"; isConfig: boolean; tsMs: number; payload: Uint8Array }
+  | {
+      type: "record_video";
+      codec: "h264" | "h265";
+      width: number;
+      height: number;
+      frameType: 0 | 1 | 2;
+      tsMs: number;
+      payload: Uint8Array;
+    }
   | { type: "stopped" };
 
 type Canvas2DTarget = OffscreenCanvas | HTMLCanvasElement;
@@ -124,6 +137,7 @@ export class ScrcpyDecodeSession {
   private drawCostSum = 0;
   private drawCount = 0;
   private decoderResetsTotal = 0;
+  private recordTapEnabled = false;
   private decodeLatencyEwmaMs = 0;
   private hasRenderedFrame = false;
   private lastFrameAt = 0;
@@ -192,6 +206,23 @@ export class ScrcpyDecodeSession {
     }
     this.closeDecoderSafely();
     this.emit({ type: "stopped" });
+  }
+
+  setRecordTap(enabled: boolean): void {
+    this.recordTapEnabled = enabled;
+    if (enabled && this.configBytes) {
+      this.emit({
+        type: "record_video",
+        codec: this.videoCodec,
+        width: this.canvas.width,
+        height: this.canvas.height,
+        frameType: 0,
+        tsMs: Date.now(),
+        payload: new Uint8Array(this.configBytes),
+      });
+      // 主动请求关键帧，让前端零转码录屏在百毫秒内对齐首帧开录
+      this.sendJson({ type: "reset_video" });
+    }
   }
 
   handleForeground(): void {
@@ -610,6 +641,8 @@ export class ScrcpyDecodeSession {
         width?: number;
         height?: number;
         codec?: "h264" | "h265";
+        audioAvailable?: boolean;
+        available?: boolean;
         text?: string;
         code?: string;
         message?: string;
@@ -617,6 +650,9 @@ export class ScrcpyDecodeSession {
         retryInSec?: number;
         source?: "clipboard" | "ime";
       };
+      if (msg.type === "hello" && typeof msg.audioAvailable === "boolean") {
+        this.emit({ type: "audio_state", available: msg.audioAvailable });
+      }
       if (msg.codec === "h264" || msg.codec === "h265") {
         if (this.videoCodec !== msg.codec) {
           this.videoCodec = msg.codec;
@@ -654,6 +690,8 @@ export class ScrcpyDecodeSession {
         });
       } else if (msg.type === "screen_state") {
         this.emit({ type: "screen_state", state: msg as unknown as ScrcpyScreenSummary });
+      } else if (msg.type === "audio_state") {
+        this.emit({ type: "audio_state", available: Boolean(msg.available) });
       } else if (msg.type === "control_notice" && msg.code) {
         this.emit({ type: "control_notice", code: msg.code, message: msg.message });
       } else if (msg.type === "control_error") {
@@ -683,9 +721,30 @@ export class ScrcpyDecodeSession {
     const frameType = frame[0];
     const payload = frame.subarray(1);
 
+    if (frameType === FRAME_AUDIO_CONFIG || frameType === FRAME_AUDIO_DATA) {
+      this.emit({
+        type: "audio_packet",
+        isConfig: frameType === FRAME_AUDIO_CONFIG,
+        tsMs: Date.now(),
+        payload: new Uint8Array(payload),
+      });
+      return;
+    }
+
     if (frameType === FRAME_CONFIG) {
       const unchanged = bytesEqual(this.configBytes, payload);
       this.configBytes = new Uint8Array(payload);
+      if (this.recordTapEnabled) {
+        this.emit({
+          type: "record_video",
+          codec: this.videoCodec,
+          width: this.canvas.width,
+          height: this.canvas.height,
+          frameType: 0,
+          tsMs: Date.now(),
+          payload: new Uint8Array(this.configBytes),
+        });
+      }
       if (this.videoCodec === "h265") {
         this.hevcCodec = extractHevcCodecFromConfig(this.configBytes);
       } else {
@@ -708,6 +767,17 @@ export class ScrcpyDecodeSession {
     }
 
     const isKey = frameType === FRAME_KEY;
+    if (this.recordTapEnabled) {
+      this.emit({
+        type: "record_video",
+        codec: this.videoCodec,
+        width: this.canvas.width,
+        height: this.canvas.height,
+        frameType: isKey ? 1 : 2,
+        tsMs: Date.now(),
+        payload: new Uint8Array(payload),
+      });
+    }
     if (this.needKeyFrame && !isKey) {
       return;
     }

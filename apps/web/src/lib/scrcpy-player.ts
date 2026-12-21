@@ -1,5 +1,6 @@
 import type { RecordedUserGesture, ScrcpyScreenSummary } from "./api/types.js";
 import { translate } from "./i18n/index.js";
+import { ScrcpyAudioPlayer } from "./scrcpy-audio.js";
 import {
   detectHevcDecoderSupport,
   encodeScrollBinary,
@@ -14,6 +15,7 @@ import {
   type ScrcpyStatusPhase,
   type ScrcpyTelemetry,
 } from "./scrcpy-engine.js";
+import { ScrcpyMp4Recorder } from "./scrcpy-mp4-recorder.js";
 
 export type { ScrcpyStatusDetailCode, ScrcpyStatusPhase, ScrcpyTelemetry };
 export { extractAvcCodecFromConfig, extractHevcCodecFromConfig };
@@ -36,6 +38,7 @@ export interface ScrcpyPlayerCallbacks {
   onClipboardAck?: (source?: "clipboard" | "ime") => void;
   onControlNotice?: (code: string, message?: string) => void;
   onScreenState?: (state: ScrcpyScreenSummary) => void;
+  onAudioState?: (available: boolean) => void;
   onTouchFeedback?: (nx: number, ny: number) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onFps: (fps: number) => void;
@@ -259,6 +262,9 @@ export class ScrcpyWebCodecsPlayer {
   private height = 2400;
   private disposed = false;
   private unbindLifecycle?: () => void;
+  private audioPlayer?: ScrcpyAudioPlayer;
+  private audioEnabled = false;
+  private mp4Recorder: ScrcpyMp4Recorder | null = null;
 
   constructor(
     private readonly deviceId: string,
@@ -315,6 +321,18 @@ export class ScrcpyWebCodecsPlayer {
       this.callbacks.onControlNotice?.(msg.code, msg.message);
     } else if (msg.type === "screen_state") {
       this.callbacks.onScreenState?.(msg.state);
+    } else if (msg.type === "audio_state") {
+      this.callbacks.onAudioState?.(msg.available);
+      if (msg.available && this.audioEnabled) {
+        this.sendCommand({ type: "audio", enabled: true });
+      }
+    } else if (msg.type === "audio_packet") {
+      if (this.audioEnabled) {
+        this.audioPlayer?.feed(msg.isConfig, msg.payload);
+      }
+      this.mp4Recorder?.addAudioFrame(msg.isConfig, msg.tsMs, msg.payload);
+    } else if (msg.type === "record_video") {
+      this.mp4Recorder?.addVideoFrame(msg);
     }
   }
 
@@ -409,6 +427,10 @@ export class ScrcpyWebCodecsPlayer {
 
   stop(): void {
     this.disposed = true;
+    this.audioEnabled = false;
+    this.audioPlayer?.stop();
+    this.audioPlayer = undefined;
+    this.mp4Recorder = null;
     this.unbindLifecycle?.();
     this.unbindLifecycle = undefined;
     if (this.worker) {
@@ -506,6 +528,54 @@ export class ScrcpyWebCodecsPlayer {
 
   resetVideo(): void {
     this.sendCommand({ type: "reset_video" });
+  }
+
+  /** 开启/关闭投屏实时音频播放（需在用户点击手势中调用以激活 AudioContext）。 */
+  setAudioEnabled(enabled: boolean): boolean {
+    if (enabled) {
+      if (!ScrcpyAudioPlayer.isSupported()) {
+        return false;
+      }
+      if (!this.audioPlayer) {
+        this.audioPlayer = new ScrcpyAudioPlayer();
+      }
+      if (!this.audioPlayer.start()) {
+        return false;
+      }
+      this.audioEnabled = true;
+      this.sendCommand({ type: "audio", enabled: true });
+      return true;
+    }
+    this.audioEnabled = false;
+    this.audioPlayer?.stop();
+    this.sendCommand({ type: "audio", enabled: false });
+    return true;
+  }
+
+  /** 开始前端零转码 MP4 录屏；若已开启声音则自动附带 Opus 音轨。 */
+  startRecording(): boolean {
+    if (this.disposed || this.mp4Recorder) {
+      return false;
+    }
+    this.mp4Recorder = new ScrcpyMp4Recorder({ includeAudio: this.audioEnabled });
+    if (this.worker) {
+      this.worker.postMessage({ type: "record_tap", enabled: true });
+    } else {
+      this.localSession?.setRecordTap(true);
+    }
+    return true;
+  }
+
+  /** 结束录屏并封装返回 `.mp4` Blob；尚未收到有效关键帧时返回 null。 */
+  stopRecording(): Blob | null {
+    if (this.worker) {
+      this.worker.postMessage({ type: "record_tap", enabled: false });
+    } else {
+      this.localSession?.setRecordTap(false);
+    }
+    const rec = this.mp4Recorder;
+    this.mp4Recorder = null;
+    return rec?.finish() ?? null;
   }
 
   sendClipboard(text: string, paste = true, source: "clipboard" | "ime" = "clipboard"): void {

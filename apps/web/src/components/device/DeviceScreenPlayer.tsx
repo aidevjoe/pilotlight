@@ -137,6 +137,9 @@ export interface DeviceScreenPlayerHandle {
   sendClipboard: (text: string, paste?: boolean) => void;
   togglePhysicalScreen: (on: boolean) => Promise<void>;
   captureScreenshot: () => Promise<void>;
+  setAudioEnabled: (enabled: boolean) => boolean;
+  startRecording: () => boolean;
+  stopRecording: () => Blob | null;
 }
 
 export interface DeviceScreenPlayerProps {
@@ -164,6 +167,7 @@ export interface DeviceScreenPlayerProps {
   onStatusEvent?: (event: ScrcpyStatusEvent) => void;
   onFpsChange?: (fps: number) => void;
   onTelemetryChange?: (telemetry: ScrcpyTelemetry | null) => void;
+  onAudioStateChange?: (available: boolean) => void;
   onSizeChange?: (size: { width: number; height: number }) => void;
   onClipboardReceive?: (text: string) => void;
   onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
@@ -199,6 +203,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onStatusEvent,
       onFpsChange,
       onTelemetryChange,
+      onAudioStateChange,
       onSizeChange,
       onClipboardReceive,
       onScreenSummaryChange,
@@ -392,6 +397,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onStatusEvent,
       onFpsChange,
       onTelemetryChange,
+      onAudioStateChange,
       onClipboardReceive,
       onNotify,
       triggerRipple,
@@ -408,6 +414,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       onStatusEvent,
       onFpsChange,
       onTelemetryChange,
+      onAudioStateChange,
       onClipboardReceive,
       onNotify,
       triggerRipple,
@@ -497,6 +504,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         swiptRef.current = null;
         latestRef.current.updateSummary(null);
         latestRef.current.onTelemetryChange?.(null);
+        latestRef.current.onAudioStateChange?.(false);
         return;
       }
 
@@ -675,6 +683,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         onUserGesture: (g) => latestRef.current.onUserGesture?.(g),
         onFps: (val) => latestRef.current.onFpsChange?.(val),
         onTelemetry: (tel) => latestRef.current.onTelemetryChange?.(tel),
+        onAudioState: (available) => latestRef.current.onAudioStateChange?.(available),
       });
       scrcpyRef.current = player;
       setActivePlayer(player);
@@ -686,6 +695,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         scrcpyRef.current = null;
         setActivePlayer(null);
         latestRef.current.onTelemetryChange?.(null);
+        latestRef.current.onAudioStateChange?.(false);
       };
     }, [active, deviceId, platform, iosStreamMode, iosPollIntervalMs, setFrameReady]);
 
@@ -813,6 +823,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         },
         togglePhysicalScreen,
         captureScreenshot,
+        setAudioEnabled: (enabled: boolean) => scrcpyRef.current?.setAudioEnabled(enabled) ?? false,
+        startRecording: () => scrcpyRef.current?.startRecording() ?? false,
+        stopRecording: () => scrcpyRef.current?.stopRecording() ?? null,
       }),
       [platform, togglePhysicalScreen, captureScreenshot],
     );

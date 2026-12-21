@@ -27,6 +27,38 @@ export interface DeviceScrcpyOverride {
   videoBitRate?: number;
   iFrameInterval?: number;
   videoCodec?: ScrcpyVideoCodecPreference;
+  /** 可选：Android 10+ 虚拟副屏规格（如 "1080x1920/320"、"1920x1080/240" 或 "auto"）；未设置表示使用物理主屏。 */
+  newDisplay?: string;
+}
+
+const NEW_DISPLAY_SPEC_RE = /^(\d{3,4})x(\d{3,4})(?:\/(\d{2,3}))?$/;
+
+/** 校验并规范化 Scrcpy 虚拟副屏参数（支持 "auto" 或 "宽x高" / "宽x高/DPI"）。 */
+export function normalizeScrcpyNewDisplay(raw: unknown): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed === "auto") {
+    return "auto";
+  }
+  const m = NEW_DISPLAY_SPEC_RE.exec(trimmed);
+  if (!m) {
+    return undefined;
+  }
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  const dpi = m[3] ? Number(m[3]) : undefined;
+  if (w < 320 || w > 4096 || h < 320 || h > 4096) {
+    return undefined;
+  }
+  if (dpi !== undefined && (dpi < 80 || dpi > 640)) {
+    return undefined;
+  }
+  return dpi !== undefined ? `${w}x${h}/${dpi}` : `${w}x${h}`;
 }
 
 const VALID_PRESET_KEYS = new Set<string>(Object.keys(SCRCPY_QUALITY_PRESETS));
@@ -90,6 +122,10 @@ export function extractDeviceScrcpyOverride(
   if (obj.videoCodec === "auto" || obj.videoCodec === "h264" || obj.videoCodec === "h265") {
     out.videoCodec = obj.videoCodec;
   }
+  const newDisplay = normalizeScrcpyNewDisplay(obj.newDisplay);
+  if (newDisplay) {
+    out.newDisplay = newDisplay;
+  }
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -100,7 +136,7 @@ export function resolveDeviceScrcpyParams(
     "maxSize" | "maxFps" | "videoBitRate" | "iFrameInterval" | "videoCodec"
   >,
   override: DeviceScrcpyOverride | null | undefined,
-): ScrcpyQualityParams & { videoCodec: ScrcpyVideoCodecPreference } {
+): ScrcpyQualityParams & { videoCodec: ScrcpyVideoCodecPreference; newDisplay?: string } {
   const presetParams =
     override?.preset && isScrcpyQualityPresetKey(override.preset)
       ? SCRCPY_QUALITY_PRESETS[override.preset]
@@ -112,6 +148,7 @@ export function resolveDeviceScrcpyParams(
     iFrameInterval:
       override?.iFrameInterval ?? presetParams?.iFrameInterval ?? globalCfg.iFrameInterval,
     videoCodec: override?.videoCodec ?? globalCfg.videoCodec ?? "auto",
+    ...(override?.newDisplay ? { newDisplay: override.newDisplay } : {}),
   };
 }
 
@@ -126,6 +163,9 @@ export interface ScrcpyConfig {
   videoBitRate: number;
   iFrameInterval: number;
   videoCodec: "h264" | "h265";
+  audio?: boolean;
+  audioBitRate?: number;
+  newDisplay?: string;
   stayAwake: boolean;
   powerOffOnClose: boolean;
   cleanup: boolean;
@@ -146,6 +186,7 @@ export interface ScrcpyPolicyConfig {
   videoBitRate: number;
   iFrameInterval: number;
   videoCodec?: ScrcpyVideoCodecPreference;
+  newDisplay?: string;
   clipboardSync: boolean;
   turnScreenOffOnConnect: boolean;
   powerOffOnClose: boolean;
@@ -166,6 +207,15 @@ export interface VideoPacket {
   session: boolean;
   width: number;
   height: number;
+}
+
+export interface AudioPacket {
+  payload: Uint8Array;
+  /** 预装帧的 [frameType(3=config|4=data), ...payload] 零拷贝缓冲，供 WS 广播直接发送。 */
+  framed?: Uint8Array;
+  codec: number;
+  pts: bigint;
+  config: boolean;
 }
 
 export interface DeviceMessage {
@@ -246,6 +296,7 @@ export interface DeviceScrcpyHealthSnapshot {
     videoBitRate: number;
     iFrameInterval: number;
     videoCodec: ScrcpyVideoCodecPreference;
+    newDisplay?: string;
   };
   policy: {
     mode: ScrcpyMode;
@@ -255,4 +306,152 @@ export interface DeviceScrcpyHealthSnapshot {
     releaseAt: number;
   };
   channel: ScrcpyChannelDiagnostics;
+}
+
+export const REPLAY_CLIP_MIME = "application/x-pilotlight-clip";
+export const REPLAY_CLIP_ARTIFACT_NAME = "failure-replay.plclip";
+export const REPLAY_CLIP_FRAME_CONFIG = 0;
+export const REPLAY_CLIP_FRAME_KEY = 1;
+export const REPLAY_CLIP_FRAME_DELTA = 2;
+
+const REPLAY_CLIP_MAGIC = [0x50, 0x4c, 0x43, 0x50] as const; // "PLCP"
+const REPLAY_CLIP_VERSION = 1;
+const REPLAY_CLIP_HEADER_BYTES = 30;
+const REPLAY_CLIP_FRAME_HEADER_BYTES = 9;
+
+export interface ReplayClipMeta {
+  codec: "h264" | "h265";
+  width: number;
+  height: number;
+  startTsMs: number;
+  endTsMs: number;
+  durationMs: number;
+  frameCount: number;
+  sizeBytes: number;
+}
+
+export interface ReplayClipFrame {
+  /** 0=config (SPS/PPS/VPS), 1=key, 2=delta */
+  frameType: 0 | 1 | 2;
+  /** 相对首帧的毫秒偏移 */
+  offsetMs: number;
+  payload: Uint8Array;
+}
+
+export interface DecodedReplayClip {
+  meta: ReplayClipMeta;
+  frames: ReplayClipFrame[];
+}
+
+/**
+ * 将带时间戳的视频帧序列编码为紧凑的 `.plclip` 二进制格式，供失败现场环形回放落盘与前端 WebCodecs 直接解码。
+ */
+export function encodeReplayClip(input: {
+  codec: "h264" | "h265";
+  width: number;
+  height: number;
+  startTsMs: number;
+  endTsMs: number;
+  frames: ReadonlyArray<ReplayClipFrame>;
+}): Uint8Array {
+  let payloadTotal = 0;
+  for (const frame of input.frames) {
+    payloadTotal += REPLAY_CLIP_FRAME_HEADER_BYTES + frame.payload.byteLength;
+  }
+  const out = new Uint8Array(REPLAY_CLIP_HEADER_BYTES + payloadTotal);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  out[0] = REPLAY_CLIP_MAGIC[0];
+  out[1] = REPLAY_CLIP_MAGIC[1];
+  out[2] = REPLAY_CLIP_MAGIC[2];
+  out[3] = REPLAY_CLIP_MAGIC[3];
+  view.setUint8(4, REPLAY_CLIP_VERSION);
+  view.setUint8(5, input.codec === "h265" ? 1 : 0);
+  view.setUint16(6, Math.max(0, Math.min(0xffff, Math.round(input.width))), false);
+  view.setUint16(8, Math.max(0, Math.min(0xffff, Math.round(input.height))), false);
+  view.setFloat64(10, input.startTsMs, false);
+  view.setFloat64(18, Math.max(input.startTsMs, input.endTsMs), false);
+  view.setUint32(26, input.frames.length, false);
+
+  let offset = REPLAY_CLIP_HEADER_BYTES;
+  for (const frame of input.frames) {
+    view.setUint8(offset, frame.frameType);
+    view.setUint32(offset + 1, Math.max(0, Math.round(frame.offsetMs)), false);
+    view.setUint32(offset + 5, frame.payload.byteLength, false);
+    offset += REPLAY_CLIP_FRAME_HEADER_BYTES;
+    out.set(frame.payload, offset);
+    offset += frame.payload.byteLength;
+  }
+  return out;
+}
+
+/** 仅解析 `.plclip` 30 字节头部元数据，适合服务端列表/详情接口快速读取。 */
+export function parseReplayClipHeader(bytes: Uint8Array): ReplayClipMeta | null {
+  if (bytes.byteLength < REPLAY_CLIP_HEADER_BYTES) {
+    return null;
+  }
+  if (
+    bytes[0] !== REPLAY_CLIP_MAGIC[0] ||
+    bytes[1] !== REPLAY_CLIP_MAGIC[1] ||
+    bytes[2] !== REPLAY_CLIP_MAGIC[2] ||
+    bytes[3] !== REPLAY_CLIP_MAGIC[3]
+  ) {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint8(4) !== REPLAY_CLIP_VERSION) {
+    return null;
+  }
+  const codec = view.getUint8(5) === 1 ? "h265" : "h264";
+  const width = view.getUint16(6, false);
+  const height = view.getUint16(8, false);
+  const startTsMs = view.getFloat64(10, false);
+  const endTsMs = view.getFloat64(18, false);
+  const frameCount = view.getUint32(26, false);
+  if (!Number.isFinite(startTsMs) || !Number.isFinite(endTsMs) || endTsMs < startTsMs) {
+    return null;
+  }
+  return {
+    codec,
+    width,
+    height,
+    startTsMs,
+    endTsMs,
+    durationMs: Math.max(0, Math.round(endTsMs - startTsMs)),
+    frameCount,
+    sizeBytes: bytes.byteLength,
+  };
+}
+
+/** 完整解析 `.plclip` 二进制回放片段，返回元数据与零拷贝帧切片列表。 */
+export function decodeReplayClip(bytes: Uint8Array): DecodedReplayClip | null {
+  const meta = parseReplayClipHeader(bytes);
+  if (!meta) {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const frames: ReplayClipFrame[] = [];
+  let offset = REPLAY_CLIP_HEADER_BYTES;
+  for (let i = 0; i < meta.frameCount; i++) {
+    if (offset + REPLAY_CLIP_FRAME_HEADER_BYTES > bytes.byteLength) {
+      return null;
+    }
+    const rawType = view.getUint8(offset);
+    if (rawType !== 0 && rawType !== 1 && rawType !== 2) {
+      return null;
+    }
+    const offsetMs = view.getUint32(offset + 1, false);
+    const payloadLen = view.getUint32(offset + 5, false);
+    offset += REPLAY_CLIP_FRAME_HEADER_BYTES;
+    if (offset + payloadLen > bytes.byteLength) {
+      return null;
+    }
+    frames.push({
+      frameType: rawType,
+      offsetMs,
+      payload: bytes.subarray(offset, offset + payloadLen),
+    });
+    offset += payloadLen;
+  }
+  return { meta, frames };
 }

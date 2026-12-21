@@ -242,12 +242,40 @@
 
 .pl-failure-stage {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   padding: 12px;
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
+}
+
+.pl-failure-clip-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: 520px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-failure-clip-scrubber {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.pl-failure-clip-time {
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .pl-failure-media-wrap {

@@ -68,6 +68,8 @@ export function EditorSplitDebugPane({
     xrayActive: false,
     xrayLoading: false,
     logcatOpen: false,
+    videoRecording: false,
+    videoElapsedSec: 0,
   });
 
   useEffect(() => {

@@ -4,6 +4,9 @@ import {
   type DeviceRecord,
   type LeaseManagerContract,
   type PlatformAdapter,
+  REPLAY_CLIP_ARTIFACT_NAME,
+  REPLAY_CLIP_MIME,
+  type ReplayClipMeta,
   type RunControl,
   type ScreenReaderContract,
   type TraceLoggerContract,
@@ -25,6 +28,7 @@ import {
 } from "@pilot/device-gateway";
 import type { ConfigRepository, DeviceRepository, RunRepository } from "@pilot/storage";
 import { extractTransportHost } from "../utils.js";
+import type { RunArtifactStore } from "./artifact-store.js";
 import {
   LEASE_HEARTBEAT_INTERVAL_MS,
   LEASE_TTL_MS,
@@ -37,12 +41,14 @@ export interface DeviceSessionManagerOptions {
   leaseRepo: LeaseManagerContract;
   configRepo: ConfigRepository;
   runRepo: RunRepository;
+  artifactStore?: RunArtifactStore;
   gateway: DeviceGateway;
   platformAdapter: PlatformAdapter;
   ocrManager?: OcrServiceManager;
   eventBus: TypedEventBus;
   sessionFactory?: SessionFactory;
   isDeviceCasting?: (deviceId: string) => boolean;
+  exportFailureClip?: (deviceId: string) => { bytes: Uint8Array; meta: ReplayClipMeta } | null;
   onDeviceConnectionOk?: (deviceId: string) => void;
   onDeviceConnectionError?: (deviceId: string, error: string) => void;
   onTransportAddrResolved?: (deviceId: string, newAddr: string) => void;
@@ -182,6 +188,21 @@ export class DeviceSessionManager {
         actions,
         errorMessage: input.errorMessage,
       });
+      // 若当前设备存在活跃 Scrcpy 环形缓冲，将失败前 5-10 秒片段写入 RunArtifactStore 供前端回放，失败不影响主快照
+      if (this.opts.artifactStore && this.opts.exportFailureClip) {
+        try {
+          const clip = this.opts.exportFailureClip(input.deviceId);
+          if (clip && clip.bytes.byteLength > 0) {
+            await this.opts.artifactStore.save(input.runId, {
+              name: REPLAY_CLIP_ARTIFACT_NAME,
+              mimeType: REPLAY_CLIP_MIME,
+              content: clip.bytes,
+            });
+          }
+        } catch {
+          // 忽略环形回放落盘异常，保留静态失败快照
+        }
+      }
       return true;
     } catch {
       return false;

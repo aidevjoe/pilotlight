@@ -140,6 +140,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     let resolveExited: ((code: number | null) => void) | undefined;
     let killCalls = 0;
     const tcpServer = net.createServer((sock) => {
+      sock.on("error", () => {});
       serverSockets.push(sock);
       if (serverSockets.length === 1) {
         // 第1条连接是 video socket：将 dummy + device_meta + codec + session_meta + config + key + delta 合包发出
@@ -216,6 +217,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: "/dev/null",
         connectTimeoutMs: 3_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -248,6 +250,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: "/dev/null",
         connectTimeoutMs: 3_000,
+        audio: false,
       },
       {
         onVideo: (pkt) => packets.push(pkt),
@@ -414,6 +417,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     let resolveExited: ((code: number | null) => void) | undefined;
 
     const tcpServer = net.createServer((sock) => {
+      sock.on("error", () => {});
       serverSockets.push(sock);
       if (serverSockets.length === 1) {
         // Send dummy byte so acceptVideo resolves, then reset the video socket while control connects
@@ -484,6 +488,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: "/dev/null",
         connectTimeoutMs: 2_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -521,6 +526,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
 
     let resolveExited: ((code: number | null) => void) | undefined;
     const tcpServer = net.createServer((sock) => {
+      sock.on("error", () => {});
       serverSockets.push(sock);
       connCount += 1;
       if (connCount % 2 === 1) {
@@ -592,6 +598,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: localJar,
         connectTimeoutMs: 2_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -602,6 +609,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: localJar,
         connectTimeoutMs: 2_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -647,6 +655,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
 
     let resolveSecondExited: ((code: number | null) => void) | undefined;
     const tcpServer = net.createServer((sock) => {
+      sock.on("error", () => {});
       serverSockets.push(sock);
       if (spawnCalls === 1) {
         // 首次启动时设备端进程已因 134 崩溃，关闭连接以触发 acceptVideo 检查 procExitedCode
@@ -734,6 +743,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: localJar,
         connectTimeoutMs: 2_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -840,6 +850,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     const serverSockets: net.Socket[] = [];
 
     const tcpServer = net.createServer((sock) => {
+      sock.on("error", () => {});
       serverSockets.push(sock);
       if (serverSockets.length === 1) {
         sock.write(Buffer.from([0x00]));
@@ -903,6 +914,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         transportAddr: "127.0.0.1:5555",
         serverPath: "/dev/null",
         connectTimeoutMs: 10_000,
+        audio: false,
       },
       {},
       mockExecutor,
@@ -921,5 +933,51 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
       }
       await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
     }
+  });
+
+  it("parses Scrcpy Opus audio stream packets and handles disabled audio sentinel cleanly", async () => {
+    const { CODEC_OPUS, FLAG_CONFIG, ScrcpyAudioStreamReader } = await import(
+      "../src/scrcpy/protocol.js"
+    );
+
+    // 1. Disabled sentinel (codec = 0) marks reader disabled without throwing
+    const disabledReader = new ScrcpyAudioStreamReader();
+    const zeroHdr = Buffer.alloc(4);
+    zeroHdr.writeUInt32BE(0, 0);
+    expect(disabledReader.feed(zeroHdr)).toEqual([]);
+    expect(disabledReader.disabled).toBe(true);
+
+    // 2. Valid Opus stream: 4B codec + config packet + audio data packet
+    const reader = new ScrcpyAudioStreamReader();
+    const codecHdr = Buffer.alloc(4);
+    codecHdr.writeUInt32BE(CODEC_OPUS, 0);
+
+    const cfgPayload = Buffer.from(
+      "OpusHead\x01\x02\x00\x00\x80\xbb\x00\x00\x00\x00\x00",
+      "latin1",
+    );
+    const cfgHdr = Buffer.alloc(12);
+    cfgHdr.writeBigUInt64BE(FLAG_CONFIG, 0);
+    cfgHdr.writeUInt32BE(cfgPayload.byteLength, 8);
+
+    const audioPayload = Buffer.from([0xfc, 0x01, 0x02, 0x03]);
+    const audioHdr = Buffer.alloc(12);
+    audioHdr.writeBigUInt64BE(20_000n, 0);
+    audioHdr.writeUInt32BE(audioPayload.byteLength, 8);
+
+    const stream = Buffer.concat([codecHdr, cfgHdr, cfgPayload, audioHdr, audioPayload]);
+    // Feed in fragmented chunks to verify reassembly
+    const p1 = reader.feed(stream.subarray(0, 10));
+    const p2 = reader.feed(stream.subarray(10));
+    const packets = [...p1, ...p2];
+
+    expect(reader.disabled).toBe(false);
+    expect(reader.codec).toBe(CODEC_OPUS);
+    expect(packets).toHaveLength(2);
+    expect(packets[0]?.config).toBe(true);
+    expect(packets[0]?.framed?.[0]).toBe(3);
+    expect(packets[1]?.config).toBe(false);
+    expect(packets[1]?.framed?.[0]).toBe(4);
+    expect(packets[1]?.pts).toBe(20_000n);
   });
 });

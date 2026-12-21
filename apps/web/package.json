@@ -25,6 +25,7 @@
     "@pilot/contracts": "0.14.0",
     "@pilot/script-sdk": "0.14.0",
     "lucide-react": "^0.577.0",
+    "mp4-muxer": "^5.2.2",
     "prettier": "^3.10.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

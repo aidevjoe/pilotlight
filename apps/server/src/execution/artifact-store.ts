@@ -137,6 +137,25 @@ export class RunArtifactStore {
     return fs.readFileSync(absFile);
   }
 
+  /** 仅读取附件前 maxBytes 字节（例如解析 30 字节回放片段头），避免列表/详情接口整文件读入内存。 */
+  readHeader(record: RunArtifactRecord, maxBytes: number): Buffer | null {
+    const absFile = path.resolve(this.rootDir, record.relPath);
+    if (!absFile.startsWith(`${this.rootDir}${path.sep}`)) {
+      return null;
+    }
+    if (!fs.existsSync(absFile)) {
+      return null;
+    }
+    const fd = fs.openSync(absFile, "r");
+    try {
+      const buf = Buffer.allocUnsafe(maxBytes);
+      const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+      return buf.subarray(0, bytesRead);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   deleteRunArtifacts(runIds: readonly string[]): number {
     let removedDirs = 0;
     for (const runId of runIds) {

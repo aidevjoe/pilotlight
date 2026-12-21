@@ -32,6 +32,7 @@ import type {
   ScheduleRepository,
 } from "@pilot/storage";
 import type { ApprovalManager } from "../execution/approval-manager.js";
+import type { RunArtifactStore } from "../execution/artifact-store.js";
 import { DeviceSessionManager } from "../execution/device-session.js";
 import { HumanInterventionManager } from "../execution/intervention-manager.js";
 import { DeviceTargetRuntime } from "../execution/runtime/device-runtime.js";
@@ -139,6 +140,7 @@ export interface DeviceModuleOptions {
   scheduleRepo: ScheduleRepository;
   patrolRepo: PatrolRepository;
   runRepo: RunRepository;
+  artifactStore?: RunArtifactStore;
   eventBus: TypedEventBus;
   approvalManager?: ApprovalManager;
 }
@@ -208,6 +210,7 @@ export class DeviceModule {
           videoBitRate: resolved.videoBitRate,
           iFrameInterval: resolved.iFrameInterval,
           videoCodec: resolved.videoCodec,
+          newDisplay: resolved.newDisplay,
           powerOffOnClose: scrcpyCfg.powerOffOnClose,
         };
       });
@@ -237,6 +240,7 @@ export class DeviceModule {
             videoBitRate: resolved.videoBitRate,
             iFrameInterval: resolved.iFrameInterval,
             videoCodec: resolved.videoCodec,
+            newDisplay: resolved.newDisplay,
           };
         },
         canAcceptUpgrade: (deviceId) => {
@@ -316,12 +320,14 @@ export class DeviceModule {
       leaseRepo: opts.leaseRepo,
       configRepo: opts.configRepo,
       runRepo: opts.runRepo,
+      artifactStore: opts.artifactStore,
       gateway: this.gateway,
       platformAdapter: this.platformAdapter,
       ocrManager: this.ocrManager,
       eventBus: opts.eventBus,
       sessionFactory: opts.sessionFactory,
       isDeviceCasting: (deviceId) => this.isDeviceCasting(deviceId),
+      exportFailureClip: (deviceId) => this.scrcpyHub.exportRecentClip(deviceId),
       onDeviceConnectionOk: (deviceId) => this.reportDeviceConnectionOk(deviceId),
       onDeviceConnectionError: (deviceId, message) =>
         this.reportDeviceConnectionError(deviceId, message),
@@ -760,7 +766,7 @@ export class DeviceModule {
     const mode = this.opts.configRepo.getConfig().scrcpy.mode;
     const rec = this.opts.deviceRepo.getById(deviceId);
     const now = Date.now();
-    if (!rec || !rec.enabled || rec.platform !== "android") {
+    if (!rec?.enabled || rec.platform !== "android") {
       return {
         deviceId,
         mode,
