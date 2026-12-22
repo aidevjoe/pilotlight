@@ -22,6 +22,7 @@ import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
 import { useWakeLock } from "../../lib/pwa.js";
 import { useAppStore } from "../../lib/store.js";
+import { LiveText } from "../../lib/timers.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "../device/DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
@@ -161,7 +162,6 @@ export function RunMonitorDock() {
   const [historyResolved, setHistoryResolved] = useState(false);
   const [persistedLogs, setPersistedLogs] = useState<LogEvent[]>([]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [onlyCurrentRunLogs, setOnlyCurrentRunLogs] = useState(true);
   const [logLevelFilter, setLogLevelFilter] = useLogLevelFilter();
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
@@ -450,13 +450,6 @@ export function RunMonitorDock() {
         : "poll";
   const iosAutoUnlock = appConfig?.iosCast?.autoUnlock !== false;
 
-  // 刷新计时器：当监视舱处于运行态时每秒更新耗时显示
-  useEffect(() => {
-    if (!monitorOpen || !selectedActiveRun) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [monitorOpen, selectedActiveRun]);
-
   // 打开监视舱时同步 iOS 投屏配置
   useEffect(() => {
     if (!monitorOpen) return;
@@ -730,16 +723,22 @@ export function RunMonitorDock() {
                   </>
                 )}
                 <span className="tabular">
-                  {displayRun.kind === "active"
-                    ? t("monitor.elapsedRunning", {
-                        time: formatElapsed(displayRun.startedAt, nowMs),
-                      })
-                    : t("monitor.elapsedFinished", {
-                        time: formatElapsed(
-                          displayRun.startedAt,
-                          displayRun.finishedAt ?? displayRun.startedAt,
-                        ),
-                      })}
+                  {displayRun.kind === "active" ? (
+                    <LiveText
+                      render={(now) =>
+                        t("monitor.elapsedRunning", {
+                          time: formatElapsed(displayRun.startedAt, now),
+                        })
+                      }
+                    />
+                  ) : (
+                    t("monitor.elapsedFinished", {
+                      time: formatElapsed(
+                        displayRun.startedAt,
+                        displayRun.finishedAt ?? displayRun.startedAt,
+                      ),
+                    })
+                  )}
                 </span>
                 {displayRun.kind === "active" ? (
                   <Button
@@ -781,9 +780,13 @@ export function RunMonitorDock() {
                           {displayIntervention.title || t("devices.console.humanTitleFallback")}
                         </strong>
                         <Badge tone="warn" dot pulse>
-                          {t("devices.console.humanRemaining", {
-                            time: formatElapsed(nowMs, displayIntervention.expiresAt),
-                          })}
+                          <LiveText
+                            render={(now) =>
+                              t("devices.console.humanRemaining", {
+                                time: formatElapsed(now, displayIntervention.expiresAt),
+                              })
+                            }
+                          />
                         </Badge>
                       </div>
                     </div>

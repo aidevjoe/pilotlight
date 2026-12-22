@@ -22,6 +22,7 @@ import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatActiveRunLabel } from "../../lib/labels.js";
 import { computeMediaContentClientRect, ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
+import { isPageHidden } from "../../lib/timers.js";
 import { Badge, Button, Card, EmptyState, SegmentedControl, Select } from "../ui/index.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "./DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "./DeviceScreenConsole.js";
@@ -492,7 +493,9 @@ function DeviceWallTile({
       }
     };
     void checkSleep();
-    const timerId = window.setInterval(() => void checkSleep(), SLEEP_POLL_INTERVAL_MS);
+    const timerId = window.setInterval(() => {
+      if (!isPageHidden()) void checkSleep();
+    }, SLEEP_POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
@@ -515,7 +518,9 @@ function DeviceWallTile({
       }
     };
     check();
-    const id = window.setInterval(check, 2000);
+    const id = window.setInterval(() => {
+      if (!isPageHidden()) check();
+    }, 2000);
     return () => window.clearInterval(id);
   }, [intervalMs, isDisabled, lastFrameAt, paused, useLiveStream]);
 

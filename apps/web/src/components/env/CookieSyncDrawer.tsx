@@ -28,6 +28,7 @@ import type {
 } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
+import { isPageHidden } from "../../lib/timers.js";
 import {
   Badge,
   Button,
@@ -215,8 +216,11 @@ export function CookieSyncDrawer({
 
   useEffect(() => {
     if (!open || listeningIds.length === 0) return;
-    const tickTimer = window.setInterval(() => setNowTs(Date.now()), 1000);
+    const tickTimer = window.setInterval(() => {
+      if (!isPageHidden()) setNowTs(Date.now());
+    }, 1000);
     const pollTimer = window.setInterval(() => {
+      if (isPageHidden()) return;
       void Promise.all(
         listeningIds.map(async (sourceId) => {
           try {

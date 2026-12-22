@@ -67,6 +67,7 @@ import type { ScrcpyStatusDetailCode } from "../../lib/scrcpy-engine.js";
 import type { ScrcpyStatusEvent, ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { pickBestNodeAtPoint } from "../../lib/smart-selector.js";
 import { useAppStore } from "../../lib/store.js";
+import { isPageHidden, LiveText } from "../../lib/timers.js";
 import {
   Badge,
   Button,
@@ -333,7 +334,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     // 人机协作接管状态
     const [interventionBusy, setInterventionBusy] = useState(false);
-    const [nowMs, setNowMs] = useState(() => Date.now());
 
     // 拖拽传文件 / 安装 APK + 前台探针 & DeepLink 抽屉 + Logcat 回退抽屉
     const [draggingFile, setDraggingFile] = useState(false);
@@ -545,9 +545,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       if (!deviceIntervention) return;
       setInteractiveEnabled(true);
       setXrayData(null);
-      setNowMs(Date.now());
-      const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-      return () => window.clearInterval(timer);
     }, [deviceIntervention]);
 
     const handleResolveIntervention = useCallback(
@@ -1150,6 +1147,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       if (platform !== "ios" || !deviceId || !active || paused) return;
       void refreshIosPower(false);
       const timer = window.setInterval(() => {
+        if (isPageHidden()) return;
         void refreshIosPower(false);
       }, 4_000);
       return () => window.clearInterval(timer);
@@ -1575,9 +1573,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   {deviceIntervention.title || t("devices.console.humanTitleFallback")}
                 </strong>
                 <Badge tone="warn" dot pulse>
-                  {t("devices.console.humanRemaining", {
-                    time: formatCountdown(deviceIntervention.expiresAt - nowMs),
-                  })}
+                  <LiveText
+                    render={(now) =>
+                      t("devices.console.humanRemaining", {
+                        time: formatCountdown(deviceIntervention.expiresAt - now),
+                      })
+                    }
+                  />
                 </Badge>
               </div>
               <span className="muted pl-text-2xs">{t("devices.console.humanUnlocked")}</span>
