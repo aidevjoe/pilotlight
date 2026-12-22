@@ -287,5 +287,5 @@ export default defineHeadlessScript<{ host?: string }>({
 
 ## 6. Structured Output, Artifacts & Webhook Sync Return {#output-artifacts}
 
-- **`ctx.run.setOutput(data)`**: Stores up to 64 KB of auto-redacted structured metrics. Displayed as KV cards in History, usable as `{{output.balance}}` in notification templates, and returned directly to callers in [External Webhooks](/guide/webhooks) sync return mode.
+- **`ctx.run.setOutput(data)`**: Stores up to 64 KB of auto-redacted structured metrics. Displayed as KV cards in History, usable as `{{output.<key>}}` in notification templates to reference custom fields reported by the script, and returned directly to callers in [External Webhooks](/guide/webhooks) sync return mode.
 - **`ctx.run.saveArtifact(name, content, mimeType?)`**: Saves screenshots (`Uint8Array`), JSON, or CSV files (up to 16 MiB/file, 10 files / 64 MiB per run), automatically cleaned up with history retention.
