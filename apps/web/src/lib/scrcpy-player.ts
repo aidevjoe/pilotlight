@@ -126,6 +126,23 @@ export function mapDomKeyToAndroidKeycode(
   return null;
 }
 
+/**
+ * 触控诊断开关：在浏览器控制台执行 `localStorage.setItem("pilot:touch-debug", "1")` 后刷新页面开启，
+ * 会以 `[pilot-touch]` 前缀输出起手坐标、吸附、pointercancel 与页面打断事件，便于复现偶发的手势失效。
+ */
+function touchDebug(event: string, detail?: Record<string, unknown>): void {
+  try {
+    if (typeof localStorage === "undefined" || localStorage.getItem("pilot:touch-debug") !== "1") {
+      return;
+    }
+    console.debug(`[pilot-touch] ${event}`, detail ?? {});
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+/** 触屏起手距边缘不超过该比例时，DOWN 吸附到真实屏幕边缘（对齐 Android 边缘手势热区） */
+const TOUCH_EDGE_SNAP_RATIO = 0.05;
 const PINCH_POINTER_A = 0x5001;
 const PINCH_POINTER_B = 0x5002;
 const PINCH_END_IDLE_MS = 180;
@@ -868,6 +885,27 @@ export class ScrcpyWebCodecsPlayer {
       }
       // 贴近左右或底边起手（Android 全面屏侧滑返回 / 底栏上滑热区）时，前 3 次 MOVE 直发不走 rAF 合并，防止快速短滑丢轨迹
       const isEdgeStart = mapped.nx <= 0.08 || mapped.nx >= 0.92 || mapped.ny >= 0.92;
+      // iOS 对屏幕边缘有系统手势保护，快速贴边起手时 pointerdown 的坐标常已向内偏移，落在 Android 边缘手势热区（约 24dp）之外。
+      // 触屏起手落在边缘带内时，将 DOWN 吸附到真实屏幕边缘；后续 MOVE 仍使用真实坐标。
+      touchDebug("down", {
+        id: e.pointerId,
+        type: e.pointerType,
+        nx: Number(mapped.nx.toFixed(3)),
+        ny: Number(mapped.ny.toFixed(3)),
+        x: mapped.x,
+        y: mapped.y,
+        active: activePointers.size,
+      });
+      if (e.pointerType === "touch") {
+        if (mapped.nx <= TOUCH_EDGE_SNAP_RATIO) {
+          mapped.x = 0;
+        } else if (mapped.nx >= 1 - TOUCH_EDGE_SNAP_RATIO) {
+          mapped.x = Math.max(0, this.width - 1);
+        }
+        if (mapped.ny >= 1 - TOUCH_EDGE_SNAP_RATIO) {
+          mapped.y = Math.max(0, this.height - 1);
+        }
+      }
       activePointers.set(e.pointerId, {
         x: mapped.x,
         y: mapped.y,
@@ -931,7 +969,7 @@ export class ScrcpyWebCodecsPlayer {
       if (activePointers.size === 0) {
         cachedDragRect = null;
       }
-      if (canvas.hasPointerCapture(e.pointerId)) {
+      if (canvas.hasPointerCapture?.(e.pointerId)) {
         try {
           canvas.releasePointerCapture(e.pointerId);
         } catch {
@@ -941,6 +979,19 @@ export class ScrcpyWebCodecsPlayer {
       const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY, true, 0, dragBox);
       const x = mapped?.x ?? tracked.x;
       const y = mapped?.y ?? tracked.y;
+      touchDebug(action === SCRCPY_ACTION_CANCEL ? "cancel" : "up", {
+        id: e.pointerId,
+        type: e.pointerType,
+        event: e.type,
+        x,
+        y,
+        heldMs: Date.now() - tracked.downAt,
+      });
+      // 抬起位置与最后一次已发送的移动位置不同（rAF 合并或 pointerup 坐标略有偏差）时，先补发终点 MOVE，
+      // 避免快速短滑（如边缘侧滑）丢失最后一段位移而达不到手势触发阈值
+      if (action === SCRCPY_ACTION_UP && (x !== tracked.x || y !== tracked.y)) {
+        this.sendTouchPoint(SCRCPY_ACTION_MOVE, x, y, e.pointerId);
+      }
       this.sendTouchPoint(action, x, y, e.pointerId);
       if (action === SCRCPY_ACTION_UP && this.callbacks.onUserGesture) {
         const endNx = mapped?.nx ?? tracked.startNx;
@@ -1149,6 +1200,40 @@ export class ScrcpyWebCodecsPlayer {
       }
     };
 
+    // 页面被打断（切后台、控制中心、锁屏、退出全屏等）时浏览器可能既不发 pointerup 也不发 pointercancel，
+    // 手机端会残留一根「悬空手指」，使后续系统手势（侧滑返回等）异常，因此主动取消所有未结束的触控
+    const cancelAllPointers = (evt?: Event) => {
+      if (activePointers.size > 0) {
+        touchDebug("cancel-all", { reason: evt?.type ?? "unbind", count: activePointers.size });
+      }
+      if (moveRafId !== undefined) {
+        cancelAnimationFrame(moveRafId);
+        moveRafId = undefined;
+      }
+      pendingMoves.clear();
+      for (const [pointerId, pt] of activePointers) {
+        this.sendTouchPoint(SCRCPY_ACTION_CANCEL, pt.x, pt.y, pointerId);
+        try {
+          if (canvas.hasPointerCapture?.(pointerId)) {
+            canvas.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      activePointers.clear();
+      cachedDragRect = null;
+    };
+    const onVisibilityChange = (evt: Event) => {
+      if (document.visibilityState === "hidden") {
+        cancelAllPointers(evt);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", cancelAllPointers);
+    window.addEventListener("blur", cancelAllPointers);
+    document.addEventListener("fullscreenchange", cancelAllPointers);
+
     canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
@@ -1180,11 +1265,11 @@ export class ScrcpyWebCodecsPlayer {
         window.clearTimeout(wheelGestureTimer);
       }
       // 卸载前主动取消尚未抬起的触控指针，防止手机端残留幽灵按下态
-      for (const [pointerId, pt] of activePointers) {
-        this.sendTouchPoint(SCRCPY_ACTION_CANCEL, pt.x, pt.y, pointerId);
-      }
-      activePointers.clear();
-      pendingMoves.clear();
+      cancelAllPointers();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", cancelAllPointers);
+      window.removeEventListener("blur", cancelAllPointers);
+      document.removeEventListener("fullscreenchange", cancelAllPointers);
       endPinch(SCRCPY_ACTION_CANCEL);
       canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -1211,6 +1296,12 @@ export class ScrcpyWebCodecsPlayer {
 
   private sendTouchPoint(action: number, x: number, y: number, pointerId = 1): void {
     this.sendBinaryControl(encodeTouchBinary(action, pointerId, x, y));
+    // scrcpy-server 仅在收到 ACTION_UP 时才从其内部指针表移除该指针，CANCEL 不会移除。
+    // 若只发 CANCEL，手机端会残留幽灵指针，之后每次新触摸都被当成多指，系统侧滑手势再也无法触发。
+    // 因此 CANCEL 之后紧跟一个 UP 用于清理（此时系统已取消该手势，UP 不会再被派发成点击/返回）。
+    if (action === SCRCPY_ACTION_CANCEL) {
+      this.sendBinaryControl(encodeTouchBinary(SCRCPY_ACTION_UP, pointerId, x, y));
+    }
   }
 
   sendTouch(action: number, clientX: number, clientY: number, pointerId = 1): void {
