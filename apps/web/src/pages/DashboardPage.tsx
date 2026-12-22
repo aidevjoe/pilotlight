@@ -14,6 +14,7 @@ import { PendingApprovalsSection } from "../components/approvals/PendingApproval
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
 import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
+import { RunHistoryTable } from "../components/history/RunHistoryTable.js";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import {
   Badge,
@@ -29,9 +30,7 @@ import { api } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import {
-  formatDuration,
   formatRunKind,
-  formatRunStatus,
   formatRunTarget,
   formatTimeShort,
   isHeadlessTarget,
@@ -245,10 +244,7 @@ export function DashboardPage() {
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
 
-  const recentRows = useMemo(
-    () => runs.slice(0, 8).map((run) => ({ key: run.runId, run })),
-    [runs],
-  );
+  const recentRuns = useMemo(() => runs.slice(0, 8), [runs]);
 
   return (
     <>
@@ -650,7 +646,7 @@ export function DashboardPage() {
               void load();
             }}
           />
-        ) : recentRows.length === 0 ? (
+        ) : recentRuns.length === 0 ? (
           <EmptyState
             title={t("dashboard.noRecentRuns")}
             action={
@@ -660,124 +656,15 @@ export function DashboardPage() {
             }
           />
         ) : (
-          <>
-            {/* Desktop table view (>= 640px) */}
-            <div className="pl-table-wrap pl-recent-run-desktop">
-              <table className="pl-table">
-                <thead>
-                  <tr>
-                    <th>{t("dashboard.colTask")}</th>
-                    <th>{t("dashboard.colDevice")}</th>
-                    <th>{t("dashboard.colKind")}</th>
-                    <th>{t("dashboard.colStatus")}</th>
-                    <th>{t("dashboard.colDuration")}</th>
-                    <th>{t("dashboard.colStartedAt")}</th>
-                    <th style={{ width: 28 }} aria-label={t("dashboard.clickToInspectRun")} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentRows.map((row) => {
-                    const r = row.run;
-                    const isWaitingApproval =
-                      r.status === "running" && waitingApprovalRunIds.has(r.runId);
-                    const st = isWaitingApproval
-                      ? { tone: "warn" as const, label: t("dashboard.waitingApprovalBadge") }
-                      : formatRunStatus(r.status);
-                    const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
-                    return (
-                      <tr
-                        key={row.key}
-                        tabIndex={0}
-                        aria-label={`${r.label} - ${t("dashboard.clickToInspectRun")}`}
-                        className="pl-pointer"
-                        title={t("dashboard.clickToInspectRun")}
-                        onClick={() => {
-                          setActiveRun(r);
-                          setDrawerTab("overview");
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setActiveRun(r);
-                            setDrawerTab("overview");
-                          }
-                        }}
-                      >
-                        <td>{r.label}</td>
-                        <td>
-                          {isHeadlessTarget(r) ? (
-                            <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
-                          ) : (
-                            formatRunTarget(r, deviceNameMap)
-                          )}
-                        </td>
-                        <td>{formatRunKind(r.runKind)}</td>
-                        <td>
-                          <span className="pl-fleet-last-run-status" data-tone={st.tone}>
-                            <span className="pl-fleet-last-run-dot" aria-hidden="true" />
-                            <span>{st.label}</span>
-                          </span>
-                        </td>
-                        <td className="tabular muted">{formatDuration(dur)}</td>
-                        <td className="tabular muted">{formatTimeShort(r.startedAt)}</td>
-                        <td style={{ width: 28, textAlign: "right" }}>
-                          <ChevronRight size={14} className="muted" aria-hidden="true" />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile card list (< 640px) */}
-            <div className="pl-recent-run-mobile">
-              {recentRows.map((row) => {
-                const r = row.run;
-                const isWaitingApproval =
-                  r.status === "running" && waitingApprovalRunIds.has(r.runId);
-                const st = isWaitingApproval
-                  ? { tone: "warn" as const, label: t("dashboard.waitingApprovalBadge") }
-                  : formatRunStatus(r.status);
-                const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    className="pl-recent-run-card"
-                    onClick={() => {
-                      setActiveRun(r);
-                      setDrawerTab("overview");
-                    }}
-                  >
-                    <div className="pl-between pl-gap-2 pl-flex-nowrap">
-                      <span className="truncate pl-font-semibold pl-text-sm pl-min-w-0">
-                        {r.label}
-                      </span>
-                      <span className="pl-row pl-gap-1 pl-shrink-0 pl-items-center">
-                        <span className="pl-fleet-last-run-status" data-tone={st.tone}>
-                          <span className="pl-fleet-last-run-dot" aria-hidden="true" />
-                          <span>{st.label}</span>
-                        </span>
-                        <ChevronRight size={14} className="muted" aria-hidden="true" />
-                      </span>
-                    </div>
-                    <div className="pl-between muted tabular pl-text-xs pl-flex-nowrap">
-                      <span className="truncate">
-                        {isHeadlessTarget(r)
-                          ? t("schedules.headlessBadge")
-                          : formatRunTarget(r, deviceNameMap)}{" "}
-                        · {formatRunKind(r.runKind)}
-                      </span>
-                      <span className="pl-shrink-0">
-                        {formatDuration(dur)} · {formatTimeShort(r.startedAt)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </>
+          <RunHistoryTable
+            runs={recentRuns}
+            deviceNameMap={deviceNameMap}
+            waitingApprovalRunIds={waitingApprovalRunIds}
+            onSelectRun={(run, tab) => {
+              setActiveRun(run);
+              setDrawerTab(tab);
+            }}
+          />
         )}
         <button type="button" className="pl-recent-run-more" onClick={() => setTab("history")}>
           <span>{t("dashboard.viewAllHistory")}</span>

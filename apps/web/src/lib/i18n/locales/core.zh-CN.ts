@@ -179,6 +179,7 @@ export const coreZhCN = {
   "labels.patrolState.running": "运行中",
   "labels.patrolState.waiting": "冷却中",
   "labels.patrolState.blocked": "受阻",
+  "labels.patrolState.suspended": "已暂停",
   "labels.patrolState.default": "待检测",
   "labels.triggerMode.standard": "常规",
   "labels.triggerMode.cooldown": "冷却巡检",
@@ -310,13 +311,6 @@ export const coreZhCN = {
   "dashboard.pendingApprovalsTitle": "待处理审批 ({count})",
   "dashboard.viewAllApprovals": "查看全部",
   "dashboard.noRecentRuns": "暂无历史运行记录",
-  "dashboard.colTask": "任务名称",
-  "dashboard.colDevice": "运行目标",
-  "dashboard.colKind": "类型",
-  "dashboard.colStatus": "状态",
-  "dashboard.colDuration": "耗时",
-  "dashboard.colStartedAt": "开始时间",
-  "dashboard.clickToInspectRun": "点击查看运行复盘",
 
   // 批量操作面板 (FleetBatchPanel)
   "fleetBatch.title": "设备与批量",

@@ -70,6 +70,10 @@ const NATIVE_BUTTON_ALLOWLIST: Record<string, { maxCount: number; reason: string
     maxCount: 1,
     reason: "Failure replay step timeline item (.pl-failure-action-item)",
   },
+  "components/history/RunHistoryTable.tsx": {
+    maxCount: 1,
+    reason: "Full-card clickable run history trigger (.pl-run-mobile-trigger)",
+  },
   "components/history/RunOutputPanel.tsx": {
     maxCount: 1,
     reason: "Run artifact thumbnail preview trigger (.pl-artifact-thumb-btn)",
@@ -100,17 +104,13 @@ const NATIVE_BUTTON_ALLOWLIST: Record<string, { maxCount: number; reason: string
     reason: "Editor status bar micro-actions and diagnostics jump trigger",
   },
   "pages/DashboardPage.tsx": {
-    maxCount: 6,
-    reason: "Clickable KPI summary cards and recent run cards",
+    maxCount: 5,
+    reason: "Clickable KPI summary cards and mobile view-all trigger",
   },
   "pages/EnvVarsPage.tsx": {
     maxCount: 10,
     reason:
       "Group collapse headers, secret reveal trigger, status message expand, and inline chips",
-  },
-  "pages/HistoryPage.tsx": {
-    maxCount: 1,
-    reason: "Mobile history card title expand trigger (.pl-mobile-card-title)",
   },
   "pages/MarketPage.tsx": {
     maxCount: 1,

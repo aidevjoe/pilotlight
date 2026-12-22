@@ -9,6 +9,7 @@ import {
 import type { TypedEventBus } from "@pilot/core";
 import type { ScriptPermission, ScriptPlatform } from "@pilot/script-sdk";
 import type { ConfigRepository } from "@pilot/storage";
+import { isPatrolStateDue } from "../../scripts/script-entries.js";
 import {
   ApprovalInteractHandle,
   TraceLogHandle,
@@ -110,7 +111,7 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     if (!explicitlyBound) {
       return false;
     }
-    return (input.existing?.nextRunAt ?? 0) <= input.nowMs;
+    return isPatrolStateDue(input.existing, input.nowMs);
   }
 
   notifyTargetStateChanged(_targetId: string): void {

@@ -119,7 +119,14 @@ function rowToRecord(row: EnvVarRow): EnvVarRecord {
 }
 
 export class EnvRepository {
+  private onEnvRestored?: (envIds: readonly string[]) => void;
+
   constructor(private readonly db: SqliteDatabase) {}
+
+  /** 注册环境变量恢复为 active 时的回调（用于自动解冻等待凭据更新的巡检条目）。 */
+  setOnEnvRestored(cb: ((envIds: readonly string[]) => void) | undefined): void {
+    this.onEnvRestored = cb;
+  }
 
   list(filter: EnvVarListFilter = {}): EnvVarRecord[] {
     const conditions: string[] = [];
@@ -272,6 +279,10 @@ export class EnvRepository {
         id,
       );
 
+    if (nextStatus === "active" && (existing.status !== "active" || patch.value !== undefined)) {
+      this.onEnvRestored?.([id]);
+    }
+
     return {
       id,
       name: nextName,
@@ -400,15 +411,22 @@ export class EnvRepository {
     if (ids.length === 0) return 0;
     const now = Date.now();
     let changed = 0;
+    const restoredIds: string[] = [];
     const stmt = this.db.raw.prepare(
       "UPDATE env_vars SET status = 'active', status_message = '', updated_at = ? WHERE id = ?",
     );
     this.db.withTransaction(() => {
       for (const id of ids) {
         const res = stmt.run(now, id);
-        changed += Number(res.changes ?? 0);
+        if (Number(res.changes ?? 0) > 0) {
+          changed += Number(res.changes ?? 0);
+          restoredIds.push(id);
+        }
       }
     });
+    if (restoredIds.length > 0) {
+      this.onEnvRestored?.(restoredIds);
+    }
     return changed;
   }
 }

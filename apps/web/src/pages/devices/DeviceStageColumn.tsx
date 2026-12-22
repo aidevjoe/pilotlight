@@ -14,7 +14,6 @@ import {
   ScanSearch,
   Square,
   SquareTerminal,
-  Terminal,
   Video,
   Wrench,
 } from "lucide-react";
@@ -60,7 +59,6 @@ interface DeviceStageColumnProps {
   stageHiddenOnMobile?: boolean;
   hasActiveRun: boolean;
   streamPaused: boolean;
-  logcatActive?: boolean;
   isWideLayout?: boolean;
   autoLandscape?: boolean;
   railCollapsed?: boolean;
@@ -70,7 +68,6 @@ interface DeviceStageColumnProps {
   onColRef?: (el: HTMLElement | null) => void;
   screenConsoleRef: RefObject<DeviceScreenConsoleHandle | null>;
   onPausedChange: (paused: boolean) => void;
-  onToggleLogcat?: () => void;
   onToggleWideLayout?: () => void;
   onToggleRailCollapsed?: () => void;
   onCardPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
@@ -86,7 +83,6 @@ export function DeviceStageColumn({
   stageHiddenOnMobile = false,
   hasActiveRun,
   streamPaused,
-  logcatActive,
   isWideLayout = false,
   autoLandscape = false,
   railCollapsed = false,
@@ -96,7 +92,6 @@ export function DeviceStageColumn({
   onColRef,
   screenConsoleRef,
   onPausedChange,
-  onToggleLogcat,
   onToggleWideLayout,
   onToggleRailCollapsed,
   onCardPointerDown,
@@ -131,14 +126,12 @@ export function DeviceStageColumn({
   });
 
   const iosCastDisabled = selectedDev.platform === "ios" && appConfig?.iosCast?.mode === "off";
-  const effectiveLogcatOpen = Boolean(logcatActive ?? toolboxState.logcatOpen);
   const hasActiveTool =
     toolboxState.recording ||
     toolboxState.recorderOpen ||
     toolboxState.probeOpen ||
     toolboxState.xrayActive ||
     toolboxState.videoRecording ||
-    effectiveLogcatOpen ||
     shellOpen ||
     diagOpen;
 
@@ -403,34 +396,17 @@ export function DeviceStageColumn({
                     <span>{t("devices.toolbox.probe")}</span>
                   </PopoverMenuItem>
                   {selectedDev.platform === "android" && (
-                    <>
-                      <PopoverMenuItem
-                        active={effectiveLogcatOpen}
-                        badge={effectiveLogcatOpen ? t("devices.toolbox.activeTag") : undefined}
-                        onClick={() => {
-                          setToolboxOpen(false);
-                          if (onToggleLogcat) {
-                            onToggleLogcat();
-                          } else {
-                            screenConsoleRef.current?.toggleLogcat();
-                          }
-                        }}
-                      >
-                        <Terminal size={14} />
-                        <span>{t("devices.toolbox.logcat")}</span>
-                      </PopoverMenuItem>
-                      <PopoverMenuItem
-                        active={shellOpen}
-                        badge={shellOpen ? t("devices.toolbox.activeTag") : undefined}
-                        onClick={() => {
-                          setToolboxOpen(false);
-                          setShellOpen((v) => !v);
-                        }}
-                      >
-                        <SquareTerminal size={14} />
-                        <span>{t("devices.toolbox.shell")}</span>
-                      </PopoverMenuItem>
-                    </>
+                    <PopoverMenuItem
+                      active={shellOpen}
+                      badge={shellOpen ? t("devices.toolbox.activeTag") : undefined}
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        setShellOpen((v) => !v);
+                      }}
+                    >
+                      <SquareTerminal size={14} />
+                      <span>{t("devices.toolbox.shell")}</span>
+                    </PopoverMenuItem>
                   )}
                 </Popover>
               </div>
@@ -488,8 +464,6 @@ export function DeviceStageColumn({
           clipboardSyncEnabled={clipboardSyncEnabled}
           holdScrcpy
           hasActiveRun={hasActiveRun}
-          externalLogcatOpen={logcatActive}
-          onToggleExternalLogcat={onToggleLogcat}
           onStatusChange={setStreamStatus}
           onPausedChange={onPausedChange}
           onSizeChange={onScreenSizeChange}

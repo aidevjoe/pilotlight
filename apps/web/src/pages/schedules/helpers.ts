@@ -271,9 +271,33 @@ export function formatPatrolNextRun(
   formatTime: (value?: string | number | Date | null) => string,
   t: TranslateFn,
   nowMs = Date.now(),
+  patrol?: Pick<PatrolEntryState, "state" | "suspendedReason" | "failStreak">,
 ): { text: string; title?: string } {
+  if (patrol?.state === "suspended") {
+    if (patrol.suspendedReason === "env_expired") {
+      return {
+        text: t("schedules.remaining.suspendedEnv"),
+        title: t("schedules.remaining.suspendedEnvHint"),
+      };
+    }
+    return {
+      text: t("schedules.remaining.suspendedCircuit"),
+      title: t("schedules.remaining.suspendedCircuitHint", {
+        count: Math.max(1, patrol.failStreak ?? 0),
+      }),
+    };
+  }
   if (autoStatus === "auto") {
-    return { text: formatRemaining(nextRunAt, formatTime, t, nowMs) };
+    const text = formatRemaining(nextRunAt, formatTime, t, nowMs);
+    if ((patrol?.failStreak ?? 0) > 0 && nextRunAt && nextRunAt > nowMs) {
+      return {
+        text,
+        title: t("schedules.remaining.backoffHint", {
+          count: patrol?.failStreak ?? 0,
+        }),
+      };
+    }
+    return { text };
   }
   const hint =
     autoStatus === "global-off"

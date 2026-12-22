@@ -133,6 +133,17 @@ function resolveBodyTarget(
   return { targetKind: "device", targetId };
 }
 
+const VALID_RUN_STATUSES = new Set<string>(["queued", "running", "success", "failed", "stopped"]);
+
+function parseOptionalRunStatus(raw: string | null | undefined): string | undefined {
+  const val = raw?.trim();
+  if (!val || val === "all") return undefined;
+  if (VALID_RUN_STATUSES.has(val)) return val;
+  throw new ValidationError(
+    `Invalid status: ${val} (expected one of queued, running, success, failed, stopped)`,
+  );
+}
+
 export async function routeRunRequests(
   req: IncomingMessage,
   res: ServerResponse,
@@ -145,12 +156,30 @@ export async function routeRunRequests(
   if (method === "GET" && pathname === "/api/runs") {
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
+    const scriptId = url.searchParams.get("scriptId")?.trim() || undefined;
+    const status = parseOptionalRunStatus(url.searchParams.get("status"));
+    const q = url.searchParams.get("q")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    const items = ctx.runRepo
-      .listRuns({ targetKind, targetId, limit })
-      .map((item) => buildRunListItem(item));
-    sendJson(res, 200, { items });
+    const offsetRaw = Number(url.searchParams.get("offset") ?? 0);
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
+    const page = ctx.runRepo.listRunsPage({
+      targetKind,
+      targetId,
+      scriptId,
+      status,
+      q,
+      limit,
+      offset,
+    });
+    const items = page.items.map((item) => buildRunListItem(item));
+    sendJson(res, 200, {
+      items,
+      total: page.total,
+      limit: page.limit,
+      offset: page.offset,
+      hasMore: page.hasMore,
+    });
     return true;
   }
 

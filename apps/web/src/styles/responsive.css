@@ -69,6 +69,102 @@
   margin-left: auto;
 }
 
+.pl-run-mobile-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.pl-run-mobile-card:hover,
+.pl-run-mobile-card:focus-within {
+  border-color: var(--border-strong);
+}
+
+.pl-run-mobile-card:active {
+  background: var(--bg-hover);
+}
+
+.pl-run-mobile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pl-run-mobile-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pl-run-mobile-trigger {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pl-run-mobile-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.pl-run-mobile-trigger:focus-visible {
+  outline: none;
+}
+
+.pl-run-mobile-artifact {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.pl-run-mobile-replay {
+  position: relative;
+  z-index: 1;
+}
+
+.pl-run-mobile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.pl-run-mobile-card .pl-output-inline-list {
+  margin-top: 0;
+}
+
 .pl-fleet-batch-select {
   width: 220px;
 }
@@ -106,6 +202,10 @@
   border-radius: var(--radius-full);
   background: var(--text-muted);
   flex-shrink: 0;
+}
+
+.pl-fleet-last-run-dot[data-pulse="true"] {
+  animation: pl-dot-pulse 1.8s ease-in-out infinite;
 }
 
 .pl-fleet-last-run-status[data-tone="success"] {

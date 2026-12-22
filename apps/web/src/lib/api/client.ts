@@ -439,6 +439,23 @@ export interface SchedulePreviewItem {
   }>;
 }
 
+export interface RunListQueryParams {
+  limit?: number;
+  offset?: number;
+  targetId?: string;
+  targetKind?: TargetKind;
+  status?: string;
+  q?: string;
+}
+
+export interface RunListResponse {
+  items: RunSummaryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 export interface AuditLogQueryParams {
   category?: AuditCategory;
   actorType?: AuditActorType;
@@ -744,11 +761,20 @@ export const api = {
   },
 
   // Runs & Logs
-  listRuns: (limit = 50, targetId?: string, targetKind?: TargetKind) => {
-    const q = new URLSearchParams({ limit: String(limit) });
-    if (targetId) q.set("targetId", targetId);
-    if (targetKind) q.set("targetKind", targetKind);
-    return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
+  listRuns: (
+    limitOrOpts: number | RunListQueryParams = 50,
+    targetId?: string,
+    targetKind?: TargetKind,
+  ) => {
+    const opts: RunListQueryParams =
+      typeof limitOrOpts === "number" ? { limit: limitOrOpts, targetId, targetKind } : limitOrOpts;
+    const q = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+    if (opts.offset !== undefined && opts.offset > 0) q.set("offset", String(opts.offset));
+    if (opts.targetId) q.set("targetId", opts.targetId);
+    if (opts.targetKind) q.set("targetKind", opts.targetKind);
+    if (opts.status && opts.status !== "all") q.set("status", opts.status);
+    if (opts.q) q.set("q", opts.q);
+    return request<RunListResponse>(`/api/runs?${q.toString()}`);
   },
   getRun: (runId: string) =>
     request<{ item: RunSummaryItem; artifacts?: RunArtifactItem[] }>(

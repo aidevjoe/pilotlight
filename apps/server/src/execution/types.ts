@@ -1,6 +1,7 @@
 import type {
   LeaseManagerContract,
   LiveStepProgress,
+  PatrolEntryState,
   PlatformAdapter,
   RunControl,
   TargetKind,
@@ -140,6 +141,10 @@ export interface ScriptExecutionResult {
   durationMs: number;
   claimed: boolean;
   recoveryRuns?: RecoveryRunRecord[];
+  /** 若为冷却巡检脚本且本次运行更新了巡检状态，返回落库后的巡检条目。 */
+  patrolEntry?: PatrolEntryState;
+  /** 本次运行是否首次触发巡检自动暂停（凭据过期或连续失败熔断）。 */
+  patrolNewlySuspended?: boolean;
 }
 
 export interface RunManagerOptions {

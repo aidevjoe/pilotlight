@@ -32,6 +32,7 @@ import type {
 } from "@pilot/storage";
 import {
   buildScriptPatrolEntry,
+  buildScriptPatrolFailureEntry,
   extractCooldownOutcome,
   formatScriptTargetId,
   mergeScriptEntriesState,
@@ -308,6 +309,7 @@ export class ScriptExecutor {
     scriptId: string;
     entryId?: string;
     output: unknown;
+    unhealthyEnvIds?: readonly string[];
   }) {
     const outcome = extractCooldownOutcome(input.output);
     if (!outcome) {
@@ -315,6 +317,21 @@ export class ScriptExecutor {
     }
     const activityId = formatScriptTargetId(input.scriptId, input.entryId);
     const previous = this.deps.patrolRepo.getEntry(input.targetId, activityId);
+    if (outcome.state === "blocked") {
+      const { entry, newlySuspended } = buildScriptPatrolFailureEntry({
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        activityId,
+        reason: outcome.reason,
+        previous,
+        patrolConfig: this.deps.configRepo.getConfig().patrol,
+        unhealthyEnvIds: input.unhealthyEnvIds,
+        explicitNextRunAt: outcome.nextRunAt,
+        summary: outcome.summary,
+      });
+      this.deps.patrolRepo.saveEntry(entry);
+      return { outcome, entry, newlySuspended };
+    }
     const saved = buildScriptPatrolEntry({
       targetKind: input.targetKind,
       targetId: input.targetId,
@@ -323,7 +340,30 @@ export class ScriptExecutor {
       previous,
     });
     this.deps.patrolRepo.saveEntry(saved);
-    return { outcome, entry: saved };
+    return { outcome, entry: saved, newlySuspended: false };
+  }
+
+  private persistScriptPatrolFailure(input: {
+    targetKind: TargetKind;
+    targetId: string;
+    scriptId: string;
+    entryId?: string;
+    reason: string;
+    unhealthyEnvIds?: readonly string[];
+  }) {
+    const activityId = formatScriptTargetId(input.scriptId, input.entryId);
+    const previous = this.deps.patrolRepo.getEntry(input.targetId, activityId);
+    const { entry, newlySuspended } = buildScriptPatrolFailureEntry({
+      targetKind: input.targetKind,
+      targetId: input.targetId,
+      activityId,
+      reason: input.reason,
+      previous,
+      patrolConfig: this.deps.configRepo.getConfig().patrol,
+      unhealthyEnvIds: input.unhealthyEnvIds,
+    });
+    this.deps.patrolRepo.saveEntry(entry);
+    return { entry, newlySuspended };
   }
 
   async executeInline(input: {
@@ -387,14 +427,15 @@ export class ScriptExecutor {
       });
 
       const envBindings = this.deps.scriptMetaRepo?.getEnvBindings(script.scriptId);
+      const unhealthyEnvIds: string[] = [];
+      const handleEnvUnhealthy = (envId: string, status: "expired" | "invalid") => {
+        if (!unhealthyEnvIds.includes(envId)) {
+          unhealthyEnvIds.push(envId);
+        }
+        this.deps.onEnvUnhealthy?.(envId, status);
+      };
       const envHandle = this.deps.envRepo
-        ? new EnvVarHandle(
-            this.deps.envRepo,
-            runMode,
-            input.trace,
-            this.deps.onEnvUnhealthy,
-            envBindings,
-          )
+        ? new EnvVarHandle(this.deps.envRepo, runMode, input.trace, handleEnvUnhealthy, envBindings)
         : undefined;
       const aiService = this.deps.aiService;
       const aiHandle: AiHandle | undefined = aiService
@@ -519,6 +560,8 @@ export class ScriptExecutor {
       const structuredOutput = extractStructuredRunOutput(safeRunOutput, safeOutput);
       const effectiveTriggerMode = entryResolved.entry?.triggerMode ?? manifest.triggerMode;
       let claimed = false;
+      let patrolEntry: ReturnType<PatrolRepository["getEntry"]>;
+      let patrolNewlySuspended = false;
 
       if (res.ok) {
         const persisted =
@@ -530,8 +573,11 @@ export class ScriptExecutor {
                 scriptId: script.scriptId,
                 entryId: input.entryId,
                 output: safeOutput,
+                unhealthyEnvIds,
               });
         claimed = persisted?.outcome.claimed ?? false;
+        patrolEntry = persisted?.entry;
+        patrolNewlySuspended = persisted?.newlySuspended ?? false;
         input.trace.lifecycle(
           "info",
           `Script ${resolved.displayName} completed (${res.durationMs}ms)`,
@@ -539,6 +585,9 @@ export class ScriptExecutor {
             output: safeOutput,
             dryRun: effectiveDryRun || undefined,
             cooldownNextRunAt: persisted?.entry.nextRunAt,
+            ...(persisted?.entry.state === "suspended"
+              ? { patrolSuspendedReason: persisted.entry.suspendedReason }
+              : {}),
           },
         );
       } else if (input.control.stoppedByUser) {
@@ -547,9 +596,28 @@ export class ScriptExecutor {
           `Script ${resolved.displayName} stopped by user (${res.durationMs}ms)`,
         );
       } else {
+        const persisted =
+          effectiveDryRun || effectiveTriggerMode !== "cooldown"
+            ? null
+            : this.persistScriptPatrolFailure({
+                targetKind: input.target.kind,
+                targetId: input.target.id,
+                scriptId: script.scriptId,
+                entryId: input.entryId,
+                reason: safeError ?? "Unknown error",
+                unhealthyEnvIds,
+              });
+        patrolEntry = persisted?.entry;
+        patrolNewlySuspended = persisted?.newlySuspended ?? false;
         input.trace.lifecycle(
           "error",
           `Script ${resolved.displayName} failed: ${safeError ?? "Unknown error"}`,
+          {
+            ...(persisted?.entry.nextRunAt ? { cooldownNextRunAt: persisted.entry.nextRunAt } : {}),
+            ...(persisted?.entry.state === "suspended"
+              ? { patrolSuspendedReason: persisted.entry.suspendedReason }
+              : {}),
+          },
         );
       }
 
@@ -560,6 +628,8 @@ export class ScriptExecutor {
         error: safeError,
         durationMs: res.durationMs,
         claimed,
+        ...(patrolEntry ? { patrolEntry } : {}),
+        ...(patrolNewlySuspended ? { patrolNewlySuspended: true } : {}),
       };
     } finally {
       this.deps.artifactStore?.releaseDryRun(input.runId);

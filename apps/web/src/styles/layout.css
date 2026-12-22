@@ -84,8 +84,7 @@
     padding: env(safe-area-inset-top) 10px 0;
   }
   .pl-topbar .pl-topbar-actions {
-    flex: 1;
-    min-width: 0;
+    flex: 0 0 auto;
     justify-content: flex-end;
     gap: 4px;
   }
@@ -139,7 +138,7 @@ html.pl-screen-fullscreen .pl-bottom-nav {
   display: none !important;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 359px) {
   .pl-topbar .pl-brand-inline > span {
     display: none;
   }
@@ -153,6 +152,17 @@ html.pl-screen-fullscreen .pl-bottom-nav {
   letter-spacing: -0.02em;
   min-width: 0;
   flex-shrink: 0;
+}
+
+.pl-topbar .pl-brand-inline {
+  flex-shrink: 1;
+}
+
+.pl-topbar .pl-brand-inline > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pl-brand-inline img {

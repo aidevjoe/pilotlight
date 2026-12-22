@@ -984,4 +984,74 @@ describe("@pilot/storage runs script attribution", () => {
     expect(Number(remainingFrames.c)).toBe(0);
     db.close();
   });
+
+  it("supports paginated listRunsPage with offset, status filter, and multi-field q search", () => {
+    const db = new SqliteDatabase(":memory:");
+    const devices = new DeviceRepository(db);
+    devices.upsert({
+      deviceId: "dev-alpha",
+      platform: "android",
+      name: "Lab Pixel",
+      transportAddr: "192.168.1.50:5555",
+    });
+
+    const runs = new RunRepository(db);
+    for (let i = 1; i <= 5; i += 1) {
+      const runId = `run-page-${i}`;
+      const isHeadless = i % 2 === 0;
+      runs.createRun({
+        runId,
+        targetKind: isHeadless ? "headless" : "device",
+        targetId: isHeadless ? "headless" : "dev-alpha",
+        runKind: "script",
+        label: isHeadless ? `Cloud Job ${i}` : `Device Job ${i}`,
+        startedAt: 1_000 + i * 10,
+      });
+      runs.finishRun(
+        runId,
+        i === 4 ? "failed" : "success",
+        i === 4 ? { headline: "Token expired" } : { headline: `Completed step ${i}` },
+      );
+    }
+
+    const page1 = runs.listRunsPage({ limit: 2, offset: 0 });
+    expect(page1.total).toBe(5);
+    expect(page1.limit).toBe(2);
+    expect(page1.offset).toBe(0);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.items.map((r) => r.runId)).toEqual(["run-page-5", "run-page-4"]);
+
+    const page2 = runs.listRunsPage({ limit: 2, offset: 2 });
+    expect(page2.total).toBe(5);
+    expect(page2.hasMore).toBe(true);
+    expect(page2.items.map((r) => r.runId)).toEqual(["run-page-3", "run-page-2"]);
+
+    const page3 = runs.listRunsPage({ limit: 2, offset: 4 });
+    expect(page3.total).toBe(5);
+    expect(page3.hasMore).toBe(false);
+    expect(page3.items.map((r) => r.runId)).toEqual(["run-page-1"]);
+
+    const failedOnly = runs.listRunsPage({ status: "failed", limit: 10 });
+    expect(failedOnly.total).toBe(1);
+    expect(failedOnly.hasMore).toBe(false);
+    expect(failedOnly.items[0]?.runId).toBe("run-page-4");
+
+    const byDeviceName = runs.listRunsPage({ q: "Lab Pixel", limit: 10 });
+    expect(byDeviceName.total).toBe(3);
+    expect(byDeviceName.items.map((r) => r.runId)).toEqual([
+      "run-page-5",
+      "run-page-3",
+      "run-page-1",
+    ]);
+
+    const byHeadline = runs.listRunsPage({ q: "Token expired", limit: 10 });
+    expect(byHeadline.total).toBe(1);
+    expect(byHeadline.items[0]?.runId).toBe("run-page-4");
+
+    const byHeadlessKeyword = runs.listRunsPage({ q: "headless", limit: 10 });
+    expect(byHeadlessKeyword.total).toBe(2);
+    expect(byHeadlessKeyword.items.map((r) => r.runId)).toEqual(["run-page-4", "run-page-2"]);
+
+    db.close();
+  });
 });

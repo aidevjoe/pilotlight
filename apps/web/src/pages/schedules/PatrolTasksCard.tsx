@@ -191,6 +191,7 @@ export function PatrolTasksCard({
                     formatTime,
                     t,
                     nowMs,
+                    p,
                   );
                   const runKey = `patrol:${p.targetId}:${p.activityId}`;
                   const resetKey = `reset:${p.targetId}:${p.activityId}`;
@@ -276,7 +277,7 @@ export function PatrolTasksCard({
                 scriptMap,
                 deviceMap,
               });
-              const nextRun = formatPatrolNextRun(p.nextRunAt, autoStatus, formatTime, t, nowMs);
+              const nextRun = formatPatrolNextRun(p.nextRunAt, autoStatus, formatTime, t, nowMs, p);
               const runKey = `patrol:${p.targetId}:${p.activityId}`;
               const resetKey = `reset:${p.targetId}:${p.activityId}`;
               return (

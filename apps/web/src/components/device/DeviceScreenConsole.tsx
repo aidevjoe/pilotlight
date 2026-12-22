@@ -127,9 +127,6 @@ export interface DeviceScreenConsoleProps {
   syncTargetIds?: string[];
   stageClassName?: string;
   maxHeight?: string | number;
-  /** 若宿主页面在独立侧栏承载 Logcat（如设备控台右侧日志列），可注入外部切换回调避免重复渲染抽屉。 */
-  externalLogcatOpen?: boolean;
-  onToggleExternalLogcat?: () => void;
   onStatusChange?: (status: string) => void;
   onPausedChange?: (paused: boolean) => void;
   onToolboxStateChange?: (state: ConsoleToolboxState) => void;
@@ -255,8 +252,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       syncTargetIds = [],
       stageClassName,
       maxHeight,
-      externalLogcatOpen,
-      onToggleExternalLogcat,
       onStatusChange,
       onPausedChange,
       onToolboxStateChange,
@@ -926,12 +921,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     }, []);
 
     const handleToggleLogcat = useCallback(() => {
-      if (onToggleExternalLogcat) {
-        onToggleExternalLogcat();
-        return;
-      }
       setLogcatOpen((v) => !v);
-    }, [onToggleExternalLogcat]);
+    }, []);
 
     // 拖拽直装 APK / 推送文件
     const handleDragEnter = useCallback(
@@ -1468,8 +1459,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       });
     }, [clampAnchoredPos]);
 
-    const effectiveLogcatOpen = onToggleExternalLogcat ? Boolean(externalLogcatOpen) : logcatOpen;
-
     useEffect(() => {
       onToolboxStateChange?.({
         recording,
@@ -1477,7 +1466,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         probeOpen,
         xrayActive: Boolean(xrayData),
         xrayLoading,
-        logcatOpen: effectiveLogcatOpen,
+        logcatOpen,
         videoRecording: mp4Recording,
         videoElapsedSec: mp4ElapsedSec,
       });
@@ -1488,7 +1477,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       probeOpen,
       xrayData,
       xrayLoading,
-      effectiveLogcatOpen,
+      logcatOpen,
       mp4Recording,
       mp4ElapsedSec,
     ]);
@@ -2373,18 +2362,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           </div>
         </div>
 
-        {/* Android 实时 Logcat 抽屉（仅在宿主未接管 Logcat 侧栏时启用，如编辑器分屏调试） */}
-        {!onToggleExternalLogcat && (
-          <Drawer
-            open={logcatOpen && platform === "android" && !fullscreen}
-            title={t("devices.logcat.title")}
-            elevated
-            wide
-            onClose={() => setLogcatOpen(false)}
-          >
-            <DeviceLogcatPanel deviceId={deviceId} embedded onNotify={onNotify} />
-          </Drawer>
-        )}
+        {/* Android 实时 Logcat 抽屉（供脚本编辑器分屏调试等无独立日志栏的宿主调用） */}
+        <Drawer
+          open={logcatOpen && platform === "android" && !fullscreen}
+          title={t("devices.logcat.title")}
+          elevated
+          wide
+          onClose={() => setLogcatOpen(false)}
+        >
+          <DeviceLogcatPanel deviceId={deviceId} embedded onNotify={onNotify} />
+        </Drawer>
 
         {/* 前台页面探针 & DeepLink 启动抽屉 */}
         <DeviceProbeDrawer

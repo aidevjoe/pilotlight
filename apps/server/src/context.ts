@@ -189,6 +189,9 @@ export function createControlPlaneContext(options: {
   const marketSourceRepo = new MarketSourceRepository(db);
   const kvRepo = new KvRepository(db);
   const envRepo = new EnvRepository(db);
+  envRepo.setOnEnvRestored((envIds) => {
+    patrolRepo.resumeByEnvIds(envIds);
+  });
   const cookieSyncRepo = new CookieSyncRepository(db);
   const notificationRepo = new NotificationRepository(db);
   const notificationRuleRepo = new NotificationRuleRepository(db);

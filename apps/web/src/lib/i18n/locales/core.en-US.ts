@@ -179,6 +179,7 @@ export const coreEnUS = {
   "labels.patrolState.running": "Running",
   "labels.patrolState.waiting": "Cooling down",
   "labels.patrolState.blocked": "Blocked",
+  "labels.patrolState.suspended": "Paused",
   "labels.patrolState.default": "Pending",
   "labels.triggerMode.standard": "Standard",
   "labels.triggerMode.cooldown": "Cooldown",
@@ -314,13 +315,6 @@ export const coreEnUS = {
   "dashboard.pendingApprovalsTitle": "Pending Approvals ({count})",
   "dashboard.viewAllApprovals": "View all",
   "dashboard.noRecentRuns": "No run history yet",
-  "dashboard.colTask": "Task",
-  "dashboard.colDevice": "Target",
-  "dashboard.colKind": "Type",
-  "dashboard.colStatus": "Status",
-  "dashboard.colDuration": "Duration",
-  "dashboard.colStartedAt": "Started",
-  "dashboard.clickToInspectRun": "Click to inspect run replay",
 
   // FleetBatchPanel
   "fleetBatch.title": "Devices & Batch",

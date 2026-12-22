@@ -7,6 +7,12 @@ export const automationZhCN = {
   "schedules.remaining.due": "已到期（待调度）",
   "schedules.remaining.dueGlobalOff": "已到期（自动巡检已关闭）",
   "schedules.remaining.dueManualOnly": "已到期（未开启自动巡检）",
+  "schedules.remaining.suspendedEnv": "等待凭据更新",
+  "schedules.remaining.suspendedEnvHint": "凭据过期已自动暂停，更新对应环境变量后将自动恢复巡检。",
+  "schedules.remaining.suspendedCircuit": "已熔断暂停",
+  "schedules.remaining.suspendedCircuitHint":
+    "连续失败 {count} 次已自动熔断暂停，排查后点击重置即可恢复。",
+  "schedules.remaining.backoffHint": "失败退避中（已连续失败 {count} 次）",
   "schedules.remaining.sec": "还剩 {sec}s ({time})",
   "schedules.remaining.min": "还剩 {mins} 分钟 ({time})",
   "schedules.remaining.hour": "还剩 {hours} 小时 ({time})",

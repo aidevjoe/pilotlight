@@ -12,6 +12,7 @@ import type { TypedEventBus } from "@pilot/core";
 import { AutomationSession } from "@pilot/device-gateway";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type { ConfigRepository, DeviceRepository } from "@pilot/storage";
+import { isPatrolStateDue } from "../../scripts/script-entries.js";
 import {
   ApprovalInteractHandle,
   SessionDeviceHandle,
@@ -156,7 +157,7 @@ export class DeviceTargetRuntime implements TargetRuntime {
     if (input.boundDevices.length === 0 || !input.boundDevices.includes(input.targetId)) {
       return false;
     }
-    return (input.existing?.nextRunAt ?? 0) <= input.nowMs;
+    return isPatrolStateDue(input.existing, input.nowMs);
   }
 
   notifyTargetStateChanged(targetId: string): void {

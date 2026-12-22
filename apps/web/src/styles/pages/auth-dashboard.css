@@ -221,32 +221,6 @@
   flex-shrink: 0;
 }
 
-.pl-recent-run-desktop {
-  display: block;
-}
-
-.pl-recent-run-mobile {
-  display: none;
-}
-
-.pl-recent-run-card {
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: inherit;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.pl-recent-run-card:active {
-  background: var(--bg-hover);
-}
-
 .pl-recent-run-more {
   display: none;
 }
@@ -289,16 +263,6 @@
 
   .pl-health-anomaly-grid {
     grid-template-columns: 1fr;
-  }
-
-  .pl-recent-run-desktop {
-    display: none;
-  }
-
-  .pl-recent-run-mobile {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
   }
 
   .pl-recent-run-more {
@@ -348,12 +312,6 @@
   .pl-run-pill {
     padding: 0 8px;
     font-size: var(--text-xs);
-  }
-}
-
-@media (max-width: 480px) {
-  .pl-topbar .pl-brand-inline > span:first-of-type {
-    display: none;
   }
 }
 

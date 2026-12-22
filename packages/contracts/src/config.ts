@@ -59,6 +59,12 @@ export interface IosCastConfig {
 
 export interface PatrolConfig {
   enabled: boolean;
+  /** 巡检失败或无冷却时间受阻时的初始退避秒数（默认 120 秒）。 */
+  failureBackoffBaseSec: number;
+  /** 巡检指数退避上限秒数（默认 3600 秒）。 */
+  failureBackoffMaxSec: number;
+  /** 连续失败达到该次数后自动熔断暂停（默认 3 次；0 表示仅封顶退避不熔断）。 */
+  maxConsecutiveFailures: number;
 }
 
 export const SUPPORTED_LOCALES = ["en-US", "zh-CN"] as const;
@@ -201,6 +207,9 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   },
   patrol: {
     enabled: true,
+    failureBackoffBaseSec: 120,
+    failureBackoffMaxSec: 3600,
+    maxConsecutiveFailures: 3,
   },
   console: {
     host: "0.0.0.0",

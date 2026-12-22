@@ -1173,14 +1173,6 @@ export function DevicesPage() {
                     stageHiddenOnMobile={stageHiddenOnMobile}
                     hasActiveRun={Boolean(deviceActiveRun)}
                     streamPaused={streamPaused}
-                    logcatActive={logsTab === "logcat"}
-                    onToggleLogcat={() => {
-                      const nextTab = logsTab === "logcat" ? "run" : "logcat";
-                      setLogsTab(nextTab);
-                      if (nextTab === "logcat" && window.innerWidth < 1024) {
-                        setMobileTab("logs");
-                      }
-                    }}
                     isWideLayout={isWideStageLayout}
                     autoLandscape={stageLayoutPref === "auto" && isStageLandscape}
                     onToggleWideLayout={handleToggleWideLayout}

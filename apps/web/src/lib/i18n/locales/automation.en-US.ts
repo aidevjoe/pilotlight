@@ -5,6 +5,13 @@ export const automationEnUS = {
   "schedules.remaining.due": "Due (awaiting schedule)",
   "schedules.remaining.dueGlobalOff": "Due (auto patrol off)",
   "schedules.remaining.dueManualOnly": "Due (manual only)",
+  "schedules.remaining.suspendedEnv": "Awaiting credential",
+  "schedules.remaining.suspendedEnvHint":
+    "Auto patrol paused due to an expired credential; resumes automatically once updated.",
+  "schedules.remaining.suspendedCircuit": "Circuit open",
+  "schedules.remaining.suspendedCircuitHint":
+    "Auto patrol paused after {count} consecutive failures; reset to resume.",
+  "schedules.remaining.backoffHint": "Failure backoff ({count} consecutive failure(s))",
   "schedules.remaining.sec": "{sec}s left ({time})",
   "schedules.remaining.min": "{mins} min left ({time})",
   "schedules.remaining.hour": "{hours} hr left ({time})",

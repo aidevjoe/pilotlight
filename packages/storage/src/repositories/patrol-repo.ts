@@ -68,8 +68,41 @@ export class PatrolRepository {
       reason: "Manual reset",
       failStreak: 0,
       nextRunAt: 0,
+      suspendedReason: undefined,
+      blockedEnvIds: undefined,
     });
     return true;
+  }
+
+  /**
+   * 当失效环境变量恢复为 active 时，自动解冻依赖这些凭据且处于暂停态的巡检条目。
+   */
+  resumeByEnvIds(envIds: readonly string[]): number {
+    const idSet = new Set(envIds.map((id) => id.trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      return 0;
+    }
+    let resumed = 0;
+    for (const entry of this.listAll()) {
+      if (
+        entry.state !== "suspended" ||
+        !entry.blockedEnvIds ||
+        !entry.blockedEnvIds.some((id) => idSet.has(id))
+      ) {
+        continue;
+      }
+      this.saveEntry({
+        ...entry,
+        state: "unknown",
+        reason: "Credential restored; ready to patrol",
+        failStreak: 0,
+        nextRunAt: 0,
+        suspendedReason: undefined,
+        blockedEnvIds: undefined,
+      });
+      resumed += 1;
+    }
+    return resumed;
   }
 
   /**

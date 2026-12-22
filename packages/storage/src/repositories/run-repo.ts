@@ -61,6 +61,25 @@ export interface RunRecord {
   entryId?: string;
 }
 
+export interface RunListOptions {
+  targetKind?: TargetKind;
+  targetId?: string;
+  scriptId?: string;
+  status?: string;
+  q?: string;
+  sinceMs?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RunListPage {
+  items: RunRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 interface RunRow {
   run_id: string;
   target_kind: string;
@@ -333,46 +352,96 @@ export class RunRepository {
     return undefined;
   }
 
-  listRuns(options?: {
-    targetKind?: TargetKind;
-    targetId?: string;
-    scriptId?: string;
-    status?: string;
-    sinceMs?: number;
-    limit?: number;
-  }): RunRecord[] {
-    const maxLimit = options?.sinceMs !== undefined ? 5000 : 500;
-    const limit = Math.max(1, Math.min(maxLimit, options?.limit ?? 50));
+  private buildRunWhere(options?: RunListOptions): {
+    where: string;
+    params: Array<string | number>;
+  } {
     const conditions: string[] = [];
     const params: Array<string | number> = [];
     if (options?.targetKind) {
-      conditions.push("target_kind = ?");
+      conditions.push("runs.target_kind = ?");
       params.push(options.targetKind);
     }
     if (options?.targetId) {
-      conditions.push("target_id = ?");
+      conditions.push("runs.target_id = ?");
       params.push(options.targetId);
     }
     if (options?.scriptId) {
-      conditions.push("script_id = ?");
+      conditions.push("runs.script_id = ?");
       params.push(options.scriptId);
     }
     if (options?.status) {
-      conditions.push("status = ?");
+      conditions.push("runs.status = ?");
       params.push(options.status);
     }
     if (options?.sinceMs !== undefined && Number.isFinite(options.sinceMs)) {
-      conditions.push("started_at >= ?");
+      conditions.push("runs.started_at >= ?");
       params.push(Math.floor(options.sinceMs));
     }
+    const q = options?.q?.trim();
+    if (q) {
+      const pattern = `%${escapeLikePattern(q)}%`;
+      conditions.push(
+        "(runs.label LIKE ? ESCAPE '\\' OR runs.target_id LIKE ? ESCAPE '\\' OR runs.target_kind LIKE ? ESCAPE '\\' OR runs.run_id LIKE ? ESCAPE '\\' OR runs.summary_json LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM devices d WHERE d.device_id = runs.target_id AND d.name LIKE ? ESCAPE '\\'))",
+      );
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    return { where, params };
+  }
+
+  private prepareRunListQuery(options?: RunListOptions): {
+    where: string;
+    params: Array<string | number>;
+    limit: number;
+    offset: number;
+  } {
+    const maxLimit = options?.sinceMs !== undefined ? 5000 : 500;
+    const rawLimit =
+      options?.limit !== undefined && Number.isFinite(options.limit) ? options.limit : 50;
+    const rawOffset =
+      options?.offset !== undefined && Number.isFinite(options.offset) ? options.offset : 0;
+    const limit = Math.max(1, Math.min(maxLimit, Math.floor(rawLimit)));
+    const offset = Math.max(0, Math.floor(rawOffset));
+    const { where, params } = this.buildRunWhere(options);
+    return { where, params, limit, offset };
+  }
+
+  private fetchRunRows(
+    where: string,
+    params: ReadonlyArray<string | number>,
+    limit: number,
+    offset: number,
+  ): RunRecord[] {
     const rows = this.db.queryAll<RunRow>(
-      `SELECT * FROM runs ${where} ORDER BY started_at DESC LIMIT ?`,
+      `SELECT * FROM runs ${where} ORDER BY started_at DESC, rowid DESC LIMIT ? OFFSET ?`,
       ...params,
       limit,
+      offset,
     );
     const counts = this.countArtifactsByRunIds(rows.map((r) => String(r.run_id)));
     return rows.map((row) => mapRunRow(row, counts.get(String(row.run_id))));
+  }
+
+  listRunsPage(options?: RunListOptions): RunListPage {
+    const { where, params, limit, offset } = this.prepareRunListQuery(options);
+    const countRow = this.db.raw
+      .prepare(`SELECT COUNT(*) AS cnt FROM runs ${where}`)
+      .get(...params) as { cnt?: number } | undefined;
+    const total = Number(countRow?.cnt ?? 0);
+    const items = this.fetchRunRows(where, params, limit, offset);
+    return {
+      items,
+      total,
+      limit,
+      offset,
+      hasMore: offset + items.length < total,
+    };
+  }
+
+  listRuns(options?: RunListOptions): RunRecord[] {
+    const { where, params, limit, offset } = this.prepareRunListQuery(options);
+    return this.fetchRunRows(where, params, limit, offset);
   }
 
   addArtifact(record: RunArtifactRecord): RunArtifactRecord {

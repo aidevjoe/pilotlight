@@ -202,6 +202,53 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
     });
   });
 
+  it("formats suspended patrol states and failure backoff hints", () => {
+    const t = ((key: string, params?: Record<string, string | number>) => {
+      if (key === "schedules.remaining.suspendedEnv") return "Paused (credential expired)";
+      if (key === "schedules.remaining.suspendedEnvHint") return "ENV_HINT";
+      if (key === "schedules.remaining.suspendedCircuit") return "Paused (consecutive failures)";
+      if (key === "schedules.remaining.suspendedCircuitHint")
+        return `CIRCUIT_HINT_${params?.count}`;
+      if (key === "schedules.remaining.backoffHint") return `BACKOFF_${params?.count}`;
+      if (key === "schedules.remaining.min") return `${params?.mins} min left (${params?.time})`;
+      return key;
+    }) as TranslateFn;
+    const fmt = () => "10:30";
+    const now = 1_700_000_000_000;
+
+    expect(
+      formatPatrolNextRun(undefined, "auto", fmt, t, now, {
+        state: "suspended",
+        suspendedReason: "env_expired",
+        failStreak: 1,
+      }),
+    ).toEqual({
+      text: "Paused (credential expired)",
+      title: "ENV_HINT",
+    });
+
+    expect(
+      formatPatrolNextRun(undefined, "auto", fmt, t, now, {
+        state: "suspended",
+        suspendedReason: "circuit_open",
+        failStreak: 3,
+      }),
+    ).toEqual({
+      text: "Paused (consecutive failures)",
+      title: "CIRCUIT_HINT_3",
+    });
+
+    expect(
+      formatPatrolNextRun(now + 4 * 60_000, "auto", fmt, t, now, {
+        state: "blocked",
+        failStreak: 2,
+      }),
+    ).toEqual({
+      text: "4 min left (10:30)",
+      title: "BACKOFF_2",
+    });
+  });
+
   it("formats multi-device next-fire ranges compactly", () => {
     const t = ((key: string, params?: Record<string, string | number>) => {
       if (key === "schedules.nextFireSoon") return "Soon";

@@ -169,6 +169,9 @@ const QUEUE_RULES = {
 
 const PATROL_RULES = {
   enabled: (v: unknown, p: string) => assertBoolean(v, p),
+  failureBackoffBaseSec: (v: unknown, p: string) => assertInt(v, p, 10, 86_400),
+  failureBackoffMaxSec: (v: unknown, p: string) => assertInt(v, p, 10, 604_800),
+  maxConsecutiveFailures: (v: unknown, p: string) => assertInt(v, p, 0, 100),
 } as const;
 
 function assertOptionalHttpBaseUrl(value: unknown, path: string): void {

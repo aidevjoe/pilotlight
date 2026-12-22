@@ -326,8 +326,45 @@ export class RunManager {
 
   // ── Patrol Due Queries ─────────────────────────────────────────────────────
 
+  /**
+   * 收集指定目标上正在运行或排队等待执行的活动 ID（用于巡检防重入，避免与 CookieCloud 触发、手动运行或队列任务并发撞车）。
+   */
+  private collectInFlightActivityIds(target: ExecutionTargetRef): Set<string> {
+    const inFlight = new Set<string>();
+    const filter = { targetKind: target.kind, targetId: target.id };
+    for (const run of this.queues.listActive(filter)) {
+      if (run.steps && run.steps.length > 0) {
+        for (const step of run.steps) {
+          if (step.status === "pending" || step.status === "running") {
+            inFlight.add(step.activityId);
+          }
+        }
+      } else if (run.scriptId) {
+        inFlight.add(formatScriptTargetId(run.scriptId, run.entryId));
+      }
+    }
+    for (const queued of this.queues.listQueued(filter)) {
+      if (queued.steps && queued.steps.length > 0) {
+        for (const step of queued.steps) {
+          inFlight.add(step.activityId);
+        }
+      } else if (queued.scriptId) {
+        inFlight.add(formatScriptTargetId(queued.scriptId, queued.entryId));
+      }
+    }
+    return inFlight;
+  }
+
   listDuePatrolTargets(target: ExecutionTargetRef, nowMs = Date.now()): string[] {
-    return this.scripts.listDuePatrolTargets(target, nowMs);
+    const due = this.scripts.listDuePatrolTargets(target, nowMs);
+    if (due.length === 0) {
+      return due;
+    }
+    const inFlight = this.collectInFlightActivityIds(target);
+    if (inFlight.size === 0) {
+      return due;
+    }
+    return due.filter((activityId) => !inFlight.has(activityId));
   }
 
   // ── Internal Lifecycle Helpers ─────────────────────────────────────────────
@@ -1115,6 +1152,8 @@ export class RunManager {
           skipAutoUnlock: !patrolNeedsDeviceAccess,
           execute: async ({ handle, lease, control, trace, session, setSession }) => {
             let claimedCount = 0;
+            let completedCount = 0;
+            let failedCount = 0;
             let capturedFailureSnapshot = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
@@ -1183,7 +1222,30 @@ export class RunManager {
                     liveStep.summary = stoppedByUser ? undefined : stepSummary;
                     liveStep.error = stoppedByUser ? undefined : res.error;
                   }
-                  if (!res.ok && !stoppedByUser) {
+                  const patrolBlocked =
+                    res.patrolEntry?.state === "blocked" || res.patrolEntry?.state === "suspended";
+                  if (!stoppedByUser && res.patrolNewlySuspended && res.patrolEntry) {
+                    const suspendReason = res.patrolEntry.suspendedReason;
+                    trace.warn(
+                      suspendReason === "env_expired"
+                        ? `Patrol paused for ${id}: credential expired; will auto-resume after env update`
+                        : `Patrol paused for ${id}: consecutive failure threshold reached (${res.patrolEntry.failStreak}); reset cooldown to resume`,
+                      {
+                        activityId: id,
+                        suspendedReason: suspendReason ?? "circuit_open",
+                        failStreak: res.patrolEntry.failStreak,
+                        blockedEnvIds: res.patrolEntry.blockedEnvIds,
+                      },
+                    );
+                  }
+                  if (res.ok && !stoppedByUser) {
+                    if (patrolBlocked) {
+                      failedCount += 1;
+                    } else {
+                      completedCount += 1;
+                    }
+                  } else if (!res.ok && !stoppedByUser) {
+                    failedCount += 1;
                     const errText = res.error ?? "Execution failed";
                     lastStepHadConnectionError = isConnectionErrorMessage(errText);
                     errors.push(`${id}: ${errText}`);
@@ -1227,6 +1289,7 @@ export class RunManager {
                   liveStep.error = stoppedByUser ? undefined : msg;
                 }
                 if (!stoppedByUser) {
+                  failedCount += 1;
                   lastStepHadConnectionError = isConnectionErrorMessage(msg);
                   errors.push(`${id}: ${msg}`);
                   let stepCapturedSnapshot = false;
@@ -1287,6 +1350,8 @@ export class RunManager {
               status,
               {
                 claimedCount,
+                completedCount,
+                failedCount,
                 checkedCount: targetIds.length,
                 ...(headline ? { headline } : {}),
                 ...(leaseLost ? { reason: "Device lease lost; run aborted" } : {}),

@@ -4,7 +4,9 @@ import type { NotificationEvent } from "./notification.js";
 import type { ScreenReaderContract } from "./screen.js";
 import type { TargetKind } from "./target.js";
 
-export type ClaimState = "claimable" | "running" | "waiting" | "blocked" | "unknown";
+export type ClaimState = "claimable" | "running" | "waiting" | "blocked" | "suspended" | "unknown";
+
+export type PatrolSuspendReason = "circuit_open" | "env_expired";
 
 export interface PatrolEntryState {
   targetKind: TargetKind;
@@ -16,6 +18,10 @@ export interface PatrolEntryState {
   lastRunAt?: number;
   failStreak: number;
   dayKey: string;
+  /** 当 state === "suspended" 时，标记自动暂停原因（连续失败熔断 / 凭据过期）。 */
+  suspendedReason?: PatrolSuspendReason;
+  /** 因凭据过期暂停时记录关联的环境变量 ID，凭据恢复为 active 后自动解冻。 */
+  blockedEnvIds?: string[];
   metadata?: Record<string, unknown>;
 }
 
