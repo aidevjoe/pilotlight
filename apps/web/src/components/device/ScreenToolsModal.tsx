@@ -27,6 +27,7 @@ import type {
 import { formatBytes } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
+  buildMatcherSnippet,
   formatSelectorSnippet,
   recommendSelectors,
   type SelectorCandidate,
@@ -186,35 +187,6 @@ function computeResizedSelection(
   }
 
   return { x1, y1, x2, y2 };
-}
-
-export function buildMatcherSnippet(
-  node: InspectNodeItem,
-  width: number,
-  height: number,
-  method: "find" | "click",
-): string {
-  const fields: string[] = [];
-  if (node.text.trim()) {
-    fields.push(`text: ${JSON.stringify(node.text.trim())}`);
-  } else if (node.contentDesc?.trim()) {
-    fields.push(`contentDesc: ${JSON.stringify(node.contentDesc.trim())}`);
-  } else if (node.resourceId?.trim()) {
-    fields.push(`resourceId: ${JSON.stringify(node.resourceId.trim())}`);
-  }
-  const [l, t, r, b] = node.bounds;
-  if (width > 0 && height > 0) {
-    const pad = 0.05;
-    const region = [
-      Number(Math.max(0, l / width - pad).toFixed(3)),
-      Number(Math.max(0, t / height - pad).toFixed(3)),
-      Number(Math.min(1, r / width + pad).toFixed(3)),
-      Number(Math.min(1, b / height + pad).toFixed(3)),
-    ];
-    fields.push(`region: [${region.join(", ")}]`);
-  }
-  const srcOpt = node.source === "ocr" ? ', { source: "full" }' : "";
-  return `await ctx.screen.${method}({ ${fields.join(", ")} }${srcOpt});`;
 }
 
 function buildSwipeArrow(x1: number, y1: number, x2: number, y2: number, size: number): string {

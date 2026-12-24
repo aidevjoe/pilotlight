@@ -9,10 +9,8 @@ import {
   Terminal,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { downloadSdkDts, getScriptDocsUrl } from "../components/scripts/editor/helpers.js";
-import { HttpImportModal } from "../components/scripts/HttpImportModal.js";
-import { ScriptEditorModal } from "../components/scripts/ScriptEditorModal.js";
 import {
   buildDefaultScriptParams,
   hasMissingRequiredParams,
@@ -72,6 +70,15 @@ import { ScriptDetailDrawer } from "./scripts/ScriptDetailDrawer.js";
 import { ScriptParamRunModal } from "./scripts/ScriptParamRunModal.js";
 import { ScriptTemplatesModal } from "./scripts/ScriptTemplatesModal.js";
 import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
+
+const HttpImportModal = lazy(() =>
+  import("../components/scripts/HttpImportModal.js").then((m) => ({ default: m.HttpImportModal })),
+);
+const ScriptEditorModal = lazy(() =>
+  import("../components/scripts/ScriptEditorModal.js").then((m) => ({
+    default: m.ScriptEditorModal,
+  })),
+);
 
 const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "standard", "cooldown"]);
 const SCRIPTS_TARGET_DEVICES_KEY = "pilot.scripts.targetDeviceIds";
@@ -1470,35 +1477,43 @@ export function ScriptsPage() {
         onClose={() => setConfirmInstallTemplate(null)}
       />
 
-      <HttpImportModal
-        open={httpImportOpen}
-        onClose={() => setHttpImportOpen(false)}
-        onGenerated={(draft) => {
-          setHttpImportOpen(false);
-          openEditorFromImport(draft);
-          pushToast(
-            draft.createdEnvVar
-              ? t("scripts.httpImport.toastGeneratedWithEnv", {
-                  envName: draft.createdEnvVar.name,
-                })
-              : t("scripts.httpImport.toastGenerated"),
-            { tone: "success" },
-          );
-          if (draft.warnings.length > 0) {
-            const preview = draft.warnings.slice(0, 3).join(" · ");
-            const suffix = draft.warnings.length > 3 ? ` (+${draft.warnings.length - 3})` : "";
-            pushToast(
-              t("scripts.httpImport.toastWarningsTitle", { count: draft.warnings.length }),
-              {
-                tone: "warn",
-                detail: `${preview}${suffix}`,
-              },
-            );
-          }
-        }}
-      />
+      {httpImportOpen && (
+        <Suspense fallback={null}>
+          <HttpImportModal
+            open
+            onClose={() => setHttpImportOpen(false)}
+            onGenerated={(draft) => {
+              setHttpImportOpen(false);
+              openEditorFromImport(draft);
+              pushToast(
+                draft.createdEnvVar
+                  ? t("scripts.httpImport.toastGeneratedWithEnv", {
+                      envName: draft.createdEnvVar.name,
+                    })
+                  : t("scripts.httpImport.toastGenerated"),
+                { tone: "success" },
+              );
+              if (draft.warnings.length > 0) {
+                const preview = draft.warnings.slice(0, 3).join(" · ");
+                const suffix = draft.warnings.length > 3 ? ` (+${draft.warnings.length - 3})` : "";
+                pushToast(
+                  t("scripts.httpImport.toastWarningsTitle", { count: draft.warnings.length }),
+                  {
+                    tone: "warn",
+                    detail: `${preview}${suffix}`,
+                  },
+                );
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ScriptEditorModal {...editorModalProps} />
+      {editorModalProps.open && (
+        <Suspense fallback={null}>
+          <ScriptEditorModal {...editorModalProps} />
+        </Suspense>
+      )}
 
       <ScriptParamRunModal
         modal={paramRunModal}

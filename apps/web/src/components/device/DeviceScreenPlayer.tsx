@@ -35,10 +35,10 @@ import {
   type ScrcpyTelemetry,
   ScrcpyWebCodecsPlayer,
 } from "../../lib/scrcpy-player.js";
+import { buildMatcherSnippet } from "../../lib/smart-selector.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
 import { Button } from "../ui/index.js";
-import { buildMatcherSnippet } from "./ScreenToolsModal.js";
 
 export const HAS_WEBCODECS = typeof VideoDecoder !== "undefined";
 

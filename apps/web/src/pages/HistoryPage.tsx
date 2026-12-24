@@ -1,7 +1,7 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
 import { RunHistoryTable } from "../components/history/RunHistoryTable.js";
 import {
   Button,
@@ -19,6 +19,12 @@ import type { RunSummaryItem } from "../lib/api/types.js";
 import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../components/history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 const VALID_HISTORY_STATUSES = new Set(["all", "queued", "success", "failed", "stopped"]);
 const PAGE_SIZE = 50;
@@ -308,19 +314,23 @@ export function HistoryPage() {
         )}
       </Card>
 
-      <RunDetailDrawer
-        runId={activeRun?.runId ?? null}
-        initialRun={activeRun}
-        initialTab={drawerTab}
-        onClose={() => {
-          setActiveRun(null);
-          if (subTab) {
-            navigate("history", null, { query: readHashQuery().toString() });
-          }
-        }}
-        onSelectRunId={(id) => navigate("history", id, { query: readHashQuery().toString() })}
-        onAfterRerun={loadRuns}
-      />
+      {activeRun && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            runId={activeRun.runId}
+            initialRun={activeRun}
+            initialTab={drawerTab}
+            onClose={() => {
+              setActiveRun(null);
+              if (subTab) {
+                navigate("history", null, { query: readHashQuery().toString() });
+              }
+            }}
+            onSelectRunId={(id) => navigate("history", id, { query: readHashQuery().toString() })}
+            onAfterRerun={loadRuns}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmClearOpen)}

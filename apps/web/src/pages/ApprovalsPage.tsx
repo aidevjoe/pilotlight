@@ -1,11 +1,10 @@
 import type { ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
 import { Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ApprovalActionSubmitPayload,
   ApprovalItemContent,
 } from "../components/approvals/ApprovalItemContent.js";
-import { RunDetailDrawer } from "../components/history/RunDetailDrawer.js";
 import {
   Button,
   Card,
@@ -19,6 +18,12 @@ import {
 import { api } from "../lib/api/client.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../components/history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 type FilterTab = "pending" | "all" | "resolved" | "expired" | "cancelled";
 
@@ -305,11 +310,15 @@ export function ApprovalsPage() {
         )}
       </div>
 
-      <RunDetailDrawer
-        runId={inspectRunId}
-        onClose={() => setInspectRunId(null)}
-        onSelectRunId={setInspectRunId}
-      />
+      {inspectRunId && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            runId={inspectRunId}
+            onClose={() => setInspectRunId(null)}
+            onSelectRunId={setInspectRunId}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={confirmClearOpen}

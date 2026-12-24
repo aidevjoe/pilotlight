@@ -5,7 +5,6 @@ import { devicesZhCN } from "./devices.zh-CN.js";
 import type { enUS, Messages } from "./en-US.js";
 import { monitorZhCN } from "./monitor.zh-CN.js";
 import { scriptsZhCN } from "./scripts.zh-CN.js";
-import { sdkZhCN } from "./sdk.zh-CN.js";
 import { settingsZhCN } from "./settings.zh-CN.js";
 
 const zhCNRaw = {
@@ -14,7 +13,6 @@ const zhCNRaw = {
   ...monitorZhCN,
   ...automationZhCN,
   ...scriptsZhCN,
-  ...sdkZhCN,
   ...devicesZhCN,
 } as const;
 

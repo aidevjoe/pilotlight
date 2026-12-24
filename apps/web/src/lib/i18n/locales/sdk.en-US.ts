@@ -301,3 +301,5 @@ export const sdkEnUS = {
   "sdk.jsonSchema.items.detail": "Array item schema",
   "sdk.jsonSchema.additionalProperties.detail": "Allow extra properties",
 } as const;
+
+export type SdkMessageKey = keyof typeof sdkEnUS;

@@ -1,12 +1,12 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: CodeMirror snippet templates intentionally use ${1:...} placeholders
-import type { StaticMessageKey } from "../../lib/i18n/index.js";
+import type { SdkMessageKey } from "../../lib/i18n/locales/sdk.en-US.js";
 
 export interface SdkMemberSpec {
   label: string;
   type: "property" | "method" | "function";
   snippet?: string;
-  detailKey: StaticMessageKey;
-  infoKey: StaticMessageKey;
+  detailKey: SdkMessageKey;
+  infoKey: SdkMessageKey;
   permission?: string;
   boost?: number;
 }
@@ -950,7 +950,7 @@ export const TOP_LEVEL_SNIPPETS: readonly SdkMemberSpec[] = [
 export const JSON_SCHEMA_KEYS: readonly {
   key: string;
   snippet: string;
-  detailKey: StaticMessageKey;
+  detailKey: SdkMessageKey;
 }[] = [
   {
     key: "type",

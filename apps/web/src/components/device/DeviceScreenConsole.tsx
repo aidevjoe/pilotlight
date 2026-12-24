@@ -47,6 +47,8 @@ import {
 import {
   type DragEvent,
   forwardRef,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -79,15 +81,26 @@ import {
   PopoverMenuItem,
   PopoverMenuLabel,
 } from "../ui/index.js";
-import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
-import { DeviceProbeDrawer } from "./DeviceProbeDrawer.js";
 import {
   DeviceScreenPlayer,
   type DeviceScreenPlayerHandle,
   HAS_WEBCODECS,
 } from "./DeviceScreenPlayer.js";
-import { ScreenToolsModal, type ScreenToolsMode } from "./ScreenToolsModal.js";
-import { type RecordedStep, ScriptRecorderPanel } from "./ScriptRecorderPanel.js";
+import type { ScreenToolsMode } from "./ScreenToolsModal.js";
+import type { RecordedStep } from "./ScriptRecorderPanel.js";
+
+const DeviceLogcatPanel = lazy(() =>
+  import("./DeviceLogcatPanel.js").then((m) => ({ default: m.DeviceLogcatPanel })),
+);
+const DeviceProbeDrawer = lazy(() =>
+  import("./DeviceProbeDrawer.js").then((m) => ({ default: m.DeviceProbeDrawer })),
+);
+const ScreenToolsModal = lazy(() =>
+  import("./ScreenToolsModal.js").then((m) => ({ default: m.ScreenToolsModal })),
+);
+const ScriptRecorderPanel = lazy(() =>
+  import("./ScriptRecorderPanel.js").then((m) => ({ default: m.ScriptRecorderPanel })),
+);
 
 export interface ConsoleToolboxState {
   recording: boolean;
@@ -2387,79 +2400,95 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         </div>
 
         {/* Android 实时 Logcat 抽屉（供脚本编辑器分屏调试等无独立日志栏的宿主调用） */}
-        <Drawer
-          open={logcatOpen && platform === "android" && !fullscreen}
-          title={t("devices.logcat.title")}
-          elevated
-          wide
-          onClose={() => setLogcatOpen(false)}
-        >
-          <DeviceLogcatPanel deviceId={deviceId} embedded onNotify={onNotify} />
-        </Drawer>
+        {logcatOpen && platform === "android" && !fullscreen && (
+          <Drawer
+            open
+            title={t("devices.logcat.title")}
+            elevated
+            wide
+            onClose={() => setLogcatOpen(false)}
+          >
+            <Suspense fallback={null}>
+              <DeviceLogcatPanel deviceId={deviceId} embedded onNotify={onNotify} />
+            </Suspense>
+          </Drawer>
+        )}
 
         {/* 前台页面探针 & DeepLink 启动抽屉 */}
-        <DeviceProbeDrawer
-          open={probeOpen && !fullscreen}
-          deviceId={deviceId}
-          platform={platform}
-          onClose={() => setProbeOpen(false)}
-          onInsertCode={onInsertCode}
-          onNotify={onNotify}
-        />
+        {probeOpen && !fullscreen && (
+          <Suspense fallback={null}>
+            <DeviceProbeDrawer
+              open
+              deviceId={deviceId}
+              platform={platform}
+              onClose={() => setProbeOpen(false)}
+              onInsertCode={onInsertCode}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        )}
 
         {/* 手操录制步骤查看 / 代码预览 / 保存抽屉 */}
-        <Drawer
-          open={recorderDrawerOpen && !fullscreen}
-          title={t("devices.recorder.panelAria")}
-          elevated
-          wide
-          onClose={() => setRecorderDrawerOpen(false)}
-        >
-          <ScriptRecorderPanel
-            deviceId={deviceId}
-            platform={platform}
-            recording={recording}
-            smartLookup={smartLookup}
-            steps={recordedSteps}
-            inDrawer
-            onToggleRecording={() => {
-              setRecording((v) => {
-                const next = !v;
-                lastRecordedTsRef.current = 0;
-                if (next) {
-                  setInteractiveEnabled(true);
-                  setXrayData(null);
+        {recorderDrawerOpen && !fullscreen && (
+          <Drawer
+            open
+            title={t("devices.recorder.panelAria")}
+            elevated
+            wide
+            onClose={() => setRecorderDrawerOpen(false)}
+          >
+            <Suspense fallback={null}>
+              <ScriptRecorderPanel
+                deviceId={deviceId}
+                platform={platform}
+                recording={recording}
+                smartLookup={smartLookup}
+                steps={recordedSteps}
+                inDrawer
+                onToggleRecording={() => {
+                  setRecording((v) => {
+                    const next = !v;
+                    lastRecordedTsRef.current = 0;
+                    if (next) {
+                      setInteractiveEnabled(true);
+                      setXrayData(null);
+                      setRecorderDrawerOpen(false);
+                    }
+                    return next;
+                  });
+                }}
+                onToggleSmartLookup={() => setSmartLookup((v) => !v)}
+                onRemoveStep={(id) => setRecordedSteps((prev) => prev.filter((s) => s.id !== id))}
+                onClearSteps={() => {
+                  setRecordedSteps([]);
+                  lastRecordedTsRef.current = 0;
+                }}
+                onScriptSaved={(scriptId) => {
+                  setRecording(false);
                   setRecorderDrawerOpen(false);
-                }
-                return next;
-              });
-            }}
-            onToggleSmartLookup={() => setSmartLookup((v) => !v)}
-            onRemoveStep={(id) => setRecordedSteps((prev) => prev.filter((s) => s.id !== id))}
-            onClearSteps={() => {
-              setRecordedSteps([]);
-              lastRecordedTsRef.current = 0;
-            }}
-            onScriptSaved={(scriptId) => {
-              setRecording(false);
-              setRecorderDrawerOpen(false);
-              onScriptCreated?.(scriptId);
-            }}
-            onNotify={onNotify}
-          />
-        </Drawer>
+                  onScriptCreated?.(scriptId);
+                }}
+                onNotify={onNotify}
+              />
+            </Suspense>
+          </Drawer>
+        )}
 
         {/* 统一画面工作室弹窗：元素拾取 / 坐标滑动 / 模板切图与资产 */}
-        <ScreenToolsModal
-          deviceId={deviceId}
-          open={toolsOpen}
-          initialMode={toolsInitialMode}
-          defaultScriptId={defaultScriptId}
-          onInsertCode={onInsertCode}
-          onAssetsChanged={onAssetsChanged}
-          onClose={() => setToolsOpen(false)}
-          onNotify={onNotify}
-        />
+        {toolsOpen && (
+          <Suspense fallback={null}>
+            <ScreenToolsModal
+              deviceId={deviceId}
+              open
+              initialMode={toolsInitialMode}
+              defaultScriptId={defaultScriptId}
+              onInsertCode={onInsertCode}
+              onAssetsChanged={onAssetsChanged}
+              onClose={() => setToolsOpen(false)}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        )}
       </div>
     );
   },

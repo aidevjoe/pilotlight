@@ -9,11 +9,11 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PendingApprovalsSection } from "../components/approvals/PendingApprovalsSection.js";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
-import { RunDetailDrawer, type RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
+import type { RunDetailDrawerTab } from "../components/history/RunDetailDrawer.js";
 import { RunHistoryTable } from "../components/history/RunHistoryTable.js";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import {
@@ -36,6 +36,12 @@ import {
   isHeadlessTarget,
 } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../components/history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 export function DashboardPage() {
   const { t } = useI18n();
@@ -671,21 +677,25 @@ export function DashboardPage() {
           <ChevronRight size={14} aria-hidden="true" />
         </button>
       </Card>
-      <RunDetailDrawer
-        runId={activeRun?.runId ?? null}
-        initialRun={activeRun}
-        initialTab={drawerTab}
-        onClose={() => setActiveRun(null)}
-        onSelectRunId={(id) => {
-          const matched = runs.find((x) => x.runId === id);
-          if (matched) {
-            setActiveRun(matched);
-          } else {
-            navigate("history", id);
-          }
-        }}
-        onAfterRerun={load}
-      />
+      {activeRun && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            runId={activeRun.runId}
+            initialRun={activeRun}
+            initialTab={drawerTab}
+            onClose={() => setActiveRun(null)}
+            onSelectRunId={(id) => {
+              const matched = runs.find((x) => x.runId === id);
+              if (matched) {
+                setActiveRun(matched);
+              } else {
+                navigate("history", id);
+              }
+            }}
+            onAfterRerun={load}
+          />
+        </Suspense>
+      )}
       <ConfirmDialog
         open={Boolean(confirmStopRun)}
         title={t("common.confirmStopRunTitle")}

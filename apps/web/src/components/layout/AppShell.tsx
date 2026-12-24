@@ -32,13 +32,22 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { isApplePlatform } from "../../lib/platform.js";
 import { type NavTab, useAppStore, useToasts } from "../../lib/store.js";
+import { applyPendingSwUpdate } from "../../lib/sw-update.js";
 import { APP_VERSION } from "../../lib/version.js";
-import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
 import {
   Button,
   CommandPalette,
@@ -47,6 +56,10 @@ import {
   useDialogLayer,
   useSheetSwipeDismiss,
 } from "../ui/index.js";
+
+const RunMonitorDock = lazy(() =>
+  import("../monitor/RunMonitorDock.js").then((m) => ({ default: m.RunMonitorDock })),
+);
 
 type NavGroupId = "workspace" | "operations" | "system";
 
@@ -331,10 +344,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     pendingApprovalsCount,
     sseConnected,
     refreshStatus,
+    monitorOpen,
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
   } = useAppStore();
+  const [monitorEverOpened, setMonitorEverOpened] = useState(monitorOpen);
+  if (monitorOpen && !monitorEverOpened) {
+    setMonitorEverOpened(true);
+  }
   const [cmdOpen, setCmdOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -778,7 +796,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => window.location.reload()}
+                onClick={applyPendingSwUpdate}
                 title={t("nav.swUpdateBanner")}
               >
                 <RefreshCw size={12} /> {t("nav.swUpdateReload")}
@@ -1029,7 +1047,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={quickJumpItems} />
 
-      <RunMonitorDock />
+      {monitorEverOpened && (
+        <Suspense fallback={null}>
+          <RunMonitorDock />
+        </Suspense>
+      )}
       <AppToastHost />
     </div>
   );

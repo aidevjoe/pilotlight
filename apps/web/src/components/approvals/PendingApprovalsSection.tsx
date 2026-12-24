@@ -1,11 +1,16 @@
 import type { ApprovalPublicView } from "@pilot/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { RunDetailDrawer } from "../history/RunDetailDrawer.js";
 import { Button, Card, ConfirmDialog, ErrorState, Skeleton } from "../ui/index.js";
 import { type ApprovalActionSubmitPayload, ApprovalItemContent } from "./ApprovalItemContent.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 export function PendingApprovalsSection({
   onPendingItemsChange,
@@ -195,11 +200,15 @@ export function PendingApprovalsSection({
         </Card>
       )}
 
-      <RunDetailDrawer
-        runId={inspectRunId}
-        onClose={() => setInspectRunId(null)}
-        onSelectRunId={setInspectRunId}
-      />
+      {inspectRunId && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            runId={inspectRunId}
+            onClose={() => setInspectRunId(null)}
+            onSelectRunId={setInspectRunId}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmCancel)}

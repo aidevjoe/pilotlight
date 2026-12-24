@@ -10,7 +10,9 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { type TranslateFn, translate } from "../../lib/i18n/index.js";
+import { getActiveLocale, type TranslateFn, translate } from "../../lib/i18n/index.js";
+import { type SdkMessageKey, sdkEnUS } from "../../lib/i18n/locales/sdk.en-US.js";
+import { sdkZhCN } from "../../lib/i18n/locales/sdk.zh-CN.js";
 import {
   JSON_SCHEMA_KEYS,
   JSON_SCHEMA_TYPES,
@@ -18,6 +20,10 @@ import {
   type SdkMemberSpec,
   TOP_LEVEL_SNIPPETS,
 } from "./codeEditorCatalog.js";
+
+function translateSdk(key: SdkMessageKey): string {
+  return getActiveLocale() === "zh-CN" ? sdkZhCN[key] : sdkEnUS[key];
+}
 
 export interface PilotEditorContext {
   permissions?: readonly string[];
@@ -39,7 +45,7 @@ const DEVICE_ONLY_PERMISSIONS = new Set([
 ]);
 
 function toCompletion(spec: SdkMemberSpec, t: TranslateFn, missingPerm: boolean): Completion {
-  const baseDetail = t(spec.detailKey);
+  const baseDetail = translateSdk(spec.detailKey);
   const detail =
     missingPerm && spec.permission
       ? t("scripts.codeEditor.compMissingPermSuffix", {
@@ -47,7 +53,7 @@ function toCompletion(spec: SdkMemberSpec, t: TranslateFn, missingPerm: boolean)
           permission: spec.permission,
         })
       : baseDetail;
-  const info = t(spec.infoKey);
+  const info = translateSdk(spec.infoKey);
 
   if (spec.snippet) {
     return snippetCompletion(spec.snippet, {
@@ -210,7 +216,7 @@ export function createJsonCompletionSource(getContext: () => PilotEditorContext)
           snippetCompletion(item.snippet, {
             label: `"${item.key}"`,
             type: "property",
-            detail: t(item.detailKey),
+            detail: translateSdk(item.detailKey),
           }),
         ),
       };
@@ -223,7 +229,7 @@ export function createJsonCompletionSource(getContext: () => PilotEditorContext)
           snippetCompletion(item.snippet, {
             label: `"${item.key}"`,
             type: "property",
-            detail: t(item.detailKey),
+            detail: translateSdk(item.detailKey),
           }),
         ),
       };

@@ -16,8 +16,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RunDetailDrawer } from "../components/history/RunDetailDrawer.js";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
   Badge,
@@ -46,6 +45,12 @@ import { api, type NotificationRuleItem } from "../lib/api/client.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatDeliveryStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../components/history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey }> = [
   { id: "run.failed", labelKey: "notify.event.runFailed" },
@@ -2467,11 +2472,15 @@ export function NotificationsPage() {
         )}
       </Modal>
 
-      <RunDetailDrawer
-        runId={inspectRunId}
-        onClose={() => setInspectRunId(null)}
-        onSelectRunId={setInspectRunId}
-      />
+      {inspectRunId && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            runId={inspectRunId}
+            onClose={() => setInspectRunId(null)}
+            onSelectRunId={setInspectRunId}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={confirmClearLogs}
