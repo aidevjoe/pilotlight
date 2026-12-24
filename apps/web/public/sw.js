@@ -1,13 +1,21 @@
-// Service Worker：PWA 可安装壳缓存（带 hash 静态资源 Cache-First）+ Web Push 推送展示、角标同步与快捷审批；/api 与 /ws 永远走网络。
-const CACHE = "pilotlight-shell-v6";
+// Service Worker：PWA 可安装壳缓存（构建指纹版本化 + 带 hash 静态资源 Cache-First）+ Web Push 推送展示、角标同步与快捷审批；/api 与 /ws 永远走网络。
+const SW_BUILD = "__PILOTLIGHT_SW_BUILD__";
+const CACHE = `pilotlight-shell-${SW_BUILD}`;
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(
-    caches
-      .open(CACHE)
-      .then((c) => c.addAll(["/", "/logo.svg", "/icon-192.png"]))
-      .then(() => self.skipWaiting()),
-  );
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/logo.svg", "/icon-192.png"])));
+});
+
+self.addEventListener("message", (e) => {
+  const data = e.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "pilotlight:get-build" && e.ports?.[0]) {
+    e.ports[0].postMessage({ build: SW_BUILD });
+    return;
+  }
+  if (data.type === "pilotlight:skip-waiting") {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (e) => {
@@ -48,13 +56,21 @@ self.addEventListener("fetch", (e) => {
 
   const isNavigation = e.request.mode === "navigate" || e.request.destination === "document";
   e.respondWith(
-    fetch(e.request).catch(() =>
-      caches.match(e.request).then((r) => {
-        if (r) return r;
-        if (isNavigation) return caches.match("/");
-        return Response.error();
-      }),
-    ),
+    fetch(e.request)
+      .then((res) => {
+        if (isNavigation && res.ok && res.type === "basic") {
+          const copy = res.clone();
+          void caches.open(CACHE).then((c) => c.put("/", copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(e.request).then((r) => {
+          if (r) return r;
+          if (isNavigation) return caches.match("/");
+          return Response.error();
+        }),
+      ),
   );
 });
 
