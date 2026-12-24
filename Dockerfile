@@ -6,10 +6,25 @@ ARG TARGETARCH
 ARG PILOT_VARIANT=full
 
 WORKDIR /app
+# 优先仅拷贝根与各 workspace 清单执行 npm ci，避免日常改动源码击穿依赖安装缓存层
 COPY package.json package-lock.json* tsconfig.base.json tsconfig.json ./
+COPY apps/cli/package.json ./apps/cli/package.json
+COPY apps/server/package.json ./apps/server/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY packages/core/package.json ./packages/core/package.json
+COPY packages/device-gateway/package.json ./packages/device-gateway/package.json
+COPY packages/script-market/package.json ./packages/script-market/package.json
+COPY packages/script-runner/package.json ./packages/script-runner/package.json
+COPY packages/script-sdk/package.json ./packages/script-sdk/package.json
+COPY packages/storage/package.json ./packages/storage/package.json
+COPY packages/u2-client/package.json ./packages/u2-client/package.json
+COPY tooling/package.json ./tooling/package.json
+
+RUN npm config set registry "${NPM_REGISTRY}" && npm ci
+
 COPY packages ./packages
 COPY apps ./apps
-COPY tooling/package.json ./tooling/package.json
 COPY assets /tmp/assets-src
 
 # 1. 构建全量产物（含 @pilot/web 静态资源）
@@ -17,9 +32,7 @@ COPY assets /tmp/assets-src
 # 3. 根据 PILOT_VARIANT 裁剪原生依赖与设备资产：
 #    - headless：移除 sharp / @img，仅保留空 assets 目录，只校验 esbuild
 #    - full：裁剪 Alpine musl 版 sharp，拷入 Android 资产并校验全部运行依赖
-RUN npm config set registry "${NPM_REGISTRY}" \
-    && npm ci \
-    && npm run build \
+RUN npm run build \
     && node -e 'const fs=require("node:fs");for(const p of ["apps/web/package.json","tooling/package.json"]){const pkg=JSON.parse(fs.readFileSync(p,"utf8"));pkg.dependencies={};pkg.devDependencies={};fs.writeFileSync(p,JSON.stringify(pkg,null,2))}' \
     && npm prune --omit=dev \
     && rm -rf apps/web/node_modules tooling node_modules/@pilotlight-dev \

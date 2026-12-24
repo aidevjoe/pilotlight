@@ -132,5 +132,17 @@ describe("HTTP response compression", () => {
     expect(pngRes.status).toBe(200);
     expect(pngRes.headers["content-encoding"]).toBeUndefined();
     expect(pngRes.body.equals(pngBody)).toBe(true);
+
+    // Non-hashed root shell uses Cache-Control: no-cache + weak ETag with 304 validation
+    const indexRes = await rawGet(`${baseUrl}/`);
+    expect(indexRes.status).toBe(200);
+    expect(indexRes.headers["cache-control"]).toBe("no-cache");
+    const etag = String(indexRes.headers.etag ?? "");
+    expect(etag.startsWith('W/"')).toBe(true);
+
+    const notModifiedRes = await rawGet(`${baseUrl}/`, { "if-none-match": etag });
+    expect(notModifiedRes.status).toBe(304);
+    expect(notModifiedRes.body.byteLength).toBe(0);
+    expect(notModifiedRes.headers.etag).toBe(etag);
   });
 });

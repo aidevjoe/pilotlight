@@ -478,6 +478,20 @@ export function resolveWebDistDir(explicitDir?: string): string | undefined {
   return undefined;
 }
 
+function matchesIfNoneMatch(headerValue: string | string[] | undefined, etag: string): boolean {
+  const raw = Array.isArray(headerValue) ? headerValue.join(",") : headerValue;
+  if (!raw) return false;
+  const stripWeak = (tag: string) => tag.trim().replace(/^W\//i, "");
+  const target = stripWeak(etag);
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (token === "*" || stripWeak(token) === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function serveStaticSpa(
   req: IncomingMessage,
   res: ServerResponse,
@@ -512,48 +526,54 @@ export function serveStaticSpa(
     return true;
   }
 
-  const existsAsFile = (() => {
+  const readFileStat = (filePath: string) => {
     try {
-      return existsSync(targetPath) && statSync(targetPath).isFile();
+      const st = statSync(filePath);
+      return st.isFile() ? st : null;
     } catch {
-      return false;
+      return null;
     }
-  })();
+  };
 
   const isAssetRequest = url.pathname.startsWith("/assets/") || path.extname(relPath) !== "";
-  if (!existsAsFile) {
+  let fileStat = readFileStat(targetPath);
+  if (!fileStat) {
     if (isAssetRequest) {
       return false;
     }
     targetPath = path.join(rootResolved, "index.html");
-    if (!existsSync(targetPath)) {
+    fileStat = readFileStat(targetPath);
+    if (!fileStat) {
       return false;
     }
   }
 
   const ext = path.extname(targetPath).toLowerCase();
   const mime = MIME_TYPES[ext] ?? "application/octet-stream";
-  const fileSize = (() => {
-    try {
-      return statSync(targetPath).size;
-    } catch {
-      return 0;
-    }
-  })();
+  const fileSize = fileStat.size;
+  const etag = `W/"${fileSize.toString(16)}-${Math.trunc(fileStat.mtimeMs).toString(16)}"`;
+  const compressible = COMPRESSIBLE_STATIC_EXTS.has(ext) && fileSize >= STATIC_COMPRESS_MIN_BYTES;
 
-  res.statusCode = 200;
   applySecurityHeaders(res);
-  res.setHeader("Content-Type", mime);
+  res.setHeader("ETag", etag);
   res.setHeader(
     "Cache-Control",
-    url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store",
+    url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
   );
-
-  const compressible = COMPRESSIBLE_STATIC_EXTS.has(ext) && fileSize >= STATIC_COMPRESS_MIN_BYTES;
-  const algo = compressible ? negotiateCompression(req) : null;
   if (compressible) {
     appendVaryHeader(res, "Accept-Encoding");
   }
+
+  if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+    res.statusCode = 304;
+    res.end();
+    return true;
+  }
+
+  res.statusCode = 200;
+  res.setHeader("Content-Type", mime);
+
+  const algo = compressible ? negotiateCompression(req) : null;
   if (algo) {
     res.setHeader("Content-Encoding", algo);
   }
