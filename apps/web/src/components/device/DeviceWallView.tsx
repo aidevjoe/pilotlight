@@ -3,9 +3,13 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUpDown,
+  CheckCircle2,
   CheckSquare,
   Clock,
   ExternalLink,
+  Hand,
+  Home,
+  Layers,
   Moon,
   Pause,
   Play,
@@ -13,16 +17,19 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Square,
+  Undo2,
   X,
+  XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
+import { formatCountdown } from "../../lib/format.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatActiveRunLabel } from "../../lib/labels.js";
 import { computeMediaContentClientRect, ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
-import { isPageHidden } from "../../lib/timers.js";
+import { isPageHidden, LiveText } from "../../lib/timers.js";
 import { Badge, Button, Card, EmptyState, SegmentedControl, Select } from "../ui/index.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "./DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "./DeviceScreenConsole.js";
@@ -36,6 +43,7 @@ export interface DeviceWallViewProps {
   onToggleSyncTarget: (deviceId: string) => void;
   onOpenDevice: (device: FleetDeviceItem) => void;
   onOpenCastingSettings?: () => void;
+  onInterventionResolved?: () => Promise<void> | void;
   onNotify?: (
     title: string,
     opts?: { tone?: "info" | "success" | "warn" | "danger"; detail?: string },
@@ -119,6 +127,13 @@ function resolveThumbProfile(size: WallEffectiveSize): { maxWidth: number; quali
   return { maxWidth: 260, quality: 65 };
 }
 
+function resolveWallRenderFpsCap(size: WallEffectiveSize, controlling: boolean): number | null {
+  if (controlling) return null;
+  if (size === "lg") return 30;
+  if (size === "md") return 20;
+  return 15;
+}
+
 function computeWallImageBox(
   container: HTMLElement,
   media: HTMLElement,
@@ -155,10 +170,16 @@ function DeviceWallTile({
   liveEligible,
   effectiveSize,
   paused,
+  controlling,
+  clipboardSyncEnabled,
   onInViewChange,
   onToggleSync,
+  onToggleControl,
+  onExitControl,
   onMakeMaster,
   onOpen,
+  onInterventionResolved,
+  onNotify,
 }: {
   device: FleetDeviceItem;
   activeRun?: ActiveRunItem;
@@ -168,10 +189,16 @@ function DeviceWallTile({
   liveEligible: boolean;
   effectiveSize: WallEffectiveSize;
   paused: boolean;
+  controlling: boolean;
+  clipboardSyncEnabled: boolean;
   onInViewChange?: (deviceId: string, visible: boolean) => void;
   onToggleSync: () => void;
+  onToggleControl?: () => void;
+  onExitControl?: () => void;
   onMakeMaster?: () => void;
   onOpen: () => void;
+  onInterventionResolved?: () => Promise<void> | void;
+  onNotify?: DeviceWallViewProps["onNotify"];
 }) {
   const { t } = useI18n();
   const [imgUrl, setImgUrl] = useState<string | null>(null);
@@ -185,16 +212,30 @@ function DeviceWallTile({
   const [liveFallback, setLiveFallback] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
   const [liveFps, setLiveFps] = useState(0);
+  const [activePlayer, setActivePlayer] = useState<ScrcpyWebCodecsPlayer | null>(null);
+  const [ripples, setRipples] = useState<Array<{ id: number; x: number; y: number }>>([]);
+  const [interventionBusy, setInterventionBusy] = useState(false);
   const [isSleeping, setIsSleeping] = useState(false);
   const [gestures, setGestures] = useState<WallGestureItem[]>([]);
   const tileRef = useRef<HTMLDivElement | null>(null);
   const prevUrlRef = useRef<string | null>(null);
   const etagRef = useRef<string | null>(null);
-  const screenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const screenStageRef = useRef<HTMLDivElement | null>(null);
   const imgElRef = useRef<HTMLImageElement | null>(null);
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
+  const imeInputRef = useRef<HTMLInputElement | null>(null);
+  const playerRef = useRef<ScrcpyWebCodecsPlayer | null>(null);
+  const imgSizeRef = useRef<{ w: number; h: number } | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  const onExitControlRef = useRef(onExitControl);
   const fetchNowRef = useRef<(() => void) | null>(null);
   const seqRef = useRef(0);
+  const rippleSeqRef = useRef(0);
+  const rippleTimersRef = useRef<Set<number>>(new Set());
+
+  imgSizeRef.current = imgSize;
+  onNotifyRef.current = onNotify;
+  onExitControlRef.current = onExitControl;
 
   const runningLabel = formatActiveRunLabel(activeRun, device.lease?.ownerLabel);
   const isDisabled = !device.enabled;
@@ -207,6 +248,8 @@ function DeviceWallTile({
   const isBusy = Boolean(runningLabel);
   const cannotAddSync = !synced && (isOffline || isBusy);
   const useLiveStream = liveEligible && inView && !paused && !isOffline && !liveFallback;
+  const canControl = !onMakeMaster && useLiveStream && liveReady;
+  const isControlling = controlling && canControl;
   const shouldPollSleep =
     inView && !isOffline && !isBusy && !paused && !useLiveStream && !device.scrcpyRunning;
   const { maxWidth: thumbMaxWidth, quality: thumbQuality } = resolveThumbProfile(effectiveSize);
@@ -230,7 +273,7 @@ function DeviceWallTile({
 
   // 同步缩略图 / 实时画布 SVG 叠加层位置，精确扣除 object-fit: contain 留黑边
   useEffect(() => {
-    const container = screenBtnRef.current;
+    const container = screenStageRef.current;
     const media = useLiveStream && liveReady ? canvasElRef.current : imgElRef.current;
     if (!container || !media || !imgSize) {
       setOverlayBox(null);
@@ -270,6 +313,8 @@ function DeviceWallTile({
   // Android 实时预览流（复用 ScrcpyWebCodecsPlayer Worker + OffscreenCanvas 硬解）
   useEffect(() => {
     if (!useLiveStream) {
+      playerRef.current = null;
+      setActivePlayer(null);
       setLiveReady(false);
       setLiveFps(0);
       return;
@@ -291,10 +336,15 @@ function DeviceWallTile({
         if (status === "disconnected" || status === "reconnecting" || status === "error") {
           setLiveReady(false);
           setLiveFps(0);
+          onExitControlRef.current?.();
           if (status === "error" && detail) {
             setError(detail);
           }
         }
+      },
+      onControlError: (message) => {
+        if (disposed) return;
+        onNotifyRef.current?.(message, { tone: "danger" });
       },
       onSize: (width, height) => {
         if (disposed || width <= 0 || height <= 0) return;
@@ -309,19 +359,125 @@ function DeviceWallTile({
         setStaleSeconds(null);
         setLastFrameAt(Date.now());
       },
+      onTouchFeedback: (nx, ny) => {
+        if (disposed) return;
+        const container = screenStageRef.current;
+        const canvasEl = canvasElRef.current;
+        const size = imgSizeRef.current;
+        if (!container || !canvasEl || !size) return;
+        const box = computeWallImageBox(container, canvasEl, size.w, size.h);
+        if (!box) return;
+        const id = ++rippleSeqRef.current;
+        const x = box.left + nx * box.width;
+        const y = box.top + ny * box.height;
+        setRipples((prev) => [...prev.slice(-4), { id, x, y }]);
+        const timerId = window.setTimeout(() => {
+          rippleTimersRef.current.delete(timerId);
+          setRipples((prev) => prev.filter((item) => item.id !== id));
+        }, 360);
+        rippleTimersRef.current.add(timerId);
+      },
       onClipboard: () => {},
       onFps: (fps) => {
         if (disposed) return;
         setLiveFps(fps);
       },
     });
+    playerRef.current = player;
+    setActivePlayer(player);
     player.start();
 
     return () => {
       disposed = true;
       player.stop();
+      playerRef.current = null;
+      setActivePlayer(null);
     };
   }, [device.deviceId, useLiveStream]);
+
+  // 原地操控：仅在显式开启时绑定画布输入事件，切换开关时不断开视频流与 Worker
+  useEffect(() => {
+    if (!isControlling || !activePlayer) {
+      return;
+    }
+    const canvas = canvasElRef.current;
+    if (!canvas) {
+      return;
+    }
+    return activePlayer.bindCanvasEvents(canvas, { keyTarget: imeInputRef.current });
+  }, [activePlayer, isControlling]);
+
+  // 监控墙非操控态按卡片尺寸动态节流上屏帧率，开启操控后立即恢复满帧率
+  useEffect(() => {
+    if (!activePlayer) return;
+    activePlayer.setMaxRenderFps(resolveWallRenderFpsCap(effectiveSize, isControlling));
+  }, [activePlayer, effectiveSize, isControlling]);
+
+  // 原地操控期间支持桌面端粘贴同步到手机剪贴板
+  useEffect(() => {
+    if (!isControlling || !clipboardSyncEnabled || !activePlayer) {
+      return;
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement;
+      const isImeProxy = Boolean(imeInputRef.current && activeEl === imeInputRef.current);
+      const tag = (activeEl?.tagName ?? "").toUpperCase();
+      if (!isImeProxy && (tag === "INPUT" || tag === "TEXTAREA")) return;
+      const text = e.clipboardData?.getData("text");
+      if (!text) return;
+      e.preventDefault();
+      activePlayer.sendClipboard(text, true);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [activePlayer, clipboardSyncEnabled, isControlling]);
+
+  // 实时流降级或不可用时自动退出原地操控
+  useEffect(() => {
+    if (controlling && (!useLiveStream || liveFallback)) {
+      onExitControlRef.current?.();
+    }
+  }, [controlling, liveFallback, useLiveStream]);
+
+  // 卸载时清理触控涟漪定时器
+  useEffect(() => {
+    return () => {
+      for (const timerId of rippleTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      rippleTimersRef.current.clear();
+    };
+  }, []);
+
+  const handleResolveIntervention = useCallback(
+    async (action: "continue" | "abort") => {
+      if (!intervention || interventionBusy) return;
+      setInterventionBusy(true);
+      try {
+        await api.resumeHumanIntervention(intervention.runId, action);
+        if (action === "continue") {
+          onExitControlRef.current?.();
+        }
+        onNotifyRef.current?.(
+          action === "continue"
+            ? t("devices.console.interventionResumed")
+            : t("devices.console.interventionAborted"),
+          {
+            tone: action === "continue" ? "success" : "info",
+          },
+        );
+        await onInterventionResolved?.();
+      } catch (err) {
+        onNotifyRef.current?.(t("devices.console.actionFailed"), {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setInterventionBusy(false);
+      }
+    },
+    [intervention, interventionBusy, onInterventionResolved, t],
+  );
 
   // IntersectionObserver：滚出可视区自动暂停拉帧并向监控墙汇报可见态，动态让出直播槽位
   useEffect(() => {
@@ -552,6 +708,7 @@ function DeviceWallTile({
       className="pl-wall-tile"
       data-intervention={intervention ? "true" : undefined}
       data-synced={synced ? "true" : undefined}
+      data-controlling={isControlling ? "true" : undefined}
       data-offline={isOffline ? "true" : undefined}
     >
       <div className="pl-wall-tile-head">
@@ -564,6 +721,31 @@ function DeviceWallTile({
           )}
         </div>
         <div className="pl-row pl-gap-1 pl-shrink-0">
+          {canControl && onToggleControl && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="pl-wall-control-btn"
+              data-active={isControlling ? "true" : undefined}
+              aria-pressed={isControlling}
+              aria-label={
+                isControlling
+                  ? t("devices.wall.controlExitTitle")
+                  : t("devices.wall.controlEnterTitle")
+              }
+              title={
+                isControlling
+                  ? t("devices.wall.controlExitTitle")
+                  : t("devices.wall.controlEnterTitle")
+              }
+              onClick={onToggleControl}
+            >
+              <Hand size={12} />
+              <span>
+                {isControlling ? t("devices.wall.controllingBtn") : t("devices.wall.controlBtn")}
+              </span>
+            </Button>
+          )}
           {onMakeMaster && (
             <Button
               variant="ghost"
@@ -601,14 +783,10 @@ function DeviceWallTile({
       </div>
 
       <div className="pl-wall-screen-wrap">
-        <button
-          ref={screenBtnRef}
-          type="button"
-          className="pl-wall-screen-btn"
-          onClick={onOpen}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
-          title={t("devices.wall.openTitle", { name: device.name })}
+        <div
+          ref={screenStageRef}
+          className="pl-wall-screen-stage"
+          data-controlling={isControlling ? "true" : undefined}
         >
           {useLiveStream && (
             <canvas
@@ -616,7 +794,23 @@ function DeviceWallTile({
               ref={canvasElRef}
               className="pl-wall-canvas"
               data-ready={liveReady ? "true" : undefined}
+              data-controlling={isControlling ? "true" : undefined}
+              tabIndex={isControlling ? 0 : -1}
               aria-label={t("devices.wall.previewAlt", { name: device.name })}
+            />
+          )}
+
+          {isControlling && (
+            <input
+              ref={imeInputRef}
+              type="text"
+              className="pl-ime-proxy"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              tabIndex={-1}
+              aria-hidden="true"
             />
           )}
 
@@ -651,6 +845,15 @@ function DeviceWallTile({
                 </span>
               </div>
             ))}
+
+          {ripples.map((ripple) => (
+            <span
+              key={ripple.id}
+              className="pl-touch-ripple"
+              style={{ left: ripple.x, top: ripple.y }}
+              aria-hidden="true"
+            />
+          ))}
 
           {gestures.length > 0 && overlayBox && (
             <svg
@@ -765,6 +968,9 @@ function DeviceWallTile({
             <div className="pl-wall-alert-badge">
               <AlertTriangle size={12} />
               <span>{t("devices.wall.pendingHuman")}</span>
+              <span className="pl-wall-alert-countdown">
+                <LiveText render={(now) => formatCountdown(intervention.expiresAt - now)} />
+              </span>
             </div>
           )}
 
@@ -776,9 +982,20 @@ function DeviceWallTile({
           )}
 
           {useLiveStream && liveReady && (
-            <div className="pl-wall-live-badge">
+            <div
+              className="pl-wall-live-badge"
+              data-controlling={isControlling ? "true" : undefined}
+            >
               <span className="pl-wall-live-dot" aria-hidden="true" />
-              <span>{liveFps > 0 ? `LIVE · ${liveFps} FPS` : "LIVE"}</span>
+              <span>
+                {isControlling
+                  ? liveFps > 0
+                    ? `${t("devices.wall.controllingBadge")} · ${liveFps} FPS`
+                    : t("devices.wall.controllingBadge")
+                  : liveFps > 0
+                    ? `LIVE · ${liveFps} FPS`
+                    : "LIVE"}
+              </span>
             </div>
           )}
 
@@ -789,7 +1006,7 @@ function DeviceWallTile({
             </div>
           )}
 
-          {isSleeping && !intervention && !error ? (
+          {isSleeping && !intervention && !error && (
             <div className="pl-wall-sleep-overlay" aria-hidden="true">
               <span className="pl-wall-sleep-icon">
                 <Moon size={16} />
@@ -797,12 +1014,26 @@ function DeviceWallTile({
               <span className="pl-wall-sleep-title">{t("devices.wall.sleepingTitle")}</span>
               <span className="pl-wall-sleep-hint">{t("devices.wall.sleepingHint")}</span>
             </div>
-          ) : (
-            <div className="pl-wall-hover-hint">
-              <ExternalLink size={12} /> {t("devices.wall.enterConsole")}
-            </div>
           )}
-        </button>
+
+          {!isControlling && (
+            <button
+              type="button"
+              className="pl-wall-screen-hit"
+              onClick={onOpen}
+              onMouseEnter={() => setHovered(true)}
+              onMouseLeave={() => setHovered(false)}
+              title={t("devices.wall.openTitle", { name: device.name })}
+              aria-label={t("devices.wall.openTitle", { name: device.name })}
+            >
+              {!(isSleeping && !intervention && !error) && (
+                <div className="pl-wall-hover-hint">
+                  <ExternalLink size={12} /> {t("devices.wall.enterConsole")}
+                </div>
+              )}
+            </button>
+          )}
+        </div>
 
         {!imgUrl && !isDisabled && (error || isConnError) && !paused && (
           <Button
@@ -816,27 +1047,129 @@ function DeviceWallTile({
         )}
       </div>
 
-      <div className="pl-wall-tile-foot">
-        {runningLabel ? (
-          <Badge tone="amber" dot pulse>
-            <span className="pl-wall-run-label" title={runningLabel}>
-              {runningLabel}
-            </span>
-          </Badge>
-        ) : isDisabled ? (
-          <Badge tone="neutral" dot>
-            {t("devices.wall.disabled")}
-          </Badge>
-        ) : isConnError ? (
-          <Badge tone="danger" dot>
-            {t("devices.wall.connError")}
-          </Badge>
-        ) : (
-          <Badge tone="success" dot>
-            {t("devices.wall.idle")}
-          </Badge>
-        )}
-      </div>
+      {isControlling && (
+        <div
+          className="pl-wall-control-bar"
+          role="toolbar"
+          aria-label={t("devices.wall.controlBarAria", { name: device.name })}
+        >
+          <div className="pl-wall-control-bar-group">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              title={t("devices.wall.controlBack")}
+              aria-label={t("devices.wall.controlBack")}
+              onClick={() => playerRef.current?.pressBack()}
+            >
+              <Undo2 size={13} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              title={t("devices.wall.controlHome")}
+              aria-label={t("devices.wall.controlHome")}
+              onClick={() => playerRef.current?.pressHome()}
+            >
+              <Home size={13} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              title={t("devices.wall.controlRecent")}
+              aria-label={t("devices.wall.controlRecent")}
+              onClick={() => playerRef.current?.pressAppSwitch()}
+            >
+              <Layers size={13} />
+            </Button>
+          </div>
+          <div className="pl-wall-control-bar-group">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              title={t("devices.wall.controlOpenConsole")}
+              aria-label={t("devices.wall.controlOpenConsole")}
+              onClick={onOpen}
+            >
+              <ExternalLink size={12} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              title={t("devices.wall.controlExit")}
+              aria-label={t("devices.wall.controlExit")}
+              onClick={() => onExitControl?.()}
+            >
+              <X size={13} />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {intervention ? (
+        <div
+          className="pl-wall-intervention-bar"
+          role="alert"
+          aria-label={t("devices.wall.interventionBarAria", { name: device.name })}
+        >
+          <span
+            className="pl-wall-intervention-msg"
+            title={intervention.message || intervention.title || t("devices.wall.pendingHuman")}
+          >
+            {intervention.title || intervention.message || t("devices.wall.pendingHuman")}
+          </span>
+          <div className="pl-wall-intervention-actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={interventionBusy}
+              title={t("devices.console.humanContinue")}
+              onClick={() => void handleResolveIntervention("continue")}
+            >
+              <CheckCircle2 size={12} />
+              <span>{t("devices.wall.interventionContinue")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={interventionBusy}
+              title={t("devices.console.humanAbort")}
+              onClick={() => void handleResolveIntervention("abort")}
+            >
+              <XCircle size={12} />
+              <span>{t("devices.wall.interventionAbort")}</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        !isControlling && (
+          <div className="pl-wall-tile-foot">
+            {runningLabel ? (
+              <Badge tone="amber" dot pulse>
+                <span className="pl-wall-run-label" title={runningLabel}>
+                  {runningLabel}
+                </span>
+              </Badge>
+            ) : isDisabled ? (
+              <Badge tone="neutral" dot>
+                {t("devices.wall.disabled")}
+              </Badge>
+            ) : isConnError ? (
+              <Badge tone="danger" dot>
+                {t("devices.wall.connError")}
+              </Badge>
+            ) : (
+              <Badge tone="success" dot>
+                {t("devices.wall.idle")}
+              </Badge>
+            )}
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -850,6 +1183,7 @@ export function DeviceWallView({
   onToggleSyncTarget,
   onOpenDevice,
   onOpenCastingSettings,
+  onInterventionResolved,
   onNotify,
 }: DeviceWallViewProps) {
   const { t } = useI18n();
@@ -863,6 +1197,7 @@ export function DeviceWallView({
   const [syncPaused, setSyncPaused] = useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [inViewMap, setInViewMap] = useState<Record<string, boolean>>({});
+  const [controlledDeviceId, setControlledDeviceId] = useState<string | null>(null);
 
   const handleTileInViewChange = useCallback((deviceId: string, visible: boolean) => {
     setInViewMap((prev) => {
@@ -1055,6 +1390,45 @@ export function DeviceWallView({
   );
 
   const clipboardSyncEnabled = appConfig?.scrcpy?.clipboardSync !== false;
+
+  // 模式切换、暂停、进入群控或目标失去实时流槽位时自动退出原地操控
+  useEffect(() => {
+    if (!controlledDeviceId) return;
+    if (
+      refreshMode !== "live" ||
+      paused ||
+      isSplitSyncMode ||
+      !liveEligibleIds.has(controlledDeviceId)
+    ) {
+      setControlledDeviceId(null);
+    }
+  }, [controlledDeviceId, isSplitSyncMode, liveEligibleIds, paused, refreshMode]);
+
+  // 焦点不在受控画布上时按 Esc 退出原地操控（画布聚焦时 Esc 按 scrcpy 约定发返回键）
+  useEffect(() => {
+    if (!controlledDeviceId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        setControlledDeviceId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [controlledDeviceId]);
+
+  const handleToggleTileControl = useCallback(
+    (dev: FleetDeviceItem, isRunning: boolean, hasIntervention: boolean) => {
+      const isExiting = controlledDeviceId === dev.deviceId;
+      setControlledDeviceId(isExiting ? null : dev.deviceId);
+      if (!isExiting && isRunning && !hasIntervention) {
+        onNotify?.(t("devices.wall.controlBusyToast", { name: dev.name }), {
+          tone: "warn",
+          detail: t("devices.wall.controlBusyDetail"),
+        });
+      }
+    },
+    [controlledDeviceId, onNotify, t],
+  );
 
   if (devices.length === 0) {
     return (
@@ -1299,10 +1673,14 @@ export function DeviceWallView({
                   liveEligible={liveEligibleIds.has(dev.deviceId)}
                   effectiveSize={effectiveSize}
                   paused={paused}
+                  controlling={false}
+                  clipboardSyncEnabled={clipboardSyncEnabled}
                   onInViewChange={handleTileInViewChange}
                   onToggleSync={() => onToggleSyncTarget(dev.deviceId)}
                   onMakeMaster={() => setMasterDeviceId(dev.deviceId)}
                   onOpen={() => onOpenDevice(dev)}
+                  onInterventionResolved={onInterventionResolved}
+                  onNotify={onNotify}
                 />
               ))}
             </div>
@@ -1322,7 +1700,7 @@ export function DeviceWallView({
           data-size={effectiveSize}
           data-count={visibleItems.length <= 2 ? "few" : undefined}
         >
-          {visibleItems.map(({ dev, activeRun, intervention }) => (
+          {visibleItems.map(({ dev, activeRun, intervention, isRunning }) => (
             <DeviceWallTile
               key={dev.deviceId}
               device={dev}
@@ -1333,9 +1711,17 @@ export function DeviceWallView({
               liveEligible={liveEligibleIds.has(dev.deviceId)}
               effectiveSize={effectiveSize}
               paused={paused}
+              controlling={controlledDeviceId === dev.deviceId}
+              clipboardSyncEnabled={clipboardSyncEnabled}
               onInViewChange={handleTileInViewChange}
               onToggleSync={() => onToggleSyncTarget(dev.deviceId)}
+              onToggleControl={() => handleToggleTileControl(dev, isRunning, Boolean(intervention))}
+              onExitControl={() =>
+                setControlledDeviceId((prev) => (prev === dev.deviceId ? null : prev))
+              }
               onOpen={() => onOpenDevice(dev)}
+              onInterventionResolved={onInterventionResolved}
+              onNotify={onNotify}
             />
           ))}
         </div>

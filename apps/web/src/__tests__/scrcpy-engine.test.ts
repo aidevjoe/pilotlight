@@ -342,4 +342,52 @@ describe("ScrcpyDecodeSession unified engine", () => {
 
     session.stop();
   });
+
+  it("throttles drawImage cadence when maxRenderFps is set and lifts cap immediately when cleared", () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const { canvas, drawCalls } = createFakeCanvas();
+    const events: ScrcpyEngineOutEvent[] = [];
+    const session = new ScrcpyDecodeSession("ws://127.0.0.1/ws/scrcpy/dev5", canvas, (e) =>
+      events.push(e),
+    );
+    session.setMaxRenderFps(10); // 100ms minimum draw interval
+    session.start();
+
+    const ws = MockWebSocket.instances[0];
+    ws?.emitOpen();
+    ws?.emitText({ type: "hello", width: 720, height: 1600, codec: "h264" });
+    ws?.emitBinary(Uint8Array.from([FRAME_CONFIG, 0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x20]));
+    ws?.emitBinary(Uint8Array.from([FRAME_KEY, 0x00, 0x00, 0x00, 0x01, 0x65, 0x88]));
+
+    const dec = MockVideoDecoder.instances[0];
+    // First frame renders immediately without throttle delay
+    const f1 = dec?.triggerOutput(720, 1600, 1000);
+    expect(rafQueue).toHaveLength(1);
+    rafQueue.shift()?.(0);
+    expect(f1?.closed).toBe(true);
+    expect(drawCalls).toHaveLength(1);
+
+    // Burst of frames inside the 100ms throttle window keeps only the newest frame and defers draw
+    const f2 = dec?.triggerOutput(720, 1600, 2000);
+    const f3 = dec?.triggerOutput(720, 1600, 3000);
+    expect(f2?.closed).toBe(true);
+    expect(f3?.closed).toBe(false);
+    expect(rafQueue).toHaveLength(0);
+    expect(drawCalls).toHaveLength(1);
+
+    // Clearing the cap immediately schedules draw for the pending frame
+    session.setMaxRenderFps(null);
+    expect(rafQueue).toHaveLength(1);
+    rafQueue.shift()?.(16);
+    expect(f3?.closed).toBe(true);
+    expect(drawCalls).toHaveLength(2);
+
+    session.stop();
+  });
 });

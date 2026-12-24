@@ -3,6 +3,7 @@ import "../test-setup.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetDeviceBatteryCache } from "../components/device/DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "../components/device/DeviceScreenConsole.js";
 import { DeviceWallView } from "../components/device/DeviceWallView.js";
 import { api } from "../lib/api/client.js";
@@ -82,6 +83,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
   beforeEach(() => {
     localStorage.setItem("pilotlight:locale", "en-US");
+    resetDeviceBatteryCache();
     vi.restoreAllMocks();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("HTTP 500")));
     vi.spyOn(api, "getDeviceBattery").mockResolvedValue({
@@ -516,6 +518,352 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     expect(container.querySelector(".pl-wall-live-badge")).toBeNull();
   });
 
+  it("supports single-tile in-place control in live mode without remounting canvas, with mutual exclusion and auto-exit", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
+    vi.stubGlobal("VideoDecoder", vi.fn());
+
+    type CapturedPlayer = {
+      deviceId: string;
+      callbacks: {
+        onFrame?: () => void;
+        onStatus?: (status: string, detail?: string) => void;
+      };
+    };
+    const capturedPlayers: CapturedPlayer[] = [];
+    const unbindSpies = new Map<string, ReturnType<typeof vi.fn>>();
+
+    const startSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "start")
+      .mockImplementation(function (this: ScrcpyWebCodecsPlayer) {
+        capturedPlayers.push(this as unknown as CapturedPlayer);
+      });
+    const stopSpy = vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "stop").mockImplementation(() => {});
+    const bindSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "bindCanvasEvents")
+      .mockImplementation(function (this: ScrcpyWebCodecsPlayer) {
+        const id = (this as unknown as CapturedPlayer).deviceId;
+        const unbind = vi.fn();
+        unbindSpies.set(id, unbind);
+        return unbind;
+      });
+    const backSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "pressBack")
+      .mockImplementation(() => {});
+    const homeSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "pressHome")
+      .mockImplementation(() => {});
+    const recentSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "pressAppSwitch")
+      .mockImplementation(() => {});
+    const fpsCapSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "setMaxRenderFps")
+      .mockImplementation(() => {});
+
+    const devA = makeDevice({ deviceId: "android:live-a", name: "Live A" });
+    const devB = makeDevice({ deviceId: "android:live-b", name: "Live B" });
+    const devIos = makeDevice({ deviceId: "ios:poll-c", name: "iOS C", platform: "ios" });
+    const onOpenDevice = vi.fn();
+    const onNotify = vi.fn();
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[devA, devB, devIos]}
+            activeRuns={[
+              {
+                runId: "run-b",
+                targetKind: "device",
+                targetId: "android:live-b",
+                runKind: "script",
+                label: "Daily Check",
+                startedAt: Date.now(),
+                dryRun: false,
+              },
+            ]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={onOpenDevice}
+            onNotify={onNotify}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Refresh"]');
+    await act(async () => {
+      if (rateSelect) {
+        rateSelect.value = "live";
+        rateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+
+    expect(capturedPlayers).toHaveLength(2);
+    // Control button stays hidden before first frame arrives
+    expect(container.querySelectorAll(".pl-wall-control-btn")).toHaveLength(0);
+
+    await act(async () => {
+      for (const p of capturedPlayers) {
+        p.callbacks.onFrame?.();
+      }
+    });
+
+    // Only live Android tiles show the control button (iOS tile does not)
+    expect(container.querySelectorAll(".pl-wall-control-btn")).toHaveLength(2);
+
+    const findTile = (name: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>(".pl-wall-tile")).find(
+        (el) => el.querySelector(".pl-device-name")?.textContent === name,
+      );
+
+    const tileA = findTile("Live A");
+    const tileB = findTile("Live B");
+    const canvasABefore = tileA?.querySelector("canvas");
+    expect(canvasABefore).not.toBeNull();
+    expect(tileA?.querySelector(".pl-wall-screen-hit")).not.toBeNull();
+
+    // Enable in-place control on Live A
+    await act(async () => {
+      tileA?.querySelector<HTMLButtonElement>(".pl-wall-control-btn")?.click();
+    });
+
+    expect(tileA?.dataset.controlling).toBe("true");
+    // Canvas node is preserved (no stream restart / OffscreenCanvas loss)
+    expect(tileA?.querySelector("canvas")).toBe(canvasABefore);
+    expect(startSpy).toHaveBeenCalledTimes(2);
+    expect(stopSpy).toHaveBeenCalledTimes(0);
+    expect(bindSpy).toHaveBeenCalledTimes(1);
+    expect(fpsCapSpy).toHaveBeenCalledWith(20);
+    expect(fpsCapSpy).toHaveBeenCalledWith(null);
+    expect(tileA?.querySelector(".pl-wall-screen-hit")).toBeNull();
+    expect(tileA?.querySelector(".pl-wall-control-bar")).not.toBeNull();
+    expect(onNotify).not.toHaveBeenCalled();
+
+    // Quick control bar buttons invoke scrcpy keys and open-console
+    await act(async () => {
+      tileA?.querySelector<HTMLButtonElement>('button[aria-label="Back"]')?.click();
+      tileA?.querySelector<HTMLButtonElement>('button[aria-label="Home"]')?.click();
+      tileA?.querySelector<HTMLButtonElement>('button[aria-label="Recent Apps"]')?.click();
+      tileA?.querySelector<HTMLButtonElement>('button[aria-label="Open Console"]')?.click();
+    });
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(homeSpy).toHaveBeenCalledTimes(1);
+    expect(recentSpy).toHaveBeenCalledTimes(1);
+    expect(onOpenDevice).toHaveBeenCalledWith(devA);
+
+    // Switching control to busy Live B unbinds Live A and emits a non-blocking warning toast
+    await act(async () => {
+      tileB?.querySelector<HTMLButtonElement>(".pl-wall-control-btn")?.click();
+    });
+    expect(unbindSpies.get("android:live-a")).toHaveBeenCalledTimes(1);
+    expect(tileA?.dataset.controlling).toBeUndefined();
+    expect(tileA?.querySelector(".pl-wall-screen-hit")).not.toBeNull();
+    expect(tileB?.dataset.controlling).toBe("true");
+    expect(bindSpy).toHaveBeenCalledTimes(2);
+    expect(onNotify).toHaveBeenCalledWith(
+      'Control enabled for "Live B" (script running)',
+      expect.objectContaining({ tone: "warn" }),
+    );
+
+    // Unhandled Escape exits in-place control cleanly
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    });
+    expect(unbindSpies.get("android:live-b")).toHaveBeenCalledTimes(1);
+    expect(tileB?.dataset.controlling).toBeUndefined();
+    expect(tileB?.querySelector(".pl-wall-control-bar")).toBeNull();
+
+    // Re-enable and verify stream disconnect exits control so reconnect does not snap back into control
+    await act(async () => {
+      tileA?.querySelector<HTMLButtonElement>(".pl-wall-control-btn")?.click();
+    });
+    expect(tileA?.dataset.controlling).toBe("true");
+    const playerA = capturedPlayers.find((p) => p.deviceId === "android:live-a");
+    await act(async () => {
+      playerA?.callbacks.onStatus?.("disconnected");
+    });
+    expect(tileA?.dataset.controlling).toBeUndefined();
+    await act(async () => {
+      playerA?.callbacks.onFrame?.();
+    });
+    expect(tileA?.dataset.controlling).toBeUndefined();
+
+    // Re-enable and verify switching away from live mode auto-exits control
+    await act(async () => {
+      tileA?.querySelector<HTMLButtonElement>(".pl-wall-control-btn")?.click();
+    });
+    expect(tileA?.dataset.controlling).toBe("true");
+    await act(async () => {
+      if (rateSelect) {
+        rateSelect.value = "1500";
+        rateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+    expect(tileA?.dataset.controlling).toBeUndefined();
+    expect(tileA?.querySelector(".pl-wall-control-bar")).toBeNull();
+  });
+
+  it("resolves human interventions directly from DeviceWallView and auto-exits control on continue", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
+    vi.stubGlobal("VideoDecoder", vi.fn());
+
+    type CapturedPlayer = {
+      callbacks: {
+        onFrame?: () => void;
+      };
+    };
+    const capturedPlayers: CapturedPlayer[] = [];
+    vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "start").mockImplementation(function (
+      this: ScrcpyWebCodecsPlayer,
+    ) {
+      capturedPlayers.push(this as unknown as CapturedPlayer);
+    });
+    vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "stop").mockImplementation(() => {});
+    vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "bindCanvasEvents").mockImplementation(
+      () => () => {},
+    );
+
+    const resumeSpy = vi
+      .spyOn(api, "resumeHumanIntervention")
+      .mockResolvedValue({ ok: true, runId: "run-int-1", action: "continue" } as never);
+    const onInterventionResolved = vi.fn();
+    const onNotify = vi.fn();
+    const devA = makeDevice({ deviceId: "android:int-1", name: "Captcha Phone" });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[devA]}
+            activeRuns={[]}
+            activeInterventions={[
+              {
+                id: "int-1",
+                runId: "run-int-1",
+                deviceId: "android:int-1",
+                status: "waiting",
+                title: "Solve Captcha",
+                message: "Complete verification on device",
+                requestedAt: Date.now(),
+                expiresAt: Date.now() + 90_000,
+              },
+            ]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+            onInterventionResolved={onInterventionResolved}
+            onNotify={onNotify}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Refresh"]');
+    await act(async () => {
+      if (rateSelect) {
+        rateSelect.value = "live";
+        rateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+    await act(async () => {
+      capturedPlayers[0]?.callbacks.onFrame?.();
+    });
+
+    const tile = container.querySelector<HTMLElement>(".pl-wall-tile");
+    expect(tile?.querySelector(".pl-wall-alert-countdown")).not.toBeNull();
+    expect(tile?.querySelector(".pl-wall-intervention-bar")?.textContent).toContain(
+      "Solve Captcha",
+    );
+
+    // Enable in-place control, then click Continue -> resumes run and auto-exits control
+    await act(async () => {
+      tile?.querySelector<HTMLButtonElement>(".pl-wall-control-btn")?.click();
+    });
+    expect(tile?.dataset.controlling).toBe("true");
+    expect(tile?.querySelector(".pl-wall-control-bar")).not.toBeNull();
+    expect(tile?.querySelector(".pl-wall-intervention-bar")).not.toBeNull();
+
+    const continueBtn = Array.from(
+      tile?.querySelectorAll<HTMLButtonElement>(".pl-wall-intervention-actions button") ?? [],
+    ).find((b) => b.textContent?.includes("Continue"));
+    expect(continueBtn).toBeDefined();
+
+    await act(async () => {
+      continueBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(resumeSpy).toHaveBeenCalledWith("run-int-1", "continue");
+    expect(onInterventionResolved).toHaveBeenCalledTimes(1);
+    expect(onNotify).toHaveBeenCalledWith(
+      "Resumed script execution",
+      expect.objectContaining({ tone: "success" }),
+    );
+    expect(tile?.dataset.controlling).toBeUndefined();
+  });
+
+  it("caches and deduplicates battery polling across wall remounts within TTL", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
+    const batterySpy = vi.spyOn(api, "getDeviceBattery").mockResolvedValue({
+      supported: true,
+      deviceId: "android:bat-1",
+      level: 77,
+      charging: false,
+      updatedAt: Date.now(),
+    });
+    const devA = makeDevice({ deviceId: "android:bat-1", name: "Battery Phone" });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderWall = () =>
+      act(async () => {
+        root.render(
+          <I18nProvider>
+            <DeviceWallView
+              devices={[devA]}
+              activeRuns={[]}
+              activeInterventions={[]}
+              syncTargetIds={[]}
+              onToggleSyncTarget={vi.fn()}
+              onOpenDevice={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+    await renderWall();
+    expect(batterySpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("77");
+
+    // Unmount and remount within TTL -> uses cached battery without issuing another request
+    await act(async () => {
+      root.render(<div />);
+    });
+    await renderWall();
+    expect(batterySpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("77");
+  });
+
   it("opens Master-Slave split sync view inside DeviceWallView, switches master, and toggles sync pause", async () => {
     localStorage.clear();
     localStorage.setItem("pilotlight:locale", "en-US");
@@ -667,6 +1015,7 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
 
   beforeEach(() => {
     localStorage.setItem("pilotlight:locale", "en-US");
+    resetDeviceBatteryCache();
     vi.restoreAllMocks();
     capturedPlayerProps.onUserGesture = undefined;
     mockStoreState.activeInterventions = [];

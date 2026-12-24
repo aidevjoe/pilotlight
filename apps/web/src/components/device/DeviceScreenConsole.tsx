@@ -64,6 +64,7 @@ import type {
   ScrcpyScreenSummary,
   ScriptAssetItem,
 } from "../../lib/api/types.js";
+import { formatCountdown } from "../../lib/format.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import type { ScrcpyStatusDetailCode } from "../../lib/scrcpy-engine.js";
 import type { ScrcpyStatusEvent, ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
@@ -230,13 +231,6 @@ function parseStreamStatus(
     };
   }
   return { label: clean, detail: clean, errorDetail: null, disconnected: false };
-}
-
-function formatCountdown(ms: number): string {
-  const sec = Math.max(0, Math.ceil(ms / 1000));
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return min > 0 ? `${min}:${String(rem).padStart(2, "0")}` : `${rem}s`;
 }
 
 /**

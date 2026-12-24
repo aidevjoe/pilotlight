@@ -1,6 +1,6 @@
 import type { HumanInterventionEvent } from "@pilot/contracts";
 import { Pencil, Play, Plus, SlidersHorizontal, Smartphone, Square, X } from "lucide-react";
-import { type KeyboardEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
 import { Badge, Button, Card, EmptyState, SearchInput } from "../../components/ui/index.js";
 import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem } from "../../lib/api/types.js";
@@ -186,6 +186,12 @@ export function DeviceListRail({
 }: DeviceListRailProps) {
   const { t } = useI18n();
   const [quickRunFilter, setQuickRunFilter] = useState("");
+  const selectedDeviceId = selectedDev?.deviceId ?? "";
+
+  useEffect(() => {
+    void selectedDeviceId;
+    setQuickRunFilter("");
+  }, [selectedDeviceId]);
 
   const totalQuickRunCount = useMemo(
     () => quickRunGroups.reduce((sum, g) => sum + g.items.length, 0),

@@ -1,13 +1,27 @@
 import { formatLogEventText, type LogEvent } from "@pilot/contracts";
-import { Activity, Check, ChevronDown, ClipboardCopy, Eraser, Terminal } from "lucide-react";
 import {
+  Activity,
+  Check,
+  ChevronDown,
+  Eraser,
+  Film,
+  History,
+  RotateCcw,
+  Square,
+  Terminal,
+} from "lucide-react";
+import {
+  lazy,
   type PointerEvent as ReactPointerEvent,
+  Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { DeviceLogcatPanel } from "../../components/device/DeviceLogcatPanel.js";
+import type { RunDetailDrawerTab } from "../../components/history/RunDetailDrawer.js";
+import { canRerunRunSummary, rerunRunSummary } from "../../components/history/runRerun.js";
 import {
   LiveLogViewer,
   LOG_LEVEL_FILTER_OPTIONS,
@@ -15,14 +29,35 @@ import {
   useLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";
 import { ExecutionQueuePanel } from "../../components/monitor/ExecutionQueuePanel.js";
-import { Button, Card, Popover, PopoverMenuItem, Tabs } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  CopyButton,
+  Popover,
+  PopoverMenuItem,
+  Tabs,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatActiveRunLabel } from "../../lib/labels.js";
+import { formatActiveRunLabel, formatRunStatus } from "../../lib/labels.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
+import { LiveText } from "../../lib/timers.js";
 import { formatRunElapsed } from "./types.js";
+
+const LazyDeviceLogcatPanel = lazy(() =>
+  import("../../components/device/DeviceLogcatPanel.js").then((m) => ({
+    default: m.DeviceLogcatPanel,
+  })),
+);
+
+const LazyRunDetailDrawer = lazy(() =>
+  import("../../components/history/RunDetailDrawer.js").then((m) => ({
+    default: m.RunDetailDrawer,
+  })),
+);
 
 export type DeviceLogsTab = "run" | "logcat";
 
@@ -51,7 +86,7 @@ export function DeviceLogsColumn({
 }: DeviceLogsColumnProps) {
   const { t } = useI18n();
   const { getAllLiveLogs, getLogsForRun } = useLiveLogs();
-  const { pushToast } = useAppStore();
+  const { pushToast, refreshStatus, isHeadlessMode } = useAppStore();
 
   const [lastDeviceRun, setLastDeviceRun] = useState<RunSummaryItem | null>(null);
   const [persistedDeviceLogs, setPersistedDeviceLogs] = useState<LogEvent[]>([]);
@@ -59,33 +94,42 @@ export function DeviceLogsColumn({
   const [logLevelFilter, setLogLevelFilter] = useLogLevelFilter();
   const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
   const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [logsCopied, setLogsCopied] = useState(false);
+  const [detailDrawerTab, setDetailDrawerTab] = useState<RunDetailDrawerTab | null>(null);
+  const [stoppingRun, setStoppingRun] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
+  const fetchedIdleKeyRef = useRef<string | null>(null);
 
   const supportsLogcat = selectedDev.platform === "android";
   const effectiveTab: DeviceLogsTab = supportsLogcat && activeTab === "logcat" ? "logcat" : "run";
 
   useEffect(() => {
-    if (!deviceActiveRun) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [deviceActiveRun]);
-
-  useEffect(() => {
     if (!selectedDev.deviceId) return;
+    fetchedIdleKeyRef.current = null;
     setLogClearedAt(0);
     setLastDeviceRun(null);
     setPersistedDeviceLogs([]);
+    setDetailDrawerTab(null);
   }, [selectedDev.deviceId]);
 
   const activeRunIdForDevice = deviceActiveRun?.runId ?? null;
   useEffect(() => {
     if (activeRunIdForDevice) {
+      fetchedIdleKeyRef.current = null;
       setLastDeviceRun(null);
       setPersistedDeviceLogs([]);
+      setDetailDrawerTab(null);
       return;
     }
+    if (effectiveTab !== "run") {
+      return;
+    }
+    const idleKey = `${selectedDev.deviceId}:idle`;
+    if (fetchedIdleKeyRef.current === idleKey) {
+      return;
+    }
+    fetchedIdleKeyRef.current = idleKey;
     let cancelled = false;
+    let completed = false;
     void api
       .listRuns(3, selectedDev.deviceId, "device")
       .then(async (res) => {
@@ -94,6 +138,7 @@ export function DeviceLogsColumn({
         setLastDeviceRun(latest);
         if (!latest) {
           setPersistedDeviceLogs([]);
+          completed = true;
           return;
         }
         const logsRes = await api
@@ -108,15 +153,21 @@ export function DeviceLogsColumn({
           .catch(() => ({ items: [] as LogEvent[] }));
         if (!cancelled) {
           setPersistedDeviceLogs(logsRes.items);
+          completed = true;
         }
       })
       .catch(() => {
-        // 忽略后台拉取失败
+        if (fetchedIdleKeyRef.current === idleKey) {
+          fetchedIdleKeyRef.current = null;
+        }
       });
     return () => {
       cancelled = true;
+      if (!completed && fetchedIdleKeyRef.current === idleKey) {
+        fetchedIdleKeyRef.current = null;
+      }
     };
-  }, [selectedDev.deviceId, activeRunIdForDevice]);
+  }, [selectedDev.deviceId, activeRunIdForDevice, effectiveTab]);
 
   const scopedRunId = deviceActiveRun?.runId ?? lastDeviceRun?.runId ?? null;
   const scopedSteps = deviceActiveRun?.steps ?? lastDeviceRun?.summary?.steps;
@@ -151,9 +202,68 @@ export function DeviceLogsColumn({
     logLevelFilter,
   ]);
 
+  const copiedLogsText = useMemo(
+    () =>
+      deviceLogRows.length > 0
+        ? deviceLogRows.map((evt) => formatLogEventText(evt)).join("\n")
+        : "",
+    [deviceLogRows],
+  );
+
   const runBannerLabel = deviceActiveRun
     ? (formatActiveRunLabel(deviceActiveRun) ?? deviceActiveRun.label.trim())
     : (lastDeviceRun?.label?.trim() ?? "");
+
+  const runStatusMeta = deviceActiveRun
+    ? formatRunStatus("running")
+    : lastDeviceRun
+      ? formatRunStatus(lastDeviceRun.status)
+      : null;
+
+  const canRerunLast = Boolean(
+    !deviceActiveRun && canRerunRunSummary(lastDeviceRun, isHeadlessMode),
+  );
+  const hasFailureReplay = Boolean(!deviceActiveRun && lastDeviceRun?.summary.hasFailureSnapshot);
+
+  const handleStopActiveRun = useCallback(async () => {
+    if (!deviceActiveRun || stoppingRun) return;
+    setStoppingRun(true);
+    try {
+      await api.stopRun(deviceActiveRun.runId);
+      pushToast(t("monitor.stopSent"), { tone: "info" });
+      await refreshStatus();
+    } catch (err) {
+      pushToast(t("devices.console.actionFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setStoppingRun(false);
+    }
+  }, [deviceActiveRun, pushToast, refreshStatus, stoppingRun, t]);
+
+  const handleRerunLast = useCallback(async () => {
+    if (!lastDeviceRun || !canRerunLast || rerunning) return;
+    setRerunning(true);
+    try {
+      const submitted = await rerunRunSummary(lastDeviceRun, t);
+      const isQueued = submitted.status === "queued";
+      pushToast(
+        isQueued
+          ? t("history.requeuedToast", { label: lastDeviceRun.label })
+          : t("history.reranToast", { label: lastDeviceRun.label }),
+        { tone: isQueued ? "info" : "success" },
+      );
+      await refreshStatus();
+    } catch (err) {
+      pushToast(t("history.rerunFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRerunning(false);
+    }
+  }, [canRerunLast, lastDeviceRun, pushToast, refreshStatus, rerunning, t]);
 
   return (
     <section
@@ -255,29 +365,15 @@ export function DeviceLogsColumn({
                   })}
                 </Popover>
               </div>
-              <Button
+              <CopyButton
+                value={copiedLogsText}
                 variant="ghost"
                 size="sm"
-                iconOnly
+                iconSize={14}
                 disabled={deviceLogRows.length === 0}
-                data-active={logsCopied ? "true" : undefined}
-                title={t("devices.logs.copyBtn")}
-                aria-label={t("devices.logs.copyBtn")}
-                onClick={() => {
-                  const text = deviceLogRows.map((evt) => formatLogEventText(evt)).join("\n");
-                  if (!text) return;
-                  void navigator.clipboard
-                    ?.writeText(text)
-                    .then(() => {
-                      setLogsCopied(true);
-                      pushToast(t("devices.logs.copiedToast"), { tone: "success" });
-                      window.setTimeout(() => setLogsCopied(false), 1400);
-                    })
-                    .catch(() => {});
-                }}
-              >
-                {logsCopied ? <Check size={14} /> : <ClipboardCopy size={14} />}
-              </Button>
+                label={t("devices.logs.copyBtn")}
+                onCopied={() => pushToast(t("devices.logs.copiedToast"), { tone: "success" })}
+              />
               {deviceLogRows.length > 0 && (
                 <Button
                   variant="ghost"
@@ -295,23 +391,90 @@ export function DeviceLogsColumn({
         }
       >
         {effectiveTab === "logcat" ? (
-          <DeviceLogcatPanel deviceId={selectedDev.deviceId} embedded onNotify={pushToast} />
+          <Suspense fallback={<div className="muted pl-text-sm">{t("common.loading")}</div>}>
+            <LazyDeviceLogcatPanel deviceId={selectedDev.deviceId} embedded onNotify={pushToast} />
+          </Suspense>
         ) : (
           <>
             {(deviceActiveRun || lastDeviceRun) && (
-              <div className="pl-log-run-banner" title={runBannerLabel}>
-                {deviceActiveRun
-                  ? `${runBannerLabel} · ${formatRunElapsed(deviceActiveRun.startedAt, nowMs)}`
-                  : `${runBannerLabel}${
-                      lastDeviceRun?.finishedAt
-                        ? t("devices.logs.elapsedPrefix", {
-                            time: formatRunElapsed(
-                              lastDeviceRun.startedAt,
-                              lastDeviceRun.finishedAt,
-                            ),
-                          })
-                        : ""
-                    }`}
+              <div className="pl-log-run-banner">
+                <div className="pl-log-run-banner-main" title={runBannerLabel}>
+                  {runStatusMeta && (
+                    <Badge tone={runStatusMeta.tone} dot pulse={Boolean(deviceActiveRun)}>
+                      {runStatusMeta.label}
+                    </Badge>
+                  )}
+                  <span className="pl-log-run-banner-text">
+                    {runBannerLabel}
+                    {deviceActiveRun ? (
+                      <>
+                        {" · "}
+                        <span className="tabular">
+                          <LiveText
+                            render={(now) => formatRunElapsed(deviceActiveRun.startedAt, now)}
+                          />
+                        </span>
+                      </>
+                    ) : lastDeviceRun?.finishedAt ? (
+                      t("devices.logs.elapsedPrefix", {
+                        time: formatRunElapsed(lastDeviceRun.startedAt, lastDeviceRun.finishedAt),
+                      })
+                    ) : null}
+                  </span>
+                </div>
+                <div className="pl-log-run-banner-actions">
+                  {deviceActiveRun ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      loading={stoppingRun}
+                      title={t("common.stop")}
+                      aria-label={t("common.stop")}
+                      onClick={() => void handleStopActiveRun()}
+                    >
+                      <Square size={12} className="pl-text-danger" />
+                    </Button>
+                  ) : lastDeviceRun ? (
+                    <>
+                      {hasFailureReplay && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          title={t("history.openReplay")}
+                          aria-label={t("history.openReplay")}
+                          onClick={() => setDetailDrawerTab("replay")}
+                        >
+                          <Film size={13} className="pl-text-danger" />
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        title={t("monitor.viewFullHistory")}
+                        aria-label={t("monitor.viewFullHistory")}
+                        onClick={() => setDetailDrawerTab("logs")}
+                      >
+                        <History size={13} />
+                      </Button>
+                      {canRerunLast && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          loading={rerunning}
+                          title={t("history.rerun")}
+                          aria-label={t("history.rerun")}
+                          onClick={() => void handleRerunLast()}
+                        >
+                          <RotateCcw size={13} />
+                        </Button>
+                      )}
+                    </>
+                  ) : null}
+                </div>
               </div>
             )}
             <ExecutionQueuePanel
@@ -335,6 +498,17 @@ export function DeviceLogsColumn({
           </>
         )}
       </Card>
+
+      {detailDrawerTab !== null && lastDeviceRun && (
+        <Suspense fallback={null}>
+          <LazyRunDetailDrawer
+            runId={lastDeviceRun.runId}
+            initialRun={lastDeviceRun}
+            initialTab={detailDrawerTab}
+            onClose={() => setDetailDrawerTab(null)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

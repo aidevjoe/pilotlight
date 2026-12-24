@@ -5,6 +5,7 @@ type WorkerInMessage =
   | { type: "send_json"; payload: Record<string, unknown> }
   | { type: "send_bin"; data: ArrayBuffer }
   | { type: "record_tap"; enabled: boolean }
+  | { type: "render_fps_cap"; fps: number | null }
   | { type: "foreground" }
   | { type: "stop" };
 
@@ -33,6 +34,8 @@ self.onmessage = (event: MessageEvent<WorkerInMessage>) => {
     session?.sendBinary(msg.data);
   } else if (msg.type === "record_tap") {
     session?.setRecordTap(msg.enabled);
+  } else if (msg.type === "render_fps_cap") {
+    session?.setMaxRenderFps(msg.fps);
   } else if (msg.type === "foreground") {
     session?.handleForeground();
   } else if (msg.type === "stop") {

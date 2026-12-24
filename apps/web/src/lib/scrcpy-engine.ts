@@ -118,6 +118,8 @@ export class ScrcpyDecodeSession {
   private ctx: Canvas2DContext | null = null;
   private pendingFrames: VideoFrame[] = [];
   private renderRafId?: number;
+  private drawThrottleTimer?: ReturnType<typeof setTimeout>;
+  private maxRenderFps: number | null = null;
   private configBytes?: Uint8Array;
   private videoCodec: "h264" | "h265" = "h264";
   private avcCodec = FALLBACK_AVC_CODEC;
@@ -132,7 +134,7 @@ export class ScrcpyDecodeSession {
   private renderedFramesInSec = 0;
   private droppedQueueTotal = 0;
   private droppedRenderTotal = 0;
-  private lastDrawAt = 0;
+  private lastDrawAt = -1;
   private drawIntervalSum = 0;
   private drawIntervalMax = 0;
   private drawCostSum = 0;
@@ -226,6 +228,24 @@ export class ScrcpyDecodeSession {
     }
   }
 
+  setMaxRenderFps(fps: number | null): void {
+    const normalized =
+      typeof fps === "number" && Number.isFinite(fps) && fps > 0
+        ? Math.max(1, Math.min(60, Math.round(fps)))
+        : null;
+    if (this.maxRenderFps === normalized) {
+      return;
+    }
+    this.maxRenderFps = normalized;
+    if (normalized === null && this.drawThrottleTimer !== undefined) {
+      clearTimeout(this.drawThrottleTimer);
+      this.drawThrottleTimer = undefined;
+      if (this.pendingFrames.length > 0 && this.renderRafId === undefined) {
+        this.requestDraw();
+      }
+    }
+  }
+
   handleForeground(): void {
     if (this.disposed || this.nonRetryableClose) {
       return;
@@ -286,6 +306,7 @@ export class ScrcpyDecodeSession {
     this.resetDecoder();
     this.configBytes = undefined;
     this.hasRenderedFrame = false;
+    this.lastDrawAt = -1;
     this.lastFrameAt = 0;
     this.lastKeyFrameAt = 0;
     this.decodedFramesForCodec = 0;
@@ -445,6 +466,10 @@ export class ScrcpyDecodeSession {
       }
       this.renderRafId = undefined;
     }
+    if (this.drawThrottleTimer !== undefined) {
+      clearTimeout(this.drawThrottleTimer);
+      this.drawThrottleTimer = undefined;
+    }
     for (const f of this.pendingFrames) {
       f.close();
     }
@@ -452,19 +477,36 @@ export class ScrcpyDecodeSession {
   }
 
   private scheduleRender(frame: VideoFrame): void {
-    // 允许最多 MAX_RENDER_QUEUE 帧排队：帧到达有抖动时（卡顿后追发），每个 vsync 画最旧一帧，超限才丢最旧帧，避免突发帧被整批覆盖
+    // 允许最多 MAX_RENDER_QUEUE 帧排队；开启绘制帧率上限时仅保留最新一帧，及时释放中间帧显存
     this.pendingFrames.push(frame);
-    while (this.pendingFrames.length > MAX_RENDER_QUEUE) {
+    const maxQueue = this.maxRenderFps !== null ? 1 : MAX_RENDER_QUEUE;
+    while (this.pendingFrames.length > maxQueue) {
       this.pendingFrames.shift()?.close();
       this.droppedRenderTotal += 1;
     }
-    if (this.renderRafId !== undefined) {
+    if (this.renderRafId !== undefined || this.drawThrottleTimer !== undefined) {
       return;
     }
     this.requestDraw();
   }
 
   private requestDraw(): void {
+    if (this.hasRenderedFrame && this.maxRenderFps !== null && this.lastDrawAt >= 0) {
+      const minIntervalMs = 1000 / this.maxRenderFps;
+      const elapsed = nowHighResMs() - this.lastDrawAt;
+      if (elapsed < minIntervalMs) {
+        this.drawThrottleTimer = setTimeout(
+          () => {
+            this.drawThrottleTimer = undefined;
+            if (!this.disposed && this.pendingFrames.length > 0 && this.renderRafId === undefined) {
+              this.requestDraw();
+            }
+          },
+          Math.max(1, Math.ceil(minIntervalMs - elapsed)),
+        );
+        return;
+      }
+    }
     const draw = () => {
       this.renderRafId = undefined;
       const latest = this.pendingFrames.shift();
@@ -486,7 +528,7 @@ export class ScrcpyDecodeSession {
           });
         }
         const drawStart = nowHighResMs();
-        if (this.lastDrawAt > 0) {
+        if (this.lastDrawAt >= 0) {
           const interval = drawStart - this.lastDrawAt;
           // 超过 500ms 视为画面静止/后台节流，不计入节拍统计
           if (interval < 500) {

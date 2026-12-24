@@ -1,6 +1,8 @@
-import type { AppConfig } from "@pilot/contracts";
+import type { AppConfig, HumanInterventionEvent } from "@pilot/contracts";
 import {
   Camera,
+  Check,
+  ChevronDown,
   CircleDot,
   Columns3,
   Compass,
@@ -18,8 +20,10 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  lazy,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -31,7 +35,6 @@ import {
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
-import { DeviceShellDrawer } from "../../components/device/DeviceShellDrawer.js";
 import {
   Badge,
   Button,
@@ -43,6 +46,7 @@ import {
 } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
+  ActiveRunItem,
   FleetDeviceItem,
   IosSwiptStatePayload,
   ScrcpyScreenSummary,
@@ -50,10 +54,22 @@ import type {
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ScrcpyTelemetry } from "../../lib/scrcpy-player.js";
 import { useAppStore } from "../../lib/store.js";
-import { DeviceDiagnosticsDrawer } from "./DeviceDiagnosticsDrawer.js";
+
+const LazyDeviceDiagnosticsDrawer = lazy(() =>
+  import("./DeviceDiagnosticsDrawer.js").then((m) => ({ default: m.DeviceDiagnosticsDrawer })),
+);
+const LazyDeviceShellDrawer = lazy(() =>
+  import("../../components/device/DeviceShellDrawer.js").then((m) => ({
+    default: m.DeviceShellDrawer,
+  })),
+);
 
 interface DeviceStageColumnProps {
   selectedDev: FleetDeviceItem;
+  devices?: FleetDeviceItem[];
+  activeRuns?: ActiveRunItem[];
+  activeInterventions?: HumanInterventionEvent[];
+  onSelectDevice?: (dev: FleetDeviceItem) => void;
   appConfig: AppConfig | null;
   monitorOpen: boolean;
   stageHiddenOnMobile?: boolean;
@@ -78,6 +94,10 @@ interface DeviceStageColumnProps {
 
 export function DeviceStageColumn({
   selectedDev,
+  devices = [],
+  activeRuns = [],
+  activeInterventions = [],
+  onSelectDevice,
   appConfig,
   monitorOpen,
   stageHiddenOnMobile = false,
@@ -103,7 +123,23 @@ export function DeviceStageColumn({
   const { pushToast } = useAppStore();
 
   const [diagOpen, setDiagOpen] = useState(false);
+  const [diagEverOpened, setDiagEverOpened] = useState(false);
   const [shellOpen, setShellOpen] = useState(false);
+  const [shellEverOpened, setShellEverOpened] = useState(false);
+
+  useEffect(() => {
+    if (diagOpen) setDiagEverOpened(true);
+  }, [diagOpen]);
+
+  useEffect(() => {
+    if (shellOpen) setShellEverOpened(true);
+  }, [shellOpen]);
+
+  useEffect(() => {
+    if (!railCollapsed) {
+      setDeviceSwitcherOpen(false);
+    }
+  }, [railCollapsed]);
   const [ocrTriggerSeq, setOcrTriggerSeq] = useState(0);
   const [streamStatus, setStreamStatus] = useState("");
   const [scrcpyTelemetry, setScrcpyTelemetry] = useState<ScrcpyTelemetry | null>(null);
@@ -111,9 +147,12 @@ export function DeviceStageColumn({
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
 
   const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [deviceSwitcherOpen, setDeviceSwitcherOpen] = useState(false);
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const toolboxRef = useRef<HTMLDivElement | null>(null);
   const toolboxBtnRef = useRef<HTMLButtonElement | null>(null);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
+  const switcherBtnRef = useRef<HTMLButtonElement | null>(null);
   const [toolboxState, setToolboxState] = useState<ConsoleToolboxState>({
     recording: false,
     recorderOpen: false,
@@ -138,6 +177,7 @@ export function DeviceStageColumn({
   useEffect(() => {
     if (!selectedDev.deviceId) return;
     setShellOpen(false);
+    setDeviceSwitcherOpen(false);
     setIosPowerState(null);
     setScrcpyTelemetry(null);
     setScreenSummary(null);
@@ -188,9 +228,71 @@ export function DeviceStageColumn({
               title={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
               aria-label={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
             />
-            <h2 className="pl-stage-title" title={selectedDev.name}>
-              {selectedDev.name}
-            </h2>
+            {railCollapsed && devices.length >= 2 && onSelectDevice ? (
+              <div className="pl-toolbox-wrap" ref={switcherRef}>
+                <h2 className="pl-stage-title-heading">
+                  <Button
+                    ref={switcherBtnRef}
+                    variant="ghost"
+                    size="sm"
+                    className="pl-stage-device-switcher"
+                    data-active={deviceSwitcherOpen ? "true" : undefined}
+                    aria-haspopup="menu"
+                    aria-expanded={deviceSwitcherOpen}
+                    aria-label={t("devices.stage.switchDeviceAria")}
+                    title={t("devices.stage.switchDeviceAria")}
+                    onClick={() => setDeviceSwitcherOpen((v) => !v)}
+                  >
+                    <span className="pl-stage-title">{selectedDev.name}</span>
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </Button>
+                </h2>
+                <Popover
+                  open={deviceSwitcherOpen}
+                  onClose={() => setDeviceSwitcherOpen(false)}
+                  containerRef={switcherRef}
+                  returnFocusRef={switcherBtnRef}
+                  align="start"
+                  mobileSheetTitle={t("devices.stage.switchDeviceAria")}
+                  style={{ minWidth: 210 }}
+                >
+                  {devices.map((dev) => {
+                    const isCurrent = dev.deviceId === selectedDev.deviceId;
+                    const devRunning = activeRuns.some(
+                      (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+                    );
+                    const devIntervention = activeInterventions.some(
+                      (it) => it.deviceId === dev.deviceId && it.status === "waiting",
+                    );
+                    const dotState = devRunning
+                      ? "running"
+                      : dev.connectionStatus === "error" || !dev.enabled
+                        ? "offline"
+                        : "online";
+                    return (
+                      <PopoverMenuItem
+                        key={dev.deviceId}
+                        role="menuitemradio"
+                        active={isCurrent}
+                        badge={devIntervention ? t("devices.wall.pendingHuman") : undefined}
+                        onClick={() => {
+                          setDeviceSwitcherOpen(false);
+                          if (!isCurrent) onSelectDevice(dev);
+                        }}
+                      >
+                        <span className="pl-status-dot" data-state={dotState} aria-hidden="true" />
+                        <span className="pl-flex-1 truncate">{dev.name}</span>
+                        {isCurrent && <Check size={13} aria-hidden="true" />}
+                      </PopoverMenuItem>
+                    );
+                  })}
+                </Popover>
+              </div>
+            ) : (
+              <h2 className="pl-stage-title" title={selectedDev.name}>
+                {selectedDev.name}
+              </h2>
+            )}
             {battery?.level !== null && battery?.level !== undefined && (
               <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
             )}
@@ -481,24 +583,30 @@ export function DeviceStageColumn({
         />
       </Card>
 
-      <DeviceDiagnosticsDrawer
-        open={diagOpen}
-        device={selectedDev}
-        streamStatus={resolvedStreamStatus}
-        telemetry={scrcpyTelemetry}
-        screenSummary={screenSummary}
-        ocrTriggerSeq={ocrTriggerSeq}
-        onClose={() => setDiagOpen(false)}
-        onOpenInspector={() => screenConsoleRef.current?.openTools("elements")}
-      />
+      {(diagEverOpened || diagOpen) && (
+        <Suspense fallback={null}>
+          <LazyDeviceDiagnosticsDrawer
+            open={diagOpen}
+            device={selectedDev}
+            streamStatus={resolvedStreamStatus}
+            telemetry={scrcpyTelemetry}
+            screenSummary={screenSummary}
+            ocrTriggerSeq={ocrTriggerSeq}
+            onClose={() => setDiagOpen(false)}
+            onOpenInspector={() => screenConsoleRef.current?.openTools("elements")}
+          />
+        </Suspense>
+      )}
 
-      {selectedDev.platform === "android" && (
-        <DeviceShellDrawer
-          open={shellOpen}
-          deviceId={selectedDev.deviceId}
-          deviceName={selectedDev.name}
-          onClose={() => setShellOpen(false)}
-        />
+      {selectedDev.platform === "android" && (shellEverOpened || shellOpen) && (
+        <Suspense fallback={null}>
+          <LazyDeviceShellDrawer
+            open={shellOpen}
+            deviceId={selectedDev.deviceId}
+            deviceName={selectedDev.name}
+            onClose={() => setShellOpen(false)}
+          />
+        </Suspense>
       )}
     </section>
   );

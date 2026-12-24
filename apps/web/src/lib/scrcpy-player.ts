@@ -284,6 +284,7 @@ export class ScrcpyWebCodecsPlayer {
   private audioPlayer?: ScrcpyAudioPlayer;
   private audioEnabled = false;
   private mp4Recorder: ScrcpyMp4Recorder | null = null;
+  private maxRenderFps: number | null = null;
 
   constructor(
     private readonly deviceId: string,
@@ -381,6 +382,9 @@ export class ScrcpyWebCodecsPlayer {
       worker.postMessage({ type: "init", wsUrl: this.buildWsUrl(), canvas: offscreen }, [
         offscreen,
       ]);
+      if (this.maxRenderFps !== null) {
+        worker.postMessage({ type: "render_fps_cap", fps: this.maxRenderFps });
+      }
       this.worker = worker;
       return true;
     } catch {
@@ -418,6 +422,9 @@ export class ScrcpyWebCodecsPlayer {
           "unsupported_worker_webcodecs",
         );
         this.localSession = session;
+        if (this.maxRenderFps !== null) {
+          session.setMaxRenderFps(this.maxRenderFps);
+        }
         session.start();
       });
   }
@@ -547,6 +554,16 @@ export class ScrcpyWebCodecsPlayer {
 
   resetVideo(): void {
     this.sendCommand({ type: "reset_video" });
+  }
+
+  /** 动态设置前端画布上屏帧率上限（仅节流 drawImage，不影响 H.264/H.265 解码参考链）；传 null 恢复满帧率。 */
+  setMaxRenderFps(fps: number | null): void {
+    this.maxRenderFps = fps;
+    if (this.worker) {
+      this.worker.postMessage({ type: "render_fps_cap", fps });
+      return;
+    }
+    this.localSession?.setMaxRenderFps(fps);
   }
 
   /** 开启/关闭投屏实时音频播放（需在用户点击手势中调用以激活 AudioContext）。 */

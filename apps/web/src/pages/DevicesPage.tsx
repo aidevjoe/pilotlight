@@ -11,8 +11,10 @@ import {
 } from "lucide-react";
 import {
   type CSSProperties,
+  lazy,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -20,7 +22,6 @@ import {
   useState,
 } from "react";
 import type { DeviceScreenConsoleHandle } from "../components/device/DeviceScreenConsole.js";
-import { DeviceWallView } from "../components/device/DeviceWallView.js";
 import {
   buildDefaultScriptParams,
   hasMissingRequiredParams,
@@ -52,11 +53,9 @@ import {
   stopButtonLabel,
   useAppStore,
 } from "../lib/store.js";
-import { DeviceFormModal, type DeviceFormTarget } from "./devices/DeviceFormModal.js";
+import type { DeviceFormTarget } from "./devices/DeviceFormModal.js";
 import { DeviceListItems, DeviceListRail } from "./devices/DeviceListRail.js";
 import { DeviceLogsColumn, type DeviceLogsTab } from "./devices/DeviceLogsColumn.js";
-import { DeviceParamRunModal } from "./devices/DeviceParamRunModal.js";
-import { DeviceScanModal } from "./devices/DeviceScanModal.js";
 import { DeviceStageColumn } from "./devices/DeviceStageColumn.js";
 import type {
   ParamRunTarget,
@@ -64,6 +63,19 @@ import type {
   QuickRunGroup,
   QuickRunState,
 } from "./devices/types.js";
+
+const LazyDeviceWallView = lazy(() =>
+  import("../components/device/DeviceWallView.js").then((m) => ({ default: m.DeviceWallView })),
+);
+const LazyDeviceScanModal = lazy(() =>
+  import("./devices/DeviceScanModal.js").then((m) => ({ default: m.DeviceScanModal })),
+);
+const LazyDeviceFormModal = lazy(() =>
+  import("./devices/DeviceFormModal.js").then((m) => ({ default: m.DeviceFormModal })),
+);
+const LazyDeviceParamRunModal = lazy(() =>
+  import("./devices/DeviceParamRunModal.js").then((m) => ({ default: m.DeviceParamRunModal })),
+);
 
 const STAGE_LAYOUT_STORAGE_KEY = "pilot.devices.stageLayout";
 const RAIL_COLLAPSED_STORAGE_KEY = "pilot.devices.railCollapsed";
@@ -786,6 +798,9 @@ export function DevicesPage() {
           tone: "success",
           detail: selectedDev.name,
         });
+        if (isMobileViewport && mobileTab === "quickrun") {
+          setMobileTab("stage");
+        }
       }
       await refreshStatus();
     } catch (err) {
@@ -1013,17 +1028,26 @@ export function DevicesPage() {
           />
         </Card>
       ) : viewMode === "wall" ? (
-        <DeviceWallView
-          devices={devices}
-          activeRuns={activeRuns}
-          activeInterventions={activeInterventions}
-          syncTargetIds={syncTargetIds}
-          appConfig={appConfig}
-          onToggleSyncTarget={toggleSyncTarget}
-          onOpenDevice={selectDevice}
-          onOpenCastingSettings={() => navigate("settings", "casting")}
-          onNotify={pushToast}
-        />
+        <Suspense
+          fallback={
+            <Card>
+              <div className="muted pl-text-sm">{t("common.loading")}</div>
+            </Card>
+          }
+        >
+          <LazyDeviceWallView
+            devices={devices}
+            activeRuns={activeRuns}
+            activeInterventions={activeInterventions}
+            syncTargetIds={syncTargetIds}
+            appConfig={appConfig}
+            onToggleSyncTarget={toggleSyncTarget}
+            onOpenDevice={selectDevice}
+            onOpenCastingSettings={() => navigate("settings", "casting")}
+            onInterventionResolved={refreshStatus}
+            onNotify={pushToast}
+          />
+        </Suspense>
       ) : (
         <>
           {selectedDev && (
@@ -1168,6 +1192,10 @@ export function DevicesPage() {
                   <DeviceStageColumn
                     key="stage"
                     selectedDev={selectedDev}
+                    devices={devices}
+                    activeRuns={activeRuns}
+                    activeInterventions={activeInterventions}
+                    onSelectDevice={selectDevice}
                     appConfig={appConfig}
                     monitorOpen={monitorOpen}
                     stageHiddenOnMobile={stageHiddenOnMobile}
@@ -1176,7 +1204,7 @@ export function DevicesPage() {
                     isWideLayout={isWideStageLayout}
                     autoLandscape={stageLayoutPref === "auto" && isStageLandscape}
                     onToggleWideLayout={handleToggleWideLayout}
-                    railCollapsed={railCollapsed}
+                    railCollapsed={!isMobileViewport && railCollapsed}
                     onToggleRailCollapsed={handleToggleRailCollapsed}
                     isDragging={draggingCol === "stage"}
                     isDropTarget={dropTargetCol === "stage"}
@@ -1278,40 +1306,52 @@ export function DevicesPage() {
         />
       </Drawer>
 
-      <DeviceScanModal
-        open={scanModalOpen}
-        scanned={scanned}
-        scanning={scanning}
-        isDockerDeploy={updateInfo?.deployMode === "docker"}
-        onRescan={() => void handleScan()}
-        onSelectScanned={openCreate}
-        onAddManual={() => openCreate()}
-        onClose={() => setScanModalOpen(false)}
-      />
+      {scanModalOpen && (
+        <Suspense fallback={null}>
+          <LazyDeviceScanModal
+            open={scanModalOpen}
+            scanned={scanned}
+            scanning={scanning}
+            isDockerDeploy={updateInfo?.deployMode === "docker"}
+            onRescan={() => void handleScan()}
+            onSelectScanned={openCreate}
+            onAddManual={() => openCreate()}
+            onClose={() => setScanModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <DeviceFormModal
-        target={formTarget}
-        onClose={() => setFormTarget(null)}
-        onSaved={async (createdId) => {
-          if (createdId) setSelectedId(createdId);
-          await refreshDevices();
-        }}
-        onRequestDelete={setConfirmDelete}
-      />
+      {formTarget && (
+        <Suspense fallback={null}>
+          <LazyDeviceFormModal
+            target={formTarget}
+            onClose={() => setFormTarget(null)}
+            onSaved={async (createdId) => {
+              if (createdId) setSelectedId(createdId);
+              await refreshDevices();
+            }}
+            onRequestDelete={setConfirmDelete}
+          />
+        </Suspense>
+      )}
 
-      <DeviceParamRunModal
-        target={paramRunModal}
-        values={paramRunValues}
-        running={paramRunning}
-        stoppingKey={stoppingKey}
-        getQuickRunState={quickRunState}
-        onChangeValues={setParamRunValues}
-        onConfirm={() => void confirmParameterizedRun()}
-        onStopQuickRuns={(key, runIds, name, isQueued) =>
-          void stopQuickRuns(key, runIds, name, isQueued)
-        }
-        onClose={() => setParamRunModal(null)}
-      />
+      {paramRunModal && (
+        <Suspense fallback={null}>
+          <LazyDeviceParamRunModal
+            target={paramRunModal}
+            values={paramRunValues}
+            running={paramRunning}
+            stoppingKey={stoppingKey}
+            getQuickRunState={quickRunState}
+            onChangeValues={setParamRunValues}
+            onConfirm={() => void confirmParameterizedRun()}
+            onStopQuickRuns={(key, runIds, name, isQueued) =>
+              void stopQuickRuns(key, runIds, name, isQueued)
+            }
+            onClose={() => setParamRunModal(null)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
