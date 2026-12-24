@@ -5,6 +5,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import {
+  brotliCompressSync,
+  createBrotliCompress,
+  createGzip,
+  gzipSync,
+  constants as zlibConstants,
+} from "node:zlib";
 import { ValidationError } from "@pilot/contracts";
 import { isLinkLocalOrMetadataIp } from "@pilot/script-runner";
 
@@ -145,6 +152,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".mjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -153,6 +161,69 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 };
+
+const COMPRESSIBLE_STATIC_EXTS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".css",
+  ".json",
+  ".webmanifest",
+  ".svg",
+  ".map",
+  ".txt",
+]);
+
+const STATIC_COMPRESS_MIN_BYTES = 1024;
+const JSON_COMPRESS_MIN_BYTES = 2048;
+
+export type ContentEncodingAlgo = "br" | "gzip";
+
+/** 解析客户端 Accept-Encoding，优先协商 brotli，其次 gzip，尊重 q=0 显式拒绝。 */
+export function negotiateCompression(req?: IncomingMessage): ContentEncodingAlgo | null {
+  const raw = req?.headers?.["accept-encoding"];
+  const header = Array.isArray(raw) ? raw.join(",") : raw;
+  if (!header) return null;
+
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const part of header.split(",")) {
+    const segments = part.trim().toLowerCase().split(";");
+    const encoding = segments[0]?.trim();
+    if (encoding !== "br" && encoding !== "gzip") continue;
+    let q = 1;
+    for (const param of segments.slice(1)) {
+      const m = param.trim().match(/^q\s*=\s*([0-9.]+)$/);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (encoding === "br" && q > brQ) brQ = q;
+    if (encoding === "gzip" && q > gzipQ) gzipQ = q;
+  }
+
+  if (brQ > 0 && brQ >= gzipQ) return "br";
+  if (gzipQ > 0) return "gzip";
+  if (brQ > 0) return "br";
+  return null;
+}
+
+function appendVaryHeader(res: ServerResponse, token: string): void {
+  const existing = res.getHeader("Vary");
+  const normalized = token.toLowerCase();
+  if (!existing) {
+    res.setHeader("Vary", token);
+    return;
+  }
+  const values = (Array.isArray(existing) ? existing.join(",") : String(existing))
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (!values.some((v) => v.toLowerCase() === normalized)) {
+    res.setHeader("Vary", [...values, token].join(", "));
+  }
+}
 
 const METADATA_HOSTNAMES = new Set([
   "metadata.google.internal",
@@ -297,7 +368,25 @@ export function sendJson(res: ServerResponse, statusCode: number, body: unknown)
   applySecurityHeaders(res);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
-  res.end(payload);
+
+  const payloadBuf = Buffer.from(payload, "utf8");
+  const algo =
+    payloadBuf.byteLength >= JSON_COMPRESS_MIN_BYTES ? negotiateCompression(res.req) : null;
+  if (algo) {
+    appendVaryHeader(res, "Accept-Encoding");
+    const compressed =
+      algo === "br"
+        ? brotliCompressSync(payloadBuf, {
+            params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 },
+          })
+        : gzipSync(payloadBuf, { level: 6 });
+    res.setHeader("Content-Encoding", algo);
+    res.setHeader("Content-Length", String(compressed.byteLength));
+    res.end(compressed);
+    return;
+  }
+
+  res.end(payloadBuf);
 }
 
 export async function readJsonBody<T = Record<string, unknown>>(
@@ -444,6 +533,14 @@ export function serveStaticSpa(
 
   const ext = path.extname(targetPath).toLowerCase();
   const mime = MIME_TYPES[ext] ?? "application/octet-stream";
+  const fileSize = (() => {
+    try {
+      return statSync(targetPath).size;
+    } catch {
+      return 0;
+    }
+  })();
+
   res.statusCode = 200;
   applySecurityHeaders(res);
   res.setHeader("Content-Type", mime);
@@ -452,18 +549,49 @@ export function serveStaticSpa(
     url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store",
   );
 
+  const compressible = COMPRESSIBLE_STATIC_EXTS.has(ext) && fileSize >= STATIC_COMPRESS_MIN_BYTES;
+  const algo = compressible ? negotiateCompression(req) : null;
+  if (compressible) {
+    appendVaryHeader(res, "Accept-Encoding");
+  }
+  if (algo) {
+    res.setHeader("Content-Encoding", algo);
+  }
+
   if (method === "HEAD") {
     res.end();
     return true;
   }
 
   const stream = createReadStream(targetPath);
-  stream.on("error", () => {
+  const handleStreamError = () => {
     if (!res.headersSent) {
       res.statusCode = 500;
     }
     res.end();
-  });
-  stream.pipe(res);
+  };
+  stream.on("error", handleStreamError);
+
+  if (algo) {
+    const compressor =
+      algo === "br"
+        ? createBrotliCompress({ params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })
+        : createGzip({ level: 6 });
+    compressor.on("error", handleStreamError);
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+        compressor.destroy();
+      }
+    });
+    stream.pipe(compressor).pipe(res);
+  } else {
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+      }
+    });
+    stream.pipe(res);
+  }
   return true;
 }
