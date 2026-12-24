@@ -7,12 +7,14 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  ClipboardCopy,
   Copy,
   Download,
   Eye,
   Play,
   RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
@@ -38,11 +40,13 @@ import {
   Drawer,
   EmptyState,
   ErrorState,
-  FilterChip,
   FormErrorBanner,
   InternalIdMeta,
+  Popover,
+  PopoverMenuDivider,
+  PopoverMenuItem,
+  PopoverMenuLabel,
   SearchInput,
-  Select,
   Skeleton,
   Tabs,
 } from "../ui/index.js";
@@ -51,6 +55,18 @@ import { RunOutputPanel } from "./RunOutputPanel.js";
 import { canRerunRunSummary, isHeadlessRunSummary, rerunRunSummary } from "./runRerun.js";
 
 export type RunDetailDrawerTab = "overview" | "replay" | "steps" | "logs";
+
+type HistoryLogLevelPreset = "standard" | "with-debug" | "warn-error" | "debug";
+
+function resolveLogLevelQuery(preset: HistoryLogLevelPreset): {
+  levels?: string;
+  includeDebug: boolean;
+} {
+  if (preset === "with-debug") return { includeDebug: true };
+  if (preset === "warn-error") return { levels: "warn,error", includeDebug: false };
+  if (preset === "debug") return { levels: "debug", includeDebug: true };
+  return { includeDebug: false };
+}
 
 export function RunDetailDrawer({
   runId,
@@ -106,12 +122,24 @@ export function RunDetailDrawer({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
   const [grep, setGrep] = useState("");
-  const [levels, setLevels] = useState("");
+  const [levelPreset, setLevelPreset] = useState<HistoryLogLevelPreset>("standard");
   const [kinds, setKinds] = useState("");
-  const [includeDebug, setIncludeDebug] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const filterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [logsCopied, setLogsCopied] = useState(false);
+  const logsCopiedTimerRef = useRef<number | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [errorsCopied, setErrorsCopied] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (logsCopiedTimerRef.current !== null) {
+        window.clearTimeout(logsCopiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
 
@@ -132,10 +160,11 @@ export function RunDetailDrawer({
     [deviceNameMap, t],
   );
 
-  // 切换 runId 或 initialTab 时重置 Tab
+  // 切换 runId 或 initialTab 时重置 Tab 与筛选菜单
   useEffect(() => {
     if (!runId) return;
     setDrawerTab(initialTab);
+    setFilterMenuOpen(false);
   }, [runId, initialTab]);
 
   // 加载完整 run 详情（含完整 output 与附件）
@@ -285,7 +314,8 @@ export function RunDetailDrawer({
     }
   };
 
-  const effectiveIncludeDebug = includeDebug || levels === "debug";
+  const { levels: resolvedLevels, includeDebug: effectiveIncludeDebug } =
+    resolveLogLevelQuery(levelPreset);
 
   const loadLogs = useCallback(
     async (targetRunId?: string) => {
@@ -296,7 +326,7 @@ export function RunDetailDrawer({
         const res = await api.queryLogs({
           runId: id,
           grep: grep.trim() || undefined,
-          levels: levels.trim() || undefined,
+          levels: resolvedLevels,
           kinds: kinds.trim() || undefined,
           includeDebug: effectiveIncludeDebug,
           tail: true,
@@ -312,7 +342,7 @@ export function RunDetailDrawer({
         setLogsLoading(false);
       }
     },
-    [runId, effectiveIncludeDebug, grep, kinds, levels, pushToast, t],
+    [runId, effectiveIncludeDebug, grep, kinds, resolvedLevels, pushToast, t],
   );
 
   const loadEarlierLogs = useCallback(async () => {
@@ -322,7 +352,7 @@ export function RunDetailDrawer({
       const res = await api.queryLogs({
         runId,
         grep: grep.trim() || undefined,
-        levels: levels.trim() || undefined,
+        levels: resolvedLevels,
         kinds: kinds.trim() || undefined,
         includeDebug: effectiveIncludeDebug,
         tail: true,
@@ -348,7 +378,7 @@ export function RunDetailDrawer({
     effectiveIncludeDebug,
     grep,
     kinds,
-    levels,
+    resolvedLevels,
     loadingEarlier,
     logsFirstSeq,
     logsHasMore,
@@ -380,13 +410,21 @@ export function RunDetailDrawer({
       const text = await api.getLogTailText({
         runId,
         grep: grep.trim() || undefined,
-        levels: levels.trim() || undefined,
+        levels: resolvedLevels,
         kinds: kinds.trim() || undefined,
         includeDebug: effectiveIncludeDebug,
         evidence: showDetails,
         limit: 500,
       });
       await navigator.clipboard?.writeText(text);
+      setLogsCopied(true);
+      if (logsCopiedTimerRef.current !== null) {
+        window.clearTimeout(logsCopiedTimerRef.current);
+      }
+      logsCopiedTimerRef.current = window.setTimeout(() => {
+        logsCopiedTimerRef.current = null;
+        setLogsCopied(false);
+      }, 1500);
       pushToast(t("history.logsCopied"), { tone: "success" });
     } catch (err) {
       pushToast(t("history.logsCopyFailed"), { tone: "danger", detail: String(err) });
@@ -398,7 +436,7 @@ export function RunDetailDrawer({
     const url = api.getRunLogDownloadUrl(runId, {
       format,
       includeDebug: effectiveIncludeDebug,
-      levels: levels.trim() || undefined,
+      levels: resolvedLevels,
       kinds: kinds.trim() || undefined,
       grep: grep.trim() || undefined,
       evidence: showDetails,
@@ -926,108 +964,263 @@ export function RunDetailDrawer({
             </div>
           )}
 
-          {drawerTab === "logs" && (
-            <div className="pl-drawer-stack">
-              <div className="pl-history-log-toolbar">
-                <div className="pl-history-log-filters">
-                  <SearchInput
-                    size="sm"
-                    className="pl-history-log-search"
-                    ariaLabel={t("history.logSearchAria")}
-                    placeholder={t("history.grepPlaceholder")}
-                    value={grep}
-                    onChange={setGrep}
-                  />
-                  <Select
-                    className="pl-history-log-select"
-                    aria-label={t("history.logLevelAria")}
-                    value={levels}
-                    onChange={(e) => setLevels(e.target.value)}
-                  >
-                    <option value="">{t("history.allLevels")}</option>
-                    <option value="info,warn,error">{t("history.levelInfoUp")}</option>
-                    <option value="warn,error">{t("history.levelWarnError")}</option>
-                    <option value="debug">{t("history.levelDebug")}</option>
-                  </Select>
-                  <Select
-                    className="pl-history-log-select"
-                    aria-label={t("history.logKindAria")}
-                    value={kinds}
-                    onChange={(e) => setKinds(e.target.value)}
-                  >
-                    <option value="">{t("history.allKinds")}</option>
-                    <option value="decision,action">{t("history.kindActions")}</option>
-                    <option value="step">{t("history.kindSteps")}</option>
-                    <option value="console">{t("history.kindConsole")}</option>
-                    <option value="lifecycle">{t("history.kindLifecycle")}</option>
-                  </Select>
-                </div>
-                <div className="pl-history-log-actions">
-                  <div className="pl-history-log-chips">
-                    <FilterChip
-                      active={effectiveIncludeDebug}
-                      disabled={levels === "debug"}
-                      title={levels === "debug" ? t("history.includeDebugAutoTitle") : undefined}
-                      onClick={() => setIncludeDebug((v) => !v)}
-                    >
-                      {t("history.includeDebug")}
-                    </FilterChip>
-                    <FilterChip active={showDetails} onClick={() => setShowDetails((v) => !v)}>
-                      {isHeadlessMode || isHeadlessRun(activeRun)
-                        ? t("history.includeEvidenceHeadless")
-                        : t("history.includeEvidence")}
-                    </FilterChip>
-                  </div>
-                  <div className="pl-history-log-btns">
-                    <Button size="sm" disabled={logsLoading} onClick={() => void loadLogs()}>
-                      <RefreshCw size={12} className={logsLoading ? "pl-spin" : undefined} />{" "}
-                      {t("common.refresh")}
-                    </Button>
-                    <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
-                      <ClipboardCopy size={12} /> {t("history.copyDiagLogs")}
-                    </Button>
-                    <Button size="sm" onClick={() => void downloadRunLogs("text")}>
-                      <Download size={12} /> {t("history.downloadLogs")}
-                    </Button>
-                  </div>
-                </div>
-              </div>
+          {drawerTab === "logs" &&
+            (() => {
+              const isRunActive = activeRun.status === "running" || activeRun.status === "queued";
+              const activeFilterCount =
+                (levelPreset !== "standard" ? 1 : 0) +
+                (kinds !== "" ? 1 : 0) +
+                (showDetails ? 1 : 0);
+              const evidenceLabel =
+                isHeadlessMode || isHeadlessRun(activeRun)
+                  ? t("history.includeEvidenceHeadless")
+                  : t("history.includeEvidence");
+              const levelOptions: Array<{ value: HistoryLogLevelPreset; label: string }> = [
+                { value: "standard", label: t("history.levelStandard") },
+                { value: "with-debug", label: t("history.levelWithDebug") },
+                { value: "warn-error", label: t("history.levelWarnError") },
+                { value: "debug", label: t("history.levelDebug") },
+              ];
+              const kindOptions: Array<{ value: string; label: string }> = [
+                { value: "", label: t("history.allKinds") },
+                { value: "decision,action", label: t("history.kindActions") },
+                { value: "step", label: t("history.kindSteps") },
+                { value: "console", label: t("history.kindConsole") },
+                { value: "lifecycle", label: t("history.kindLifecycle") },
+              ];
+              const activeTags: Array<{ key: string; label: string; onClear: () => void }> = [];
+              if (levelPreset !== "standard") {
+                const matched = levelOptions.find((o) => o.value === levelPreset);
+                if (matched) {
+                  activeTags.push({
+                    key: "level",
+                    label: matched.label,
+                    onClear: () => setLevelPreset("standard"),
+                  });
+                }
+              }
+              if (kinds !== "") {
+                const matched = kindOptions.find((o) => o.value === kinds);
+                if (matched) {
+                  activeTags.push({
+                    key: "kind",
+                    label: matched.label,
+                    onClear: () => setKinds(""),
+                  });
+                }
+              }
+              if (showDetails) {
+                activeTags.push({
+                  key: "details",
+                  label: evidenceLabel,
+                  onClear: () => setShowDetails(false),
+                });
+              }
+              const showRangeBar =
+                logsTotalCount > 0 && (logsHasMore || logsTotalCount > logs.length);
+              const showMetaBar = activeTags.length > 0 || showRangeBar;
 
-              {logsTotalCount > 0 && (logsHasMore || logsTotalCount > logs.length) && (
-                <div className="pl-between pl-gap-2 pl-text-xs">
-                  <span className="text-muted tabular">
-                    {t("history.showingRange", { shown: logs.length, total: logsTotalCount })}
-                  </span>
-                  {logsHasMore && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={loadingEarlier}
-                      onClick={() => void loadEarlierLogs()}
-                    >
-                      <ChevronUp size={12} /> {t("history.loadEarlier")}
-                    </Button>
+              return (
+                <div className="pl-history-log-panel">
+                  <div className="pl-history-log-header">
+                    <SearchInput
+                      size="xs"
+                      className="pl-history-log-search"
+                      ariaLabel={t("history.logSearchAria")}
+                      placeholder={t("history.grepPlaceholder")}
+                      value={grep}
+                      onChange={setGrep}
+                    />
+                    <div className="pl-history-log-controls">
+                      <div className="pl-toolbox-wrap" ref={filterMenuRef}>
+                        <Button
+                          ref={filterBtnRef}
+                          size="sm"
+                          variant={activeFilterCount > 0 ? "accent-soft" : "ghost"}
+                          className="pl-history-log-filter-btn"
+                          data-active={filterMenuOpen || activeFilterCount > 0 ? "true" : undefined}
+                          aria-haspopup="menu"
+                          aria-expanded={filterMenuOpen}
+                          aria-label={t("history.logFiltersAria")}
+                          title={t("history.logFiltersAria")}
+                          onClick={() => setFilterMenuOpen((v) => !v)}
+                        >
+                          <SlidersHorizontal size={13} />
+                          <span>{t("history.logFiltersBtn")}</span>
+                          {activeFilterCount > 0 && (
+                            <span className="pl-history-log-filter-count tabular">
+                              {activeFilterCount}
+                            </span>
+                          )}
+                        </Button>
+                        <Popover
+                          open={filterMenuOpen}
+                          onClose={() => setFilterMenuOpen(false)}
+                          containerRef={filterMenuRef}
+                          returnFocusRef={filterBtnRef}
+                          mobileSheetTitle={t("history.logFiltersAria")}
+                          style={{ minWidth: 210 }}
+                        >
+                          <PopoverMenuLabel>{t("history.logLevelAria")}</PopoverMenuLabel>
+                          {levelOptions.map((opt) => {
+                            const active = opt.value === levelPreset;
+                            return (
+                              <PopoverMenuItem
+                                key={opt.value}
+                                role="menuitemradio"
+                                active={active}
+                                onClick={() => setLevelPreset(opt.value)}
+                              >
+                                <span className="pl-flex-1">{opt.label}</span>
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </PopoverMenuItem>
+                            );
+                          })}
+                          <PopoverMenuDivider />
+                          <PopoverMenuLabel>{t("history.logKindAria")}</PopoverMenuLabel>
+                          {kindOptions.map((opt) => {
+                            const active = opt.value === kinds;
+                            return (
+                              <PopoverMenuItem
+                                key={opt.value || "all"}
+                                role="menuitemradio"
+                                active={active}
+                                onClick={() => setKinds(opt.value)}
+                              >
+                                <span className="pl-flex-1">{opt.label}</span>
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </PopoverMenuItem>
+                            );
+                          })}
+                          <PopoverMenuDivider />
+                          <PopoverMenuLabel>{t("history.displaySection")}</PopoverMenuLabel>
+                          <PopoverMenuItem
+                            role="menuitemcheckbox"
+                            active={showDetails}
+                            onClick={() => setShowDetails((v) => !v)}
+                          >
+                            <span className="pl-flex-1">{evidenceLabel}</span>
+                            {showDetails && <Check size={13} aria-hidden="true" />}
+                          </PopoverMenuItem>
+                          {activeFilterCount > 0 && (
+                            <>
+                              <PopoverMenuDivider />
+                              <PopoverMenuItem
+                                onClick={() => {
+                                  setLevelPreset("standard");
+                                  setKinds("");
+                                  setShowDetails(false);
+                                  setFilterMenuOpen(false);
+                                }}
+                              >
+                                <RotateCcw size={13} aria-hidden="true" />
+                                <span className="pl-flex-1">{t("history.resetLogFilters")}</span>
+                              </PopoverMenuItem>
+                            </>
+                          )}
+                        </Popover>
+                      </div>
+
+                      <span className="pl-history-log-divider" aria-hidden="true" />
+
+                      {isRunActive && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          disabled={logsLoading}
+                          title={t("common.refresh")}
+                          aria-label={t("common.refresh")}
+                          onClick={() => void loadLogs()}
+                        >
+                          <RefreshCw size={13} className={logsLoading ? "pl-spin" : undefined} />
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        data-active={logsCopied ? "true" : undefined}
+                        title={logsCopied ? t("common.copied") : t("history.copyDiagLogs")}
+                        aria-label={t("history.copyDiagLogs")}
+                        onClick={() => void copyDiagnosticLogs()}
+                      >
+                        {logsCopied ? <Check size={13} /> : <Copy size={13} />}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        title={t("history.downloadLogs")}
+                        aria-label={t("history.downloadLogs")}
+                        onClick={() => void downloadRunLogs("text")}
+                      >
+                        <Download size={13} />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {showMetaBar && (
+                    <div className="pl-history-log-meta-bar">
+                      {activeTags.length > 0 && (
+                        <div className="pl-history-log-active-tags">
+                          {activeTags.map((tag) => (
+                            <Button
+                              key={tag.key}
+                              size="sm"
+                              variant="ghost"
+                              className="pl-history-log-tag"
+                              title={tag.label}
+                              onClick={tag.onClear}
+                            >
+                              <span>{tag.label}</span>
+                              <X size={11} aria-hidden="true" />
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                      {showRangeBar && (
+                        <div className="pl-history-log-range">
+                          <span className="text-muted tabular">
+                            {t("history.showingRange", {
+                              shown: logs.length,
+                              total: logsTotalCount,
+                            })}
+                          </span>
+                          {logsHasMore && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={loadingEarlier}
+                              onClick={() => void loadEarlierLogs()}
+                            >
+                              <ChevronUp size={12} /> {t("history.loadEarlier")}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {logsLoading && logs.length === 0 ? (
+                    <div className="pl-history-log-skeleton">
+                      <div className="muted pl-text-xs pl-mb-2">{t("history.logsLoading")}</div>
+                      <Skeleton rows={4} />
+                    </div>
+                  ) : (
+                    <LiveLogViewer
+                      logs={logs}
+                      embedded
+                      showDetails={showDetails}
+                      steps={activeRun?.summary.steps}
+                      maxHeight="58dvh"
+                      ariaLabel={t("history.logsAria")}
+                      emptyText={t("history.logsEmpty")}
+                    />
                   )}
                 </div>
-              )}
-
-              {logsLoading && logs.length === 0 ? (
-                <div className="pl-drawer-section">
-                  <div className="muted pl-text-xs pl-mb-2">{t("history.logsLoading")}</div>
-                  <Skeleton rows={4} />
-                </div>
-              ) : (
-                <LiveLogViewer
-                  logs={logs}
-                  showDetails={showDetails}
-                  steps={activeRun?.summary.steps}
-                  maxHeight="58dvh"
-                  ariaLabel={t("history.logsAria")}
-                  emptyText={t("history.logsEmpty")}
-                />
-              )}
-            </div>
-          )}
+              );
+            })()}
         </>
       )}
 

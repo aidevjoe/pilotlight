@@ -558,60 +558,36 @@
     max-width: none;
   }
 
-  .pl-history-log-toolbar {
-    padding: 8px;
-    gap: 6px;
-  }
-
-  .pl-history-log-filters {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .pl-history-log-header {
+    padding: 7px 8px;
     gap: 6px;
   }
 
   .pl-history-log-search {
-    grid-column: 1 / -1;
-    width: 100%;
     min-width: 0;
   }
 
-  .pl-history-log-select {
-    width: 100%;
-    min-width: 0;
-    height: 34px;
-    font-size: var(--text-sm);
-  }
-
-  .pl-history-log-actions {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
-
-  .pl-history-log-chips,
-  .pl-history-log-btns {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 5px;
-  }
-
-  .pl-history-log-chips::-webkit-scrollbar,
-  .pl-history-log-btns::-webkit-scrollbar {
+  .pl-btn.pl-history-log-filter-btn span:not(.pl-history-log-filter-count) {
     display: none;
   }
 
-  .pl-history-log-chips > *,
-  .pl-history-log-btns > * {
-    flex-shrink: 0;
-    white-space: nowrap;
+  .pl-log-ts {
+    min-width: 54px;
+    font-size: 10.5px;
   }
 
-  .pl-history-log-btns .pl-btn-sm {
-    padding: 4px 8px;
-    font-size: var(--text-xs);
-    min-height: 28px;
-    height: 28px;
+  .pl-log-row-trigger,
+  .pl-log-row-static {
+    gap: 6px;
+    padding: 7px 4px;
+  }
+
+  .pl-log-main {
+    gap: 6px;
+  }
+
+  .pl-log-detail-pane {
+    padding: 0 4px 8px 60px;
   }
 
   .pl-screen-tools-backdrop {

@@ -746,15 +746,14 @@ describe("@pilot/web console app", () => {
     });
     expect(document.body.textContent).toContain("Run Logs");
     expect(document.body.textContent).toContain("Decide");
-    expect(document.body.textContent).toContain("Details");
     expect(document.body.textContent).toContain("Logs retained");
     expect(document.body.textContent).not.toContain("No active runs");
 
-    // Expand 详情 and assert structured OCR/UI snapshot lazy-loads & renders
-    const evidenceToggle = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Details"),
+    // Expand full-row log trigger and assert structured OCR/UI snapshot lazy-loads & renders
+    const evidenceToggle = document.body.querySelector<HTMLButtonElement>(
+      '.pl-log-row-trigger[title="Details"]',
     );
-    expect(evidenceToggle).toBeDefined();
+    expect(evidenceToggle).not.toBeNull();
     await act(async () => {
       evidenceToggle?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -1244,8 +1243,16 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       editBtn?.click();
     });
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(document.body.textContent).toContain("Delete Device");
+      },
+      { timeout: 2000 },
+    );
     expect(document.body.textContent).toContain("Test");
-    expect(document.body.textContent).toContain("Delete Device");
     const cancelEditBtn = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>("button"),
     ).find((b) => b.textContent?.trim() === "Cancel");
@@ -1619,8 +1626,16 @@ describe("@pilot/web console app", () => {
     expect(newScriptBtn).toBeDefined();
     await act(async () => {
       newScriptBtn?.click();
-      await new Promise((r) => setTimeout(r, 30));
     });
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(document.body.querySelector(".pl-editor-save-caret")).toBeTruthy();
+      },
+      { timeout: 2000 },
+    );
 
     // 默认应为 Headless 模式：无「分屏联调」按钮，「保存并试运行」在保存下拉菜单中可用
     expect(document.body.textContent).toContain("Headless");

@@ -84,8 +84,8 @@ const NATIVE_BUTTON_ALLOWLIST: Record<string, { maxCount: number; reason: string
       "Sidebar/bottom nav items, command palette trigger, run pill, and mobile drawer backdrop",
   },
   "components/logs/LiveLogViewer.tsx": {
-    maxCount: 3,
-    reason: "Log collapse pill, context expand button, and collapsible reason row",
+    maxCount: 2,
+    reason: "Log collapse pill and full-row expand trigger",
   },
   "components/scripts/editor/EditorFileSidebar.tsx": {
     maxCount: 1,

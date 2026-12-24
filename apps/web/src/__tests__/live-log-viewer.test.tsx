@@ -68,8 +68,8 @@ describe("LiveLogViewer", () => {
 
     expect(standardEl.textContent).not.toContain("example.suite:browse");
     expect(standardEl.querySelectorAll(".pl-log-group-divider")).toHaveLength(0);
-    // scriptId / entryId 仅作为来源元数据，不应让普通 info 行误显示详情展开按钮
-    expect(standardEl.querySelectorAll(".pl-log-ctx-btn")).toHaveLength(0);
+    // scriptId / entryId should not turn plain info rows into expandable triggers
+    expect(standardEl.querySelectorAll(".pl-log-row-trigger")).toHaveLength(0);
 
     act(() => {
       root?.render(
@@ -240,19 +240,22 @@ describe("LiveLogViewer", () => {
     expect(el.textContent).toContain("(5m 9s)");
     expect(el.textContent).not.toContain("(308806ms)");
 
-    const snapBtn = el.querySelector<HTMLButtonElement>(".pl-log-ctx-btn");
-    expect(snapBtn?.textContent?.trim()).toBe("#174");
-    expect(snapBtn?.getAttribute("title")).toContain("174");
+    const rowTrigger = el.querySelector<HTMLButtonElement>(".pl-log-row-trigger");
+    expect(rowTrigger).not.toBeNull();
+    expect(rowTrigger?.getAttribute("title")).toContain("174");
+    expect(rowTrigger?.querySelector(".pl-log-snap-icon")).not.toBeNull();
+    expect(rowTrigger?.querySelector(".pl-log-chevron")).not.toBeNull();
+    expect(rowTrigger?.getAttribute("aria-expanded")).toBe("false");
 
-    const reasonBtn = el.querySelector<HTMLButtonElement>(".pl-log-reason--collapsible");
-    expect(reasonBtn).not.toBeNull();
-    expect(reasonBtn?.getAttribute("aria-expanded")).toBe("false");
+    const clampedReason = el.querySelector<HTMLElement>(".pl-log-reason--clamped");
+    expect(clampedReason).not.toBeNull();
+    expect(clampedReason?.dataset.expanded).toBeUndefined();
 
     act(() => {
-      reasonBtn?.click();
+      rowTrigger?.click();
     });
-    expect(reasonBtn?.getAttribute("aria-expanded")).toBe("true");
-    expect(reasonBtn?.dataset.expanded).toBe("true");
+    expect(rowTrigger?.getAttribute("aria-expanded")).toBe("true");
+    expect(clampedReason?.dataset.expanded).toBe("true");
   });
 
   it("windows long log streams above 200 rows when viewport height is available", () => {
