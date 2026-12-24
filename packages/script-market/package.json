@@ -1,6 +1,6 @@
 {
   "name": "@pilot/script-market",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -12,9 +12,9 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.15.1",
-    "@pilot/script-runner": "0.15.1",
-    "@pilot/script-sdk": "0.15.1"
+    "@pilot/contracts": "0.16.0",
+    "@pilot/script-runner": "0.16.0",
+    "@pilot/script-sdk": "0.16.0"
   },
   "files": [
     "dist",
