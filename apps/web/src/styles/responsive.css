@@ -412,14 +412,79 @@
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
   }
 
+  .pl-monitor-modal {
+    height: 94dvh;
+    max-height: 94dvh;
+    overflow: hidden;
+    padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+
   .pl-monitor-header {
-    position: sticky;
-    top: -8px;
-    z-index: 4;
-    margin-inline: -14px;
-    padding: 8px 14px 10px;
-    background: var(--bg-surface);
-    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+    gap: 8px;
+    padding: 2px 0;
+  }
+
+  .pl-btn.pl-monitor-header-mobile-action {
+    display: inline-flex;
+  }
+
+  .pl-monitor-runbar {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    padding: 5px 10px;
+    gap: 8px;
+  }
+
+  .pl-monitor-runbar-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .pl-monitor-runbar-meta {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .pl-btn.pl-monitor-runbar-action,
+  .pl-monitor-kind-badge,
+  .pl-monitor-runbar-target,
+  .pl-monitor-btn-label,
+  .pl-console-dock-dev-btn,
+  .pl-queue-drag-hint,
+  .pl-queue-row .pl-drag-handle {
+    display: none;
+  }
+
+  .pl-monitor-mobile-human {
+    flex-shrink: 0;
+    padding: 8px 10px;
+  }
+
+  .pl-monitor-left,
+  .pl-monitor-stage-card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .pl-monitor-stage-card .pl-stage-header {
+    gap: 6px;
+  }
+
+  .pl-monitor-stage-card .pl-stage-title {
+    font-size: var(--text-base);
+  }
+
+  .pl-monitor-icon-compact-btn {
+    width: 30px;
+    min-width: 30px;
+    padding: 0;
+    justify-content: center;
   }
 
   .pl-modal.pl-modal--shell {

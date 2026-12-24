@@ -833,7 +833,7 @@ export const devicesZhCN = {
   "devices.mobile.switchDeviceAria": "切换设备",
   "devices.mobile.switcherTitle": "切换设备 ({count})",
   "devices.mobile.tabAria": "设备控台功能区",
-  "devices.mobile.tabStage": "画面",
+  "devices.mobile.tabStage": "投屏",
   "devices.mobile.tabQuickRun": "快捷运行",
   "devices.mobile.tabLogs": "日志",
   "devices.wall.displayOptions": "显示",

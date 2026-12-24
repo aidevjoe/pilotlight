@@ -124,6 +124,10 @@ export interface DeviceScreenConsoleProps {
   clipboardSyncEnabled?: boolean;
   holdScrcpy?: boolean;
   hasActiveRun?: boolean;
+  /** 初始触控状态（移动端监视舱运行中可默认锁定防误触，人工接管时仍自动解锁）。 */
+  defaultInteractive?: boolean;
+  /** 由外层容器统一渲染人工接管横幅时隐藏内嵌横幅，避免移动端重复展示。 */
+  suppressInterventionBanner?: boolean;
   /** 一控多群控同步目标设备 ID 列表（不包含当前主控机）。 */
   syncTargetIds?: string[];
   stageClassName?: string;
@@ -250,6 +254,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       clipboardSyncEnabled = true,
       holdScrcpy = false,
       hasActiveRun = false,
+      defaultInteractive = true,
+      suppressInterventionBanner = false,
       syncTargetIds = [],
       stageClassName,
       maxHeight,
@@ -296,9 +302,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       moved: boolean;
     } | null>(null);
     const suppressClickRef = useRef(false);
+    const userTouchedInteractiveRef = useRef(false);
 
     const [paused, setPaused] = useState(false);
-    const [interactiveEnabled, setInteractiveEnabled] = useState(true);
+    const [interactiveEnabled, setInteractiveEnabled] = useState(defaultInteractive);
     const [fullscreen, setFullscreen] = useState(false);
     const [fsToolbarCollapsed, setFsToolbarCollapsed] = useState(true);
     const [fsToolbarPos, setFsToolbarPos] = useState<{
@@ -547,6 +554,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setXrayData(null);
     }, [deviceIntervention]);
 
+    // 未经用户手动切换且非人工接管态时，跟随宿主传入的默认触控策略
+    useEffect(() => {
+      if (deviceIntervention || userTouchedInteractiveRef.current) return;
+      setInteractiveEnabled(defaultInteractive);
+    }, [defaultInteractive, deviceIntervention]);
+
     const handleResolveIntervention = useCallback(
       async (action: "continue" | "abort") => {
         if (!deviceIntervention || interventionBusy) return;
@@ -584,6 +597,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     useEffect(() => {
       if (!deviceId) return;
+      userTouchedInteractiveRef.current = false;
       setScreenSummary(null);
       setIosPower(null);
       setFps(0);
@@ -1564,7 +1578,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         onDrop={(e) => void handleDrop(e)}
       >
         {/* 人机协作接管顶部横幅 */}
-        {deviceIntervention && (
+        {deviceIntervention && !suppressInterventionBanner && (
           <div className="pl-human-banner" role="alert" aria-live="assertive">
             <div className="pl-human-banner-head">
               <div className="pl-row pl-gap-1-5 pl-min-w-0">
@@ -1987,7 +2001,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       ? t("devices.console.fsTouchDisableAria")
                       : t("devices.console.fsTouchEnableAria")
                   }
-                  onClick={() => setInteractiveEnabled((v) => !v)}
+                  onClick={() => {
+                    userTouchedInteractiveRef.current = true;
+                    setInteractiveEnabled((v) => !v);
+                  }}
                 >
                   {interactiveEnabled ? <Hand size={15} /> : <ShieldAlert size={15} />}
                 </Button>
@@ -2314,7 +2331,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     ? t("devices.console.touchOnTitle")
                     : t("devices.console.touchOffTitle")
                 }
-                onClick={() => setInteractiveEnabled((v) => !v)}
+                onClick={() => {
+                  userTouchedInteractiveRef.current = true;
+                  setInteractiveEnabled((v) => !v);
+                }}
               >
                 <span className="pl-console-mini-dot" aria-hidden="true" />
                 <span>
@@ -2329,6 +2349,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     variant="ghost"
                     size="sm"
                     iconOnly
+                    className="pl-console-dock-dev-btn"
                     title={t("devices.console.toolsTitle")}
                     aria-label={t("devices.console.toolsAria")}
                     onClick={() => openToolsWithMode("elements")}
@@ -2340,6 +2361,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     variant="ghost"
                     size="sm"
                     iconOnly
+                    className="pl-console-dock-dev-btn"
                     title={t("devices.console.templateTitle")}
                     aria-label={t("devices.console.templateAria")}
                     onClick={() => openToolsWithMode("template")}

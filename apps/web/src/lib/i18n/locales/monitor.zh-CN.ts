@@ -236,6 +236,12 @@ export const monitorZhCN = {
   "monitor.iosManualLocked": "已手动锁屏",
   "monitor.iosLocked": "已锁屏",
   "monitor.iosUnlocked": "已解锁",
+  "monitor.mobileTabAria": "实时监视视图切换",
+  "monitor.mobileTabStage": "投屏",
+  "monitor.mobileTabLogs": "日志",
+  "monitor.switchToScreen": "查看投屏",
+  "monitor.tickerAria": "查看实时日志",
+  "monitor.toggleStepsAria": "展开或收起任务步骤",
 
   // 设备待运行队列面板 (DeviceQueuePanel)
   "queue.reorderFailed": "调整队列顺序失败",

@@ -239,6 +239,12 @@ export const monitorEnUS = {
   "monitor.iosManualLocked": "Manually Locked",
   "monitor.iosLocked": "Locked",
   "monitor.iosUnlocked": "Unlocked",
+  "monitor.mobileTabAria": "Live monitor view",
+  "monitor.mobileTabStage": "Screen",
+  "monitor.mobileTabLogs": "Logs",
+  "monitor.switchToScreen": "Open Screen",
+  "monitor.tickerAria": "Open live logs",
+  "monitor.toggleStepsAria": "Toggle task steps",
 
   // DeviceQueuePanel
   "queue.reorderFailed": "Failed to reorder queue",

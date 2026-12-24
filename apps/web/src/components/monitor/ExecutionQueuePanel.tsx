@@ -169,7 +169,9 @@ export function ExecutionQueuePanel({
         <div className="pl-row pl-gap-1-5">
           <ListOrdered size={14} className="text-amber" />
           <strong className="pl-text-sm">{t("queue.title", { count: items.length })}</strong>
-          {items.length > 1 && <span className="muted pl-text-2xs">{t("queue.dragHint")}</span>}
+          {items.length > 1 && (
+            <span className="muted pl-text-2xs pl-queue-drag-hint">{t("queue.dragHint")}</span>
+          )}
         </div>
         <div className="pl-row pl-gap-1">
           <Button
@@ -268,6 +270,7 @@ export function ExecutionQueuePanel({
                   <Button
                     size="sm"
                     variant="ghost"
+                    iconOnly
                     disabled={isBusy}
                     title={t("queue.pinTopTitle")}
                     aria-label={t("queue.pinTopAria", { label: item.label })}
@@ -279,6 +282,7 @@ export function ExecutionQueuePanel({
                 <Button
                   size="sm"
                   variant="ghost"
+                  iconOnly
                   disabled={isBusy}
                   title={t("queue.removeTitle")}
                   aria-label={t("queue.removeAria", { label: item.label })}

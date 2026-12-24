@@ -1,16 +1,22 @@
 import { type AppConfig, DEFAULT_HEADLESS_POOL_ID, type LogEvent } from "@pilot/contracts";
 import {
   Activity,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   ClipboardCopy,
+  ExternalLink,
   Hand,
   History,
+  ScrollText,
   Smartphone,
   Square,
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import type {
   ActiveRunItem,
@@ -36,9 +42,10 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
-  FilterChip,
   Modal,
-  SegmentedControl,
+  Popover,
+  PopoverMenuDivider,
+  PopoverMenuItem,
   Tabs,
 } from "../ui/index.js";
 import { ExecutionQueuePanel } from "./ExecutionQueuePanel.js";
@@ -107,6 +114,30 @@ function formatRunKind(kind: RunSummaryItem["runKind"], t: TranslateFn): string 
   }
 }
 
+type MobileMonitorTab = "stage" | "logs";
+
+function getStepProgressInfo(run: {
+  label: string;
+  currentStepIndex?: number;
+  steps?: Array<Pick<ActiveRunStepItem, "status" | "label">>;
+}): {
+  pos: number;
+  total: number;
+  activeStep?: Pick<ActiveRunStepItem, "status" | "label">;
+} | null {
+  if (!run.steps || run.steps.length === 0) return null;
+  const idx =
+    run.currentStepIndex !== undefined && run.currentStepIndex >= 0
+      ? run.currentStepIndex
+      : run.steps.findIndex((s) => s.status === "running");
+  const activeStep = idx >= 0 ? run.steps[idx] : run.steps[run.steps.length - 1];
+  const doneCount = run.steps.filter(
+    (s) => s.status === "success" || s.status === "failed" || s.status === "skipped",
+  ).length;
+  const pos = idx >= 0 ? idx + 1 : Math.min(run.steps.length, doneCount || run.steps.length);
+  return { pos, total: run.steps.length, activeStep };
+}
+
 function summarizeRunStep(
   run: {
     label: string;
@@ -115,20 +146,12 @@ function summarizeRunStep(
   },
   t: TranslateFn,
 ): string {
-  if (run.steps && run.steps.length > 0) {
-    const idx =
-      run.currentStepIndex !== undefined && run.currentStepIndex >= 0
-        ? run.currentStepIndex
-        : run.steps.findIndex((s) => s.status === "running");
-    const activeStep = idx >= 0 ? run.steps[idx] : run.steps[run.steps.length - 1];
-    const doneCount = run.steps.filter(
-      (s) => s.status === "success" || s.status === "failed" || s.status === "skipped",
-    ).length;
-    const stepPos = idx >= 0 ? idx + 1 : Math.min(run.steps.length, doneCount || run.steps.length);
+  const info = getStepProgressInfo(run);
+  if (info) {
     return t("monitor.stepProgress", {
-      pos: stepPos,
-      total: run.steps.length,
-      label: activeStep?.label ?? run.label,
+      pos: info.pos,
+      total: info.total,
+      label: info.activeStep?.label ?? run.label,
     });
   }
   return run.label;
@@ -164,6 +187,10 @@ export function RunMonitorDock() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [onlyCurrentRunLogs, setOnlyCurrentRunLogs] = useState(true);
   const [logLevelFilter, setLogLevelFilter] = useLogLevelFilter();
+  const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
+  const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
+  const [logsCopied, setLogsCopied] = useState(false);
+  const logsCopiedTimerRef = useRef<number | null>(null);
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
@@ -172,10 +199,30 @@ export function RunMonitorDock() {
   );
   const [interventionBusy, setInterventionBusy] = useState(false);
   const [wasMonitorOpen, setWasMonitorOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileMonitorTab>("stage");
+  const [stepsExpandedMobile, setStepsExpandedMobile] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 1023px)").matches
+      : false,
+  );
 
-  // 关闭实时监视舱时清空固定目标；无运行中任务时同步清空日志与现场状态，避免下次运行其他脚本时闪现上次日志
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(max-width: 1023px)");
+    const onChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  // 关闭实时监视舱时清空固定目标；每次重新打开默认回到「实时画面」Tab；无运行中任务时同步清空日志与现场状态
   useEffect(() => {
     if (monitorOpen) {
+      if (!wasMonitorOpen) {
+        setMobileTab("stage");
+        setStepsExpandedMobile(false);
+      }
       setWasMonitorOpen(true);
       return;
     }
@@ -185,6 +232,9 @@ export function RunMonitorDock() {
       setLastActiveRun(null);
       setMissingRunId(null);
       setHistoryResolved(false);
+      setStepsExpandedMobile(false);
+      setLogLevelMenuOpen(false);
+      setLogsCopied(false);
       if (activeRuns.length === 0) {
         setFinishedRun(null);
         setPersistedLogs([]);
@@ -461,42 +511,127 @@ export function RunMonitorDock() {
       });
   }, [monitorOpen]);
 
-  const filteredLogs = useMemo(() => {
+  const baseLogPool = useMemo(() => {
     const scopedLiveLogs =
       onlyCurrentRunLogs && displayRun ? getLogsForRun(displayRun.runId) : liveLogs;
-    const basePool: LogEvent[] =
-      !selectedActiveRun && persistedLogs.length > 0
-        ? persistedLogs
-        : (() => {
-            if (persistedLogs.length === 0) return scopedLiveLogs;
-            const seen = new Set<string>();
-            const merged: LogEvent[] = [];
-            for (const item of [...persistedLogs, ...scopedLiveLogs]) {
-              const key =
-                item.seq !== undefined
-                  ? `seq:${item.seq}`
-                  : `${item.ts}:${item.kind}:${item.message}`;
-              if (!seen.has(key)) {
-                seen.add(key);
-                merged.push(item);
-              }
-            }
-            return merged;
-          })();
-    let rows: LogEvent[] = basePool.filter((evt) => matchesLogLevelFilter(evt, logLevelFilter));
+    if (!selectedActiveRun && persistedLogs.length > 0) {
+      return persistedLogs;
+    }
+    if (persistedLogs.length === 0) return scopedLiveLogs;
+    const seen = new Set<string>();
+    const merged: LogEvent[] = [];
+    for (const item of [...persistedLogs, ...scopedLiveLogs]) {
+      const key =
+        item.seq !== undefined ? `seq:${item.seq}` : `${item.ts}:${item.kind}:${item.message}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [liveLogs, getLogsForRun, persistedLogs, selectedActiveRun, onlyCurrentRunLogs, displayRun]);
+
+  const filteredLogs = useMemo(() => {
+    let rows: LogEvent[] = baseLogPool.filter((evt) => matchesLogLevelFilter(evt, logLevelFilter));
     if (onlyCurrentRunLogs && displayRun) {
       rows = rows.filter((evt) => evt.runId === displayRun.runId);
     }
     return rows.slice(-200);
-  }, [
-    liveLogs,
-    getLogsForRun,
-    persistedLogs,
-    selectedActiveRun,
-    onlyCurrentRunLogs,
-    logLevelFilter,
-    displayRun,
-  ]);
+  }, [baseLogPool, onlyCurrentRunLogs, logLevelFilter, displayRun]);
+
+  const currentRunLogs = useMemo(() => {
+    if (!displayRun) return [];
+    const scoped = getLogsForRun(displayRun.runId);
+    if (!selectedActiveRun && persistedLogs.length > 0) return persistedLogs;
+    if (persistedLogs.length === 0) return scoped;
+    const seen = new Set<string>();
+    const merged: LogEvent[] = [];
+    for (const item of [...persistedLogs, ...scoped]) {
+      if (item.runId && item.runId !== displayRun.runId) continue;
+      const key =
+        item.seq !== undefined ? `seq:${item.seq}` : `${item.ts}:${item.kind}:${item.message}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [displayRun, getLogsForRun, persistedLogs, selectedActiveRun]);
+
+  const hasIssueLog = useMemo(
+    () => currentRunLogs.some((evt) => evt.level === "error" || evt.level === "warn"),
+    [currentRunLogs],
+  );
+
+  const stepProgressInfo = useMemo(
+    () => (displayRun ? getStepProgressInfo(displayRun) : null),
+    [displayRun],
+  );
+
+  // 移动端「投屏」Tab 底部 1 行实时日志/步骤字幕条数据（优先展示业务/动作/异常日志，跳过非异常 lifecycle 噪音）
+  const latestLogTicker = useMemo(() => {
+    if (!displayRun) return null;
+    let latestEvt: LogEvent | null = null;
+    let fallbackNonDebug: LogEvent | null = null;
+    for (let i = currentRunLogs.length - 1; i >= 0; i -= 1) {
+      const evt = currentRunLogs[i];
+      if (!evt || evt.level === "debug") continue;
+      if (!fallbackNonDebug) {
+        fallbackNonDebug = evt;
+      }
+      const isAlert = evt.level === "error" || evt.level === "warn";
+      if (isAlert || evt.kind !== "lifecycle") {
+        latestEvt = evt;
+        break;
+      }
+    }
+    if (!latestEvt) {
+      latestEvt = fallbackNonDebug ?? currentRunLogs[currentRunLogs.length - 1] ?? null;
+    }
+
+    const stepBadge =
+      stepProgressInfo && stepProgressInfo.total > 1
+        ? `${stepProgressInfo.pos}/${stepProgressInfo.total}`
+        : null;
+
+    if (latestEvt) {
+      const tone: "danger" | "warn" | "info" | "neutral" =
+        latestEvt.level === "error"
+          ? "danger"
+          : latestEvt.level === "warn"
+            ? "warn"
+            : displayRun.kind === "active"
+              ? "info"
+              : "neutral";
+      return {
+        tone,
+        stepBadge,
+        text: latestEvt.message || summarizeRunStep(displayRun, t),
+      };
+    }
+
+    return {
+      tone: (displayRun.kind === "active" ? "info" : "neutral") as
+        | "danger"
+        | "warn"
+        | "info"
+        | "neutral",
+      stepBadge,
+      text:
+        stepProgressInfo?.activeStep?.label ??
+        (displayRun.kind === "active" ? t("monitor.waitingLogs") : t("monitor.noRunLogs")),
+    };
+  }, [displayRun, currentRunLogs, stepProgressInfo, t]);
+
+  // 切换查看任务时在移动端默认收起多步骤列表，避免挤压日志可视区
+  const displayRunId = displayRun?.runId ?? null;
+  useEffect(() => {
+    if (displayRunId) {
+      setStepsExpandedMobile(false);
+    }
+  }, [displayRunId]);
+
+  const effectiveMobileTab: MobileMonitorTab = hideDeviceStage ? "logs" : mobileTab;
 
   const handleStopRun = useCallback(
     async (runId: string) => {
@@ -517,6 +652,14 @@ export function RunMonitorDock() {
     [pushToast, refreshStatus, t],
   );
 
+  useEffect(() => {
+    return () => {
+      if (logsCopiedTimerRef.current !== null) {
+        window.clearTimeout(logsCopiedTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleCopyDiagnosticLogs = useCallback(async () => {
     if (!displayRun) return;
     try {
@@ -532,6 +675,14 @@ export function RunMonitorDock() {
         : displayRun.targetId;
       const header = `# Pilotlight Run Diagnostic\nrunId: ${displayRun.runId}\ntarget: ${targetLabel}\nlabel: ${displayRun.label}\nstatus: ${displayRun.status}\nstep: ${stepSummary}\n\n`;
       await navigator.clipboard.writeText(header + text);
+      setLogsCopied(true);
+      if (logsCopiedTimerRef.current !== null) {
+        window.clearTimeout(logsCopiedTimerRef.current);
+      }
+      logsCopiedTimerRef.current = window.setTimeout(() => {
+        setLogsCopied(false);
+        logsCopiedTimerRef.current = null;
+      }, 1400);
       pushToast(t("monitor.diagCopied"), { tone: "success" });
     } catch (err) {
       pushToast(t("monitor.copyFailed"), {
@@ -577,10 +728,41 @@ export function RunMonitorDock() {
             )}
           </div>
           <div className="pl-row pl-gap-1-5">
+            {displayRun &&
+              (displayRun.kind === "active" ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  className="pl-monitor-header-mobile-action"
+                  disabled={stoppingRunId === displayRun.runId}
+                  onClick={() =>
+                    setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
+                  }
+                >
+                  <Square size={11} /> {t("monitor.stopRunBtn")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  className="pl-monitor-header-mobile-action"
+                  title={t("monitor.viewFullHistory")}
+                  aria-label={t("monitor.viewFullHistory")}
+                  onClick={() => {
+                    closeMonitor();
+                    navigate("history");
+                  }}
+                >
+                  <History size={15} />
+                </Button>
+              ))}
             <Button
               variant="ghost"
               size="sm"
+              iconOnly
               onClick={closeMonitor}
+              title={t("monitor.closeAria")}
               aria-label={t("monitor.closeAria")}
             >
               <X size={16} />
@@ -610,7 +792,7 @@ export function RunMonitorDock() {
               }
             />
           ) : idleSelectedDevice ? (
-            <div className="pl-monitor-grid">
+            <div className="pl-monitor-grid" data-mobile-tab="stage">
               <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
                 <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
               </section>
@@ -630,12 +812,16 @@ export function RunMonitorDock() {
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="pl-monitor-icon-compact-btn"
+                    title={t("monitor.openWorkbench")}
+                    aria-label={t("monitor.openWorkbench")}
                     onClick={() => {
                       closeMonitor();
                       navigate("devices", idleSelectedDevice.deviceId);
                     }}
                   >
-                    <Smartphone size={12} /> {t("monitor.openWorkbench")}
+                    <ExternalLink size={13} />{" "}
+                    <span className="pl-monitor-btn-label">{t("monitor.openWorkbench")}</span>
                   </Button>
                 </header>
                 <DeviceScreenConsole
@@ -704,7 +890,9 @@ export function RunMonitorDock() {
                 <Badge tone={runOutcomeMeta(displayRun.status, t).tone}>
                   {runOutcomeMeta(displayRun.status, t).label}
                 </Badge>
-                <Badge tone="info">{formatRunKind(displayRun.runKind, t)}</Badge>
+                <Badge tone="info" className="pl-monitor-kind-badge">
+                  {formatRunKind(displayRun.runKind, t)}
+                </Badge>
                 {isHeadlessDisplay && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
                 {displayRun.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
                 <strong className="pl-monitor-runbar-label" title={displayRun.label}>
@@ -714,12 +902,12 @@ export function RunMonitorDock() {
               <div className="pl-monitor-runbar-meta">
                 {hideDeviceStage && (
                   <>
-                    <span className="mono">
+                    <span className="mono pl-monitor-runbar-target">
                       {isHeadlessDisplay
                         ? t("schedules.headlessBadge")
                         : (selectedDevice?.name ?? displayRun.targetId)}
                     </span>
-                    <span>·</span>
+                    <span className="pl-monitor-runbar-target">·</span>
                   </>
                 )}
                 <span className="tabular">
@@ -744,6 +932,7 @@ export function RunMonitorDock() {
                   <Button
                     size="sm"
                     variant="danger"
+                    className="pl-monitor-runbar-action"
                     disabled={stoppingRunId === displayRun.runId}
                     onClick={() =>
                       setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
@@ -754,6 +943,7 @@ export function RunMonitorDock() {
                 ) : (
                   <Button
                     size="sm"
+                    className="pl-monitor-runbar-action"
                     onClick={() => {
                       closeMonitor();
                       navigate("history");
@@ -765,13 +955,106 @@ export function RunMonitorDock() {
               </div>
             </div>
 
+            {/* 移动端人工接管置顶横幅：无论停留在画面还是日志 Tab 均可见 */}
+            {isMobileViewport && displayIntervention && (
+              <div className="pl-human-banner pl-monitor-mobile-human" role="alert">
+                <div className="pl-between pl-gap-2 pl-flex-wrap">
+                  <div className="pl-row pl-gap-1-5 pl-min-w-0">
+                    <Hand size={14} style={{ color: "var(--status-warn)", flexShrink: 0 }} />
+                    <strong className="truncate">
+                      {displayIntervention.title || t("devices.console.humanTitleFallback")}
+                    </strong>
+                    <Badge tone="warn" dot pulse>
+                      <LiveText
+                        render={(now) =>
+                          t("devices.console.humanRemaining", {
+                            time: formatElapsed(now, displayIntervention.expiresAt),
+                          })
+                        }
+                      />
+                    </Badge>
+                  </div>
+                </div>
+                <div className="pl-human-banner-msg">{displayIntervention.message}</div>
+                <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                  {!hideDeviceStage && effectiveMobileTab !== "stage" && (
+                    <Button size="sm" onClick={() => setMobileTab("stage")}>
+                      <Smartphone size={12} /> {t("monitor.switchToScreen")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={interventionBusy}
+                    onClick={() => void handleResolveIntervention("continue")}
+                  >
+                    <CheckCircle2 size={13} /> {t("devices.console.humanContinue")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={interventionBusy}
+                    onClick={() => void handleResolveIntervention("abort")}
+                  >
+                    <XCircle size={13} /> {t("devices.console.humanAbort")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* 移动端「实时画面 / 日志与步骤」单屏切换栏 */}
+            {!hideDeviceStage && (
+              <Tabs<MobileMonitorTab>
+                variant="underline"
+                className="pl-monitor-mobile-tabs"
+                ariaLabel={t("monitor.mobileTabAria")}
+                value={effectiveMobileTab}
+                onChange={setMobileTab}
+                items={[
+                  {
+                    id: "stage",
+                    label: (
+                      <>
+                        <Smartphone size={13} style={{ flexShrink: 0 }} />
+                        <span>{t("monitor.mobileTabStage")}</span>
+                        {displayRun.kind === "active" && (
+                          <span
+                            className="pl-monitor-tab-dot"
+                            data-tone={isStreamConnected ? "success" : "amber"}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </>
+                    ),
+                  },
+                  {
+                    id: "logs",
+                    label: (
+                      <>
+                        <ScrollText size={13} style={{ flexShrink: 0 }} />
+                        <span>{t("monitor.mobileTabLogs")}</span>
+                        {hasIssueLog && (
+                          <span
+                            className="pl-monitor-tab-dot"
+                            data-tone="danger"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </>
+                    ),
+                  },
+                ]}
+              />
+            )}
+
             <div
               className="pl-monitor-grid"
+              data-mobile-tab={effectiveMobileTab}
               style={hideDeviceStage ? { gridTemplateColumns: "1fr" } : undefined}
             >
-              {/* 左栏：人工接管（无设备或当前任务等待干预）+ 步骤进度 + 等高自适应决策日志 */}
+              {/* 左栏：人工接管（桌面 headless 态）+ 步骤进度 + 等高自适应决策日志 */}
               <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
-                {displayIntervention && hideDeviceStage && (
+                {!isMobileViewport && displayIntervention && hideDeviceStage && (
                   <div className="pl-human-banner" role="alert">
                     <div className="pl-between pl-gap-2 pl-flex-wrap">
                       <div className="pl-row pl-gap-1-5">
@@ -812,8 +1095,11 @@ export function RunMonitorDock() {
                   </div>
                 )}
                 {displayRun.steps && displayRun.steps.length > 1 ? (
-                  <div>
-                    <div className="pl-between pl-mb-1-5">
+                  <div
+                    className="pl-monitor-steps"
+                    data-expanded-mobile={stepsExpandedMobile ? "true" : undefined}
+                  >
+                    <div className="pl-between pl-mb-1-5 pl-monitor-steps-head">
                       <strong className="pl-text-sm">
                         {displayRun.kind === "active"
                           ? t("monitor.liveStepsTitle")
@@ -823,6 +1109,25 @@ export function RunMonitorDock() {
                         {summarizeRunStep(displayRun, t)}
                       </span>
                     </div>
+                    <Button
+                      variant="ghost"
+                      className="pl-monitor-steps-toggle"
+                      aria-expanded={stepsExpandedMobile}
+                      aria-label={t("monitor.toggleStepsAria")}
+                      onClick={() => setStepsExpandedMobile((v) => !v)}
+                    >
+                      <span className="pl-monitor-steps-toggle-text truncate">
+                        {summarizeRunStep(displayRun, t)}
+                      </span>
+                      <span className="pl-row pl-gap-1 pl-shrink-0">
+                        {stepProgressInfo?.activeStep && (
+                          <Badge tone={stepStatusMeta(stepProgressInfo.activeStep.status, t).tone}>
+                            {stepStatusMeta(stepProgressInfo.activeStep.status, t).label}
+                          </Badge>
+                        )}
+                        {stepsExpandedMobile ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </span>
+                    </Button>
                     <div className="pl-step-timeline">
                       {displayRun.steps.map((step) => {
                         const meta = stepStatusMeta(step.status, t);
@@ -896,41 +1201,91 @@ export function RunMonitorDock() {
 
                 <div className="pl-monitor-logs-wrap">
                   <div className="pl-monitor-log-bar">
-                    <div className="pl-row pl-flex-wrap pl-gap-1-5">
-                      <strong className="pl-text-sm">
-                        {displayRun.kind === "active"
-                          ? t("monitor.liveLogsTitle")
-                          : t("monitor.runLogsTitle")}
-                      </strong>
-                      <FilterChip
-                        active={onlyCurrentRunLogs}
-                        onClick={() => setOnlyCurrentRunLogs((v) => !v)}
+                    <strong className="pl-text-sm">
+                      {displayRun.kind === "active"
+                        ? t("monitor.liveLogsTitle")
+                        : t("monitor.runLogsTitle")}
+                    </strong>
+                    <div className="pl-stage-icon-group">
+                      <div className="pl-toolbox-wrap" ref={logLevelMenuRef}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="pl-stage-pill-select-btn"
+                          data-active={logLevelMenuOpen ? "true" : undefined}
+                          aria-haspopup="menu"
+                          aria-expanded={logLevelMenuOpen}
+                          aria-label={t("monitor.logFilterAria")}
+                          title={t("monitor.logFilterAria")}
+                          onClick={() => setLogLevelMenuOpen((v) => !v)}
+                        >
+                          <span>
+                            {t(
+                              hideDeviceStage && logLevelFilter === "debug"
+                                ? "logs.filter.debugHeadless"
+                                : (LOG_LEVEL_FILTER_OPTIONS.find((o) => o.value === logLevelFilter)
+                                    ?.labelKey ?? "logs.filter.standard"),
+                            )}
+                          </span>
+                          <ChevronDown size={12} />
+                        </Button>
+                        <Popover
+                          open={logLevelMenuOpen}
+                          onClose={() => setLogLevelMenuOpen(false)}
+                          containerRef={logLevelMenuRef}
+                          mobileSheetTitle={t("monitor.logFilterAria")}
+                          style={{ minWidth: 152 }}
+                        >
+                          {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
+                            const active = opt.value === logLevelFilter;
+                            return (
+                              <PopoverMenuItem
+                                key={opt.value}
+                                role="menuitemradio"
+                                active={active}
+                                onClick={() => {
+                                  setLogLevelFilter(opt.value);
+                                  setLogLevelMenuOpen(false);
+                                }}
+                              >
+                                <span className="pl-flex-1">
+                                  {hideDeviceStage && opt.value === "debug"
+                                    ? t("logs.filter.debugHeadless")
+                                    : t(opt.labelKey)}
+                                </span>
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </PopoverMenuItem>
+                            );
+                          })}
+                          <PopoverMenuDivider />
+                          <PopoverMenuItem
+                            role="menuitemcheckbox"
+                            aria-checked={onlyCurrentRunLogs}
+                            active={onlyCurrentRunLogs}
+                            onClick={() => setOnlyCurrentRunLogs((v) => !v)}
+                          >
+                            <span className="pl-flex-1">{t("monitor.onlyCurrentRun")}</span>
+                            {onlyCurrentRunLogs && <Check size={13} aria-hidden="true" />}
+                          </PopoverMenuItem>
+                        </Popover>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        data-active={logsCopied ? "true" : undefined}
+                        title={t("history.copyDiagLogs")}
+                        aria-label={t("history.copyDiagLogs")}
+                        onClick={() => void handleCopyDiagnosticLogs()}
                       >
-                        {t("monitor.onlyCurrentRun")}
-                      </FilterChip>
-                      <SegmentedControl
-                        compact
-                        value={logLevelFilter}
-                        onChange={setLogLevelFilter}
-                        ariaLabel={t("monitor.logFilterAria")}
-                        options={LOG_LEVEL_FILTER_OPTIONS.map((opt) => ({
-                          value: opt.value,
-                          label:
-                            hideDeviceStage && opt.value === "debug"
-                              ? t("logs.filter.debugHeadless")
-                              : t(opt.labelKey),
-                        }))}
-                      />
+                        {logsCopied ? <Check size={14} /> : <ClipboardCopy size={14} />}
+                      </Button>
                     </div>
-                    <Button size="sm" onClick={() => void handleCopyDiagnosticLogs()}>
-                      <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
-                    </Button>
                   </div>
                   <LiveLogViewer
                     logs={filteredLogs}
                     steps={displayRun?.steps}
                     fillHeight
-                    minHeight={280}
                     maxHeight="none"
                     ariaLabel={t("monitor.dockLogsAria")}
                     emptyText={
@@ -982,24 +1337,34 @@ export function RunMonitorDock() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        className="pl-monitor-icon-compact-btn"
+                        title={t("monitor.openWorkbench")}
+                        aria-label={t("monitor.openWorkbench")}
                         onClick={() => {
                           closeMonitor();
                           navigate("devices", activeDeviceId);
                         }}
                       >
-                        <Smartphone size={12} /> {t("monitor.openWorkbench")}
+                        <ExternalLink size={13} />{" "}
+                        <span className="pl-monitor-btn-label">{t("monitor.openWorkbench")}</span>
                       </Button>
                     )}
                   </header>
                   <DeviceScreenConsole
                     deviceId={activeDeviceId ?? ""}
                     platform={activePlatform}
-                    active={monitorOpen && Boolean(activeDeviceId)}
+                    active={
+                      monitorOpen &&
+                      Boolean(activeDeviceId) &&
+                      (!isMobileViewport || effectiveMobileTab === "stage")
+                    }
                     variant="dock"
                     scrcpyMode={appConfig?.scrcpy?.mode}
                     iosCastMode={iosCastMode}
                     iosAutoUnlock={iosAutoUnlock}
                     hasActiveRun={displayRun.kind === "active"}
+                    defaultInteractive={!(isMobileViewport && displayRun.kind === "active")}
+                    suppressInterventionBanner={isMobileViewport}
                     stageClassName="pl-screen-stage pl-monitor-screen-stage"
                     onStatusChange={setStreamStatus}
                     onIosPowerChange={setIosPowerState}
@@ -1009,6 +1374,29 @@ export function RunMonitorDock() {
                     }}
                     onNotify={pushToast}
                   />
+                  {/* 移动端画面底部 1 行实时日志/步骤字幕条，点击直达日志与步骤 */}
+                  {latestLogTicker && (
+                    <Button
+                      variant="ghost"
+                      className="pl-monitor-live-ticker"
+                      data-tone={latestLogTicker.tone}
+                      aria-label={t("monitor.tickerAria")}
+                      onClick={() => setMobileTab("logs")}
+                    >
+                      <span className="pl-monitor-live-ticker-dot" aria-hidden="true" />
+                      {latestLogTicker.stepBadge && (
+                        <span className="pl-monitor-live-ticker-step mono tabular">
+                          {latestLogTicker.stepBadge}
+                        </span>
+                      )}
+                      <span className="pl-monitor-live-ticker-msg">{latestLogTicker.text}</span>
+                      <ChevronRight
+                        size={13}
+                        className="pl-monitor-live-ticker-arrow"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  )}
                 </section>
               )}
             </div>
