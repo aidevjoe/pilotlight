@@ -573,39 +573,18 @@
 
   .pl-log-row-trigger,
   .pl-log-row-static {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "ts tags trailing"
-      "body body body";
-    align-items: center;
-    column-gap: 6px;
-    row-gap: 4px;
-    padding: 8px 6px;
+    gap: 6px;
+    padding: 7px 4px;
   }
 
   .pl-log-ts {
-    grid-area: ts;
-    min-width: 0;
+    min-width: 52px;
     font-size: 10.5px;
   }
 
-  .pl-log-tags {
-    grid-area: tags;
-    justify-self: start;
-    min-width: 0;
-  }
-
-  .pl-log-trailing,
-  .pl-log-row-static > .pl-log-collapse-pill {
-    grid-area: trailing;
-    justify-self: end;
-    margin-left: 0;
-  }
-
-  .pl-log-body {
-    grid-area: body;
-    width: 100%;
+  .pl-log-tags > .pl-badge {
+    padding: 0 5px;
+    font-size: 10.5px;
   }
 
   .pl-log-detail-pane {

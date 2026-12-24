@@ -119,16 +119,17 @@ describe("RunDetailDrawer unified logs panel UX", () => {
 
     await act(async () => {
       warnItem?.click();
-      await new Promise((r) => setTimeout(r, 20));
     });
 
-    expect(queryLogsSpy).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        runId: "run-log-ux-1",
-        levels: "warn,error",
-        includeDebug: false,
-      }),
-    );
+    await vi.waitFor(() => {
+      expect(queryLogsSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          runId: "run-log-ux-1",
+          levels: "warn,error",
+          includeDebug: false,
+        }),
+      );
+    });
     expect(panel?.querySelector(".pl-history-log-filter-count")?.textContent).toBe("1");
     expect(panel?.querySelector(".pl-history-log-tag")?.textContent).toContain("Warnings & errors");
 
