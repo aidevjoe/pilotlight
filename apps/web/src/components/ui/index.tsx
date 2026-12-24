@@ -879,10 +879,9 @@ export function Popover({
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      const boundary = containerRef?.current ?? popoverRef.current;
-      if (boundary && !boundary.contains(target)) {
-        onCloseRef.current();
-      }
+      if (popoverRef.current?.contains(target)) return;
+      if (containerRef?.current?.contains(target)) return;
+      onCloseRef.current();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !sheetLayerActive) {
@@ -968,7 +967,7 @@ type PopoverMenuItemBaseProps = {
   active?: boolean;
   tone?: "default" | "danger";
   badge?: ReactNode;
-  role?: "menuitem" | "menuitemradio";
+  role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
   className?: string;
   children: ReactNode;
 };
@@ -1017,6 +1016,22 @@ export function PopoverMenuItem({
       <button
         type="button"
         role="menuitemradio"
+        aria-checked={active}
+        className={cls}
+        data-active={dataActive}
+        data-tone={dataTone}
+        {...buttonProps}
+      >
+        {children}
+        {badge && <span className="pl-popover-item-badge">{badge}</span>}
+      </button>
+    );
+  }
+  if (role === "menuitemcheckbox") {
+    return (
+      <button
+        type="button"
+        role="menuitemcheckbox"
         aria-checked={active}
         className={cls}
         data-active={dataActive}
