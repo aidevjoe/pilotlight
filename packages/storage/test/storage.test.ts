@@ -1054,4 +1054,19 @@ describe("@pilot/storage runs script attribution", () => {
 
     db.close();
   });
+
+  it("applies WAL performance pragmas on file-backed SQLite databases", () => {
+    const db = new SqliteDatabase(createTempDbPath());
+    const journalMode = db.queryGet<{ journal_mode: string }>("PRAGMA journal_mode;");
+    const synchronous = db.queryGet<{ synchronous: number }>("PRAGMA synchronous;");
+    const tempStore = db.queryGet<{ temp_store: number }>("PRAGMA temp_store;");
+    const cacheSize = db.queryGet<{ cache_size: number }>("PRAGMA cache_size;");
+
+    expect(journalMode?.journal_mode.toLowerCase()).toBe("wal");
+    expect(synchronous?.synchronous).toBe(1);
+    expect(tempStore?.temp_store).toBe(2);
+    expect(cacheSize?.cache_size).toBe(-16000);
+
+    db.close();
+  });
 });

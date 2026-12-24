@@ -50,9 +50,14 @@ export class SqliteDatabase {
 
     this.raw.exec("PRAGMA foreign_keys = ON;");
     this.raw.exec("PRAGMA busy_timeout = 5000;");
+    this.raw.exec("PRAGMA temp_store = MEMORY;");
     if (resolvedPath) {
       this.raw.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       this.raw.exec("PRAGMA journal_mode = WAL;");
+      // WAL 模式下使用 NORMAL 同步级别，显著减少高频日志写入的 fsync 开销
+      this.raw.exec("PRAGMA synchronous = NORMAL;");
+      // 16 MiB 页缓存，改善历史记录查询与日志检索性能
+      this.raw.exec("PRAGMA cache_size = -16000;");
     }
 
     initSchema(this.raw);
