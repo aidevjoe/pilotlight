@@ -864,40 +864,37 @@ export function LiveLogViewer({
                               <span className="pl-log-ts mono tabular">
                                 {formatTimeShort(evt.ts)}
                               </span>
-                              <div className="pl-log-main">
-                                <span className="pl-log-tags">
-                                  <Badge tone="neutral">{t("logs.level.debug")}</Badge>
-                                  {evt.step && !matchesActiveStep && (
-                                    <span className="pl-log-step-tag text-muted mono">
+                              <span className="pl-log-tags">
+                                <Badge tone="neutral">{t("logs.level.debug")}</Badge>
+                              </span>
+                              <div className="pl-log-body">
+                                {evt.step && !matchesActiveStep && (
+                                  <div className="pl-log-context-meta">
+                                    <span className="pl-log-step-tag mono" title={evt.step}>
                                       {evt.step}
                                     </span>
-                                  )}
+                                  </div>
+                                )}
+                                <span className="pl-log-msg" style={{ color: "var(--text-muted)" }}>
+                                  {formatLogMessage(evt.message)}
                                 </span>
-                                <div className="pl-log-body">
-                                  <span
-                                    className="pl-log-msg"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    {formatLogMessage(evt.message)}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="pl-log-collapse-pill"
-                                  aria-label={t("logs.collapsedRepeatAria", {
-                                    count: entry.items.length,
-                                  })}
-                                  onClick={() =>
-                                    setExpandedGroupKeys((prev) => ({
-                                      ...prev,
-                                      [key]: true,
-                                    }))
-                                  }
-                                >
-                                  <ChevronRight size={10} />×{entry.items.length}
-                                  {rangeLabel ? ` · ${rangeLabel}` : ""}
-                                </button>
                               </div>
+                              <button
+                                type="button"
+                                className="pl-log-collapse-pill"
+                                aria-label={t("logs.collapsedRepeatAria", {
+                                  count: entry.items.length,
+                                })}
+                                onClick={() =>
+                                  setExpandedGroupKeys((prev) => ({
+                                    ...prev,
+                                    [key]: true,
+                                  }))
+                                }
+                              >
+                                <ChevronRight size={10} />×{entry.items.length}
+                                {rangeLabel ? ` · ${rangeLabel}` : ""}
+                              </button>
                             </div>
                           </div>
                         </Fragment>
@@ -961,68 +958,74 @@ export function LiveLogViewer({
                         ? t("logs.viewSnapshot", { seq: evt.frameSeq })
                         : t("logs.decisionContext");
 
+                    const hasContextMeta = Boolean(
+                      (evt.step && !isStepBanner && !matchesActiveStep) ||
+                        (scriptSource && !hideRedundantScriptTag),
+                    );
+
                     const rowInner = (
                       <>
                         <span className="pl-log-ts mono tabular">{formatTimeShort(evt.ts)}</span>
-                        <div className="pl-log-main">
-                          {(kindBadge ||
-                            showSeparateLevel ||
-                            (evt.step && !isStepBanner && !matchesActiveStep) ||
-                            (scriptSource && !hideRedundantScriptTag)) && (
-                            <span className="pl-log-tags">
-                              {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
-                              {showSeparateLevel && (
-                                <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
-                              )}
+                        {(kindBadge || showSeparateLevel) && (
+                          <span className="pl-log-tags">
+                            {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
+                            {showSeparateLevel && (
+                              <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
+                            )}
+                          </span>
+                        )}
+                        <div className="pl-log-body">
+                          {hasContextMeta && (
+                            <div className="pl-log-context-meta">
                               {evt.step && !isStepBanner && !matchesActiveStep && (
-                                <span className="pl-log-step-tag text-muted mono">{evt.step}</span>
+                                <span className="pl-log-step-tag mono" title={evt.step}>
+                                  {evt.step}
+                                </span>
                               )}
                               {scriptSource && !hideRedundantScriptTag && (
                                 <Badge tone="info">{scriptSource.fullTag}</Badge>
                               )}
-                            </span>
+                            </div>
                           )}
-                          <div className="pl-log-body">
-                            <span
-                              className="pl-log-msg"
-                              style={{
-                                fontWeight: evt.kind === "step" ? 600 : undefined,
-                                color:
-                                  evt.level === "error"
-                                    ? "var(--status-danger)"
-                                    : evt.level === "warn"
-                                      ? "var(--status-warn)"
-                                      : evt.level === "debug"
-                                        ? "var(--text-muted)"
-                                        : "inherit",
-                              }}
+                          <span
+                            className="pl-log-msg"
+                            style={{
+                              fontWeight: evt.kind === "step" ? 600 : undefined,
+                              color:
+                                evt.level === "error"
+                                  ? "var(--status-danger)"
+                                  : evt.level === "warn"
+                                    ? "var(--status-warn)"
+                                    : evt.level === "debug"
+                                      ? "var(--text-muted)"
+                                      : "inherit",
+                            }}
+                          >
+                            {formatLogMessage(evt.message)}
+                          </span>
+                          {evt.reason && (
+                            <div
+                              className={
+                                isLongReason
+                                  ? "pl-log-reason pl-log-reason--clamped"
+                                  : "pl-log-reason"
+                              }
+                              data-expanded={isExpanded || undefined}
                             >
-                              {formatLogMessage(evt.message)}
-                            </span>
-                            {evt.reason && (
-                              <div
-                                className={
-                                  isLongReason
-                                    ? "pl-log-reason pl-log-reason--clamped"
-                                    : "pl-log-reason"
-                                }
-                                data-expanded={isExpanded || undefined}
-                              >
-                                {evt.reason}
-                              </div>
-                            )}
-                          </div>
-                          {hasRowToggle && (
-                            <span className="pl-log-trailing" aria-hidden="true">
-                              {hasFrameRef && <Camera size={12} className="pl-log-snap-icon" />}
-                              <ChevronRight
-                                size={14}
-                                className="pl-log-chevron"
-                                data-open={isExpanded || undefined}
-                              />
-                            </span>
+                              {evt.reason}
+                            </div>
                           )}
                         </div>
+                        {hasRowToggle && (
+                          <span className="pl-log-trailing" aria-hidden="true">
+                            {hasFrameRef && <Camera size={12} className="pl-log-snap-icon" />}
+                            <ChevronRight
+                              size={14}
+                              className="pl-log-chevron"
+                              data-open={isExpanded || undefined}
+                            />
+                          </span>
+                        )}
                       </>
                     );
 

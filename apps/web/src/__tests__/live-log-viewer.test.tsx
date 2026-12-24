@@ -233,9 +233,26 @@ describe("LiveLogViewer", () => {
 
     const el = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} emptyText="No logs yet" />
+        <LiveLogViewer
+          logs={[
+            ...logs,
+            makeLog({
+              seq: 3,
+              kind: "log",
+              step: "Step 1: Browse items 30s (0/6)",
+              message: "Continue browsing next page",
+            }),
+          ]}
+          emptyText="No logs yet"
+        />
       </I18nProvider>,
     );
+
+    // Long step context tag renders inside .pl-log-body (never inside fixed .pl-log-tags)
+    const stepTag = el.querySelector<HTMLElement>(".pl-log-step-tag");
+    expect(stepTag?.textContent).toBe("Step 1: Browse items 30s (0/6)");
+    expect(stepTag?.closest(".pl-log-body")).not.toBeNull();
+    expect(stepTag?.closest(".pl-log-tags")).toBeNull();
 
     expect(el.textContent).toContain("(5m 9s)");
     expect(el.textContent).not.toContain("(308806ms)");

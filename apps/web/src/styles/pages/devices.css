@@ -658,10 +658,17 @@
 }
 
 .pl-log-step-tag {
-  font-size: var(--text-2xs);
-  padding: 0 5px;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 1px 6px;
   border-radius: 4px;
   background: var(--bg-subtle);
+  color: var(--text-muted);
 }
 
 .pl-log-collapse-pill {
