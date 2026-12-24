@@ -50,7 +50,7 @@ export function DeviceLogsColumn({
   onCardPointerDown,
 }: DeviceLogsColumnProps) {
   const { t } = useI18n();
-  const { liveLogs } = useLiveLogs();
+  const { getAllLiveLogs, getLogsForRun } = useLiveLogs();
   const { pushToast } = useAppStore();
 
   const [lastDeviceRun, setLastDeviceRun] = useState<RunSummaryItem | null>(null);
@@ -122,7 +122,8 @@ export function DeviceLogsColumn({
   const scopedSteps = deviceActiveRun?.steps ?? lastDeviceRun?.summary?.steps;
 
   const deviceLogRows = useMemo(() => {
-    const sseForDevice = liveLogs.filter((evt) => {
+    const rawPool = scopedRunId ? getLogsForRun(scopedRunId) : getAllLiveLogs();
+    const sseForDevice = rawPool.filter((evt) => {
       if (evt.targetKind === "headless" || evt.targetId !== selectedDev.deviceId) return false;
       if (scopedRunId && evt.runId && evt.runId !== scopedRunId) return false;
       return true;
@@ -143,7 +144,8 @@ export function DeviceLogsColumn({
   }, [
     selectedDev.deviceId,
     scopedRunId,
-    liveLogs,
+    getAllLiveLogs,
+    getLogsForRun,
     persistedDeviceLogs,
     logClearedAt,
     logLevelFilter,

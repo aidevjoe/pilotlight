@@ -76,6 +76,7 @@ vi.mock("../lib/store.js", () => ({
 vi.mock("../lib/logs-context.js", () => ({
   useLiveLogs: () => ({
     liveLogs: [],
+    getAllLiveLogs: () => [],
     getLogsForRun: () => [],
     clearLiveLogs: vi.fn(),
   }),
