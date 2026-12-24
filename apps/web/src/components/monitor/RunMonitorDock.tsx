@@ -1,6 +1,7 @@
 import { type AppConfig, DEFAULT_HEADLESS_POOL_ID, type LogEvent } from "@pilot/contracts";
 import {
   Activity,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,13 +11,14 @@ import {
   ExternalLink,
   Hand,
   History,
+  Play,
   ScrollText,
   Smartphone,
   Square,
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import type {
   ActiveRunItem,
@@ -31,6 +33,8 @@ import { useAppStore } from "../../lib/store.js";
 import { LiveText } from "../../lib/timers.js";
 import { DeviceBatteryIcon, useDeviceBattery } from "../device/DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
+import type { RunDetailDrawerTab } from "../history/RunDetailDrawer.js";
+import { canRerunRunSummary, rerunRunSummary } from "../history/runRerun.js";
 import {
   LiveLogViewer,
   LOG_LEVEL_FILTER_OPTIONS,
@@ -49,6 +53,10 @@ import {
   Tabs,
 } from "../ui/index.js";
 import { ExecutionQueuePanel } from "./ExecutionQueuePanel.js";
+
+const RunDetailDrawer = lazy(() =>
+  import("../history/RunDetailDrawer.js").then((m) => ({ default: m.RunDetailDrawer })),
+);
 
 function formatElapsed(startedAt: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
@@ -159,7 +167,7 @@ function summarizeRunStep(
 
 export function RunMonitorDock() {
   const { t } = useI18n();
-  const { liveLogs, getLogsForRun, clearLiveLogs } = useLiveLogs();
+  const { getAllLiveLogs, getLogsForRun, clearLiveLogs } = useLiveLogs();
   const {
     status,
     isHeadlessMode,
@@ -194,6 +202,8 @@ export function RunMonitorDock() {
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [rerunning, setRerunning] = useState(false);
+  const [detailDrawerTab, setDetailDrawerTab] = useState<RunDetailDrawerTab | null>(null);
   const [confirmStopRun, setConfirmStopRun] = useState<{ runId: string; label: string } | null>(
     null,
   );
@@ -235,6 +245,7 @@ export function RunMonitorDock() {
       setStepsExpandedMobile(false);
       setLogLevelMenuOpen(false);
       setLogsCopied(false);
+      setDetailDrawerTab(null);
       if (activeRuns.length === 0) {
         setFinishedRun(null);
         setPersistedLogs([]);
@@ -513,7 +524,7 @@ export function RunMonitorDock() {
 
   const baseLogPool = useMemo(() => {
     const scopedLiveLogs =
-      onlyCurrentRunLogs && displayRun ? getLogsForRun(displayRun.runId) : liveLogs;
+      onlyCurrentRunLogs && displayRun ? getLogsForRun(displayRun.runId) : getAllLiveLogs();
     if (!selectedActiveRun && persistedLogs.length > 0) {
       return persistedLogs;
     }
@@ -529,7 +540,14 @@ export function RunMonitorDock() {
       }
     }
     return merged;
-  }, [liveLogs, getLogsForRun, persistedLogs, selectedActiveRun, onlyCurrentRunLogs, displayRun]);
+  }, [
+    getAllLiveLogs,
+    getLogsForRun,
+    persistedLogs,
+    selectedActiveRun,
+    onlyCurrentRunLogs,
+    displayRun,
+  ]);
 
   const filteredLogs = useMemo(() => {
     let rows: LogEvent[] = baseLogPool.filter((evt) => matchesLogLevelFilter(evt, logLevelFilter));
@@ -623,13 +641,48 @@ export function RunMonitorDock() {
     };
   }, [displayRun, currentRunLogs, stepProgressInfo, t]);
 
-  // 切换查看任务时在移动端默认收起多步骤列表，避免挤压日志可视区
+  // 切换查看任务时在移动端默认收起多步骤列表并关闭详情抽屉，避免状态残留
   const displayRunId = displayRun?.runId ?? null;
   useEffect(() => {
     if (displayRunId) {
       setStepsExpandedMobile(false);
+      setDetailDrawerTab(null);
     }
   }, [displayRunId]);
+
+  const canRerunFinished = Boolean(
+    displayRun?.kind === "finished" && canRerunRunSummary(finishedRun, isHeadlessMode),
+  );
+  const hasFailureReplay = Boolean(
+    displayRun?.kind === "finished" && finishedRun?.summary.hasFailureSnapshot && !hideDeviceStage,
+  );
+
+  const handleRerunFinished = useCallback(async () => {
+    if (!finishedRun || !canRerunFinished || rerunning) return;
+    setRerunning(true);
+    try {
+      const submitted = await rerunRunSummary(finishedRun, t);
+      const isQueued = submitted.status === "queued";
+      pushToast(
+        isQueued
+          ? t("history.requeuedToast", { label: finishedRun.label })
+          : t("history.reranToast", { label: finishedRun.label }),
+        { tone: isQueued ? "info" : "success" },
+      );
+      if (!isQueued && submitted.runId) {
+        setDetailDrawerTab(null);
+        openMonitor(submitted.runId);
+      }
+      await refreshStatus();
+    } catch (err) {
+      pushToast(t("history.rerunFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRerunning(false);
+    }
+  }, [finishedRun, canRerunFinished, rerunning, t, pushToast, openMonitor, refreshStatus]);
 
   const effectiveMobileTab: MobileMonitorTab = hideDeviceStage ? "logs" : mobileTab;
 
@@ -742,20 +795,49 @@ export function RunMonitorDock() {
                   <Square size={11} /> {t("monitor.stopRunBtn")}
                 </Button>
               ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconOnly
-                  className="pl-monitor-header-mobile-action"
-                  title={t("monitor.viewFullHistory")}
-                  aria-label={t("monitor.viewFullHistory")}
-                  onClick={() => {
-                    closeMonitor();
-                    navigate("history");
-                  }}
-                >
-                  <History size={15} />
-                </Button>
+                <>
+                  {hasFailureReplay && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      iconOnly
+                      className="pl-monitor-header-mobile-action"
+                      title={t("history.openReplay")}
+                      aria-label={t("history.openReplay")}
+                      onClick={() => setDetailDrawerTab("replay")}
+                    >
+                      <Camera size={15} />
+                    </Button>
+                  )}
+                  {canRerunFinished && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      iconOnly
+                      className="pl-monitor-header-mobile-action"
+                      disabled={rerunning}
+                      title={t("history.rerun")}
+                      aria-label={t("history.rerun")}
+                      onClick={() => void handleRerunFinished()}
+                    >
+                      <Play size={14} />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
+                    className="pl-monitor-header-mobile-action"
+                    title={t("monitor.viewFullHistory")}
+                    aria-label={t("monitor.viewFullHistory")}
+                    onClick={() => {
+                      closeMonitor();
+                      navigate("history");
+                    }}
+                  >
+                    <History size={15} />
+                  </Button>
+                </>
               ))}
             <Button
               variant="ghost"
@@ -941,16 +1023,39 @@ export function RunMonitorDock() {
                     <Square size={12} /> {t("monitor.stopRunBtn")}
                   </Button>
                 ) : (
-                  <Button
-                    size="sm"
-                    className="pl-monitor-runbar-action"
-                    onClick={() => {
-                      closeMonitor();
-                      navigate("history");
-                    }}
-                  >
-                    <History size={12} /> {t("monitor.viewFullHistory")}
-                  </Button>
+                  <>
+                    {hasFailureReplay && (
+                      <Button
+                        size="sm"
+                        className="pl-monitor-runbar-action"
+                        onClick={() => setDetailDrawerTab("replay")}
+                      >
+                        <Camera size={12} /> {t("history.openReplay")}
+                      </Button>
+                    )}
+                    {canRerunFinished && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="pl-monitor-runbar-action"
+                        disabled={rerunning}
+                        onClick={() => void handleRerunFinished()}
+                      >
+                        <Play size={12} />{" "}
+                        {rerunning ? t("history.submitting") : t("history.rerun")}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      className="pl-monitor-runbar-action"
+                      onClick={() => {
+                        closeMonitor();
+                        navigate("history");
+                      }}
+                    >
+                      <History size={12} /> {t("monitor.viewFullHistory")}
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -1403,6 +1508,22 @@ export function RunMonitorDock() {
           </>
         )}
       </Modal>
+      {detailDrawerTab && finishedRun && (
+        <Suspense fallback={null}>
+          <RunDetailDrawer
+            aboveModal
+            runId={finishedRun.runId}
+            initialRun={finishedRun}
+            initialTab={detailDrawerTab}
+            onClose={() => setDetailDrawerTab(null)}
+            onSelectRunId={(id) => {
+              setDetailDrawerTab(null);
+              openMonitor(id);
+            }}
+            onAfterRerun={() => void refreshStatus()}
+          />
+        </Suspense>
+      )}
       <ConfirmDialog
         open={Boolean(confirmStopRun)}
         title={t("common.confirmStopRunTitle")}

@@ -8,10 +8,12 @@ import type { ActiveRunItem, FleetDeviceItem, HumanInterventionEvent } from "../
 import { I18nProvider } from "../lib/i18n/index.js";
 
 const mockScreenConsoleProps = vi.fn();
+const mockRunDetailDrawerProps = vi.fn();
 const mockGetRun = vi.fn();
 const mockListRuns = vi.fn();
 const mockQueryLogs = vi.fn();
 const mockGetConfig = vi.fn();
+const mockRunScript = vi.fn();
 
 const physicalDevice: FleetDeviceItem = {
   deviceId: "dev-android-1",
@@ -100,6 +102,7 @@ vi.mock("../lib/store.js", () => ({
 vi.mock("../lib/logs-context.js", () => ({
   useLiveLogs: () => ({
     liveLogs: liveLogsPool,
+    getAllLiveLogs: () => liveLogsPool,
     getLogsForRun: (runId: string) => liveLogsPool.filter((evt) => evt.runId === runId),
     clearLiveLogs: vi.fn(),
   }),
@@ -134,6 +137,25 @@ vi.mock("../components/monitor/ExecutionQueuePanel.js", () => ({
   ExecutionQueuePanel: () => null,
 }));
 
+vi.mock("../components/history/RunDetailDrawer.js", () => ({
+  RunDetailDrawer: (props: {
+    runId: string | null;
+    initialTab?: string;
+    aboveModal?: boolean;
+    onClose: () => void;
+  }) => {
+    mockRunDetailDrawerProps(props);
+    return (
+      <div
+        data-testid="mock-run-detail-drawer"
+        data-run-id={props.runId ?? ""}
+        data-initial-tab={props.initialTab ?? ""}
+        data-above-modal={String(Boolean(props.aboveModal))}
+      />
+    );
+  },
+}));
+
 vi.mock("../lib/api/client.js", () => ({
   ApiError: class ApiError extends Error {
     status: number;
@@ -147,6 +169,7 @@ vi.mock("../lib/api/client.js", () => ({
     listRuns: (...args: unknown[]) => mockListRuns(...args),
     queryLogs: (...args: unknown[]) => mockQueryLogs(...args),
     getConfig: (...args: unknown[]) => mockGetConfig(...args),
+    runScript: (...args: unknown[]) => mockRunScript(...args),
     stopRun: vi.fn(),
     resumeHumanIntervention: vi.fn(),
   },
@@ -189,13 +212,16 @@ describe("RunMonitorDock mobile experience", () => {
     localStorage.setItem("pilotlight:locale", "en-US");
     restoreMatchMedia = mockMobileMatchMedia(true);
     mockScreenConsoleProps.mockReset();
+    mockRunDetailDrawerProps.mockReset();
     mockGetRun.mockReset();
     mockListRuns.mockReset();
     mockQueryLogs.mockReset();
     mockGetConfig.mockReset();
+    mockRunScript.mockReset();
     mockGetConfig.mockResolvedValue({});
     mockQueryLogs.mockResolvedValue({ items: [] });
     mockListRuns.mockResolvedValue({ items: [] });
+    mockRunScript.mockResolvedValue({ item: { runId: "run-device-2", status: "running" } });
 
     liveLogsPool = [
       {
@@ -408,5 +434,84 @@ describe("RunMonitorDock mobile experience", () => {
     expect(dialog?.querySelector(".pl-monitor-live-ticker")).toBeNull();
     expect(dialog?.querySelector(".pl-monitor-grid")?.getAttribute("data-mobile-tab")).toBe("logs");
     expect(dialog?.querySelector('[data-testid="mock-device-screen"]')).toBeNull();
+  });
+
+  it("supports direct failure replay drawer and one-tap rerun for finished device runs", async () => {
+    const failedRun = {
+      runId: "run-failed-1",
+      targetKind: "device" as const,
+      targetId: physicalDevice.deviceId,
+      runKind: "script",
+      scriptId: "demo-checkin",
+      entryId: "daily",
+      label: "Demo Checkin",
+      status: "failed" as const,
+      startedAt: Date.now() - 8000,
+      finishedAt: Date.now() - 2000,
+      summary: {
+        hasFailureSnapshot: true,
+        steps: [
+          {
+            activityId: "script:demo-checkin:daily",
+            label: "Daily",
+            status: "failed" as const,
+            completedCount: 0,
+            error: "Button not found",
+          },
+        ],
+      },
+    };
+    mockGetRun.mockResolvedValue({ item: failedRun });
+    storeState = {
+      ...storeState,
+      status: { activeRuns: [], queuedRuns: [] },
+      monitorRunId: failedRun.runId,
+    };
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <RunMonitorDock />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const dialog = document.body.querySelector("dialog.pl-monitor-modal");
+    const replayBtn = dialog?.querySelector<HTMLButtonElement>(
+      '.pl-monitor-header-mobile-action[aria-label="Open Replay"]',
+    );
+    expect(replayBtn).toBeTruthy();
+
+    await act(async () => {
+      replayBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const drawer = document.body.querySelector('[data-testid="mock-run-detail-drawer"]');
+    expect(drawer?.getAttribute("data-run-id")).toBe("run-failed-1");
+    expect(drawer?.getAttribute("data-initial-tab")).toBe("replay");
+    expect(drawer?.getAttribute("data-above-modal")).toBe("true");
+
+    const rerunBtn = dialog?.querySelector<HTMLButtonElement>(
+      '.pl-monitor-header-mobile-action[aria-label="Rerun"]',
+    );
+    expect(rerunBtn).toBeTruthy();
+
+    await act(async () => {
+      rerunBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(mockRunScript).toHaveBeenCalledWith("demo-checkin", {
+      targetKind: "device",
+      targetId: physicalDevice.deviceId,
+      entryId: "daily",
+    });
+    expect(storeState.openMonitor).toHaveBeenCalledWith("run-device-2");
   });
 });

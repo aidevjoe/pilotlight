@@ -1,10 +1,4 @@
-import {
-  type ApprovalPublicView,
-  DEFAULT_HEADLESS_POOL_ID,
-  isHeadlessTargetId,
-  type LogEvent,
-  type NotificationDeliveryLog,
-} from "@pilot/contracts";
+import type { ApprovalPublicView, LogEvent, NotificationDeliveryLog } from "@pilot/contracts";
 import {
   AlertTriangle,
   Bell,
@@ -54,6 +48,7 @@ import {
 } from "../ui/index.js";
 import { FailureReplayCard } from "./FailureReplayCard.js";
 import { RunOutputPanel } from "./RunOutputPanel.js";
+import { canRerunRunSummary, isHeadlessRunSummary, rerunRunSummary } from "./runRerun.js";
 
 export type RunDetailDrawerTab = "overview" | "replay" | "steps" | "logs";
 
@@ -61,6 +56,7 @@ export function RunDetailDrawer({
   runId,
   initialRun,
   initialTab = "overview",
+  aboveModal = false,
   onClose,
   onSelectRunId,
   onAfterRerun,
@@ -68,6 +64,7 @@ export function RunDetailDrawer({
   runId: string | null;
   initialRun?: RunSummaryItem | null;
   initialTab?: RunDetailDrawerTab;
+  aboveModal?: boolean;
   onClose: () => void;
   onSelectRunId?: (runId: string) => void;
   onAfterRerun?: () => void | Promise<void>;
@@ -125,17 +122,14 @@ export function RunDetailDrawer({
     return null;
   }, [runId, fetchedRun, initialRun]);
 
-  const isHeadlessRun = useCallback(
-    (r: RunSummaryItem) => r.targetKind === "headless" || isHeadlessTargetId(r.targetId),
-    [],
-  );
+  const isHeadlessRun = isHeadlessRunSummary;
 
   const formatRunTarget = useCallback(
     (r: RunSummaryItem) =>
-      isHeadlessRun(r)
+      isHeadlessRunSummary(r)
         ? t("schedules.headlessBadge")
         : (deviceNameMap.get(r.targetId) ?? r.targetId),
-    [deviceNameMap, isHeadlessRun, t],
+    [deviceNameMap, t],
   );
 
   // 切换 runId 或 initialTab 时重置 Tab
@@ -448,84 +442,25 @@ export function RunDetailDrawer({
     });
   };
 
-  const canRerun = Boolean(
-    ((activeRun?.summary.steps && activeRun.summary.steps.length > 0) || activeRun?.scriptId) &&
-      (!isHeadlessMode || (activeRun ? isHeadlessRun(activeRun) : false)),
-  );
+  const canRerun = canRerunRunSummary(activeRun, isHeadlessMode);
 
   const handleRerun = async () => {
     if (!activeRun || !canRerun) return;
     setRetrying(true);
     try {
-      const headless = isHeadlessRun(activeRun);
-      const steps = activeRun.summary.steps ?? [];
-      let submitted:
-        | { runId?: string; status?: "running" | "queued"; queuePosition?: number }
-        | undefined;
-      if (activeRun.runKind === "patrol" && steps.length > 0) {
-        const res = await api.startPatrol(
-          headless
-            ? {
-                targetKind: "headless",
-                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
-                activityIds: steps.map((s) => s.activityId),
-              }
-            : {
-                targetKind: "device",
-                targetId: activeRun.targetId,
-                activityIds: steps.map((s) => s.activityId),
-              },
-        );
-        submitted = res.item;
-      } else if (activeRun.runKind === "script" || activeRun.scriptId) {
-        let scriptId = activeRun.scriptId ?? "";
-        let entryId = activeRun.entryId;
-        if (!scriptId && steps[0]?.activityId) {
-          const target = steps[0].activityId;
-          const clean = target.startsWith("script:") ? target.slice(7) : target;
-          const idx = clean.indexOf(":");
-          scriptId = idx >= 0 ? clean.slice(0, idx) : clean;
-          entryId = idx >= 0 ? clean.slice(idx + 1) : undefined;
-        }
-        if (!scriptId) {
-          throw new Error(t("history.missingScriptId"));
-        }
-        const res = await api.runScript(
-          scriptId,
-          headless
-            ? {
-                targetKind: "headless",
-                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
-                entryId,
-              }
-            : { targetKind: "device", targetId: activeRun.targetId, entryId },
-        );
-        submitted = res.item;
-      } else {
-        const res = await api.startRun({
-          ...(headless
-            ? {
-                targetKind: "headless" as const,
-                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
-              }
-            : { targetKind: "device" as const, targetId: activeRun.targetId }),
-          steps: steps.map((s) => ({ activityId: s.activityId, label: s.label })),
-          label: activeRun.label,
-        });
-        submitted = res.item;
-      }
+      const submitted = await rerunRunSummary(activeRun, t);
       onClose();
-      const isQueued = submitted?.status === "queued";
+      const isQueued = submitted.status === "queued";
       notifyRunStarted(
         isQueued
           ? t("history.requeuedToast", { label: activeRun.label })
           : t("history.reranToast", { label: activeRun.label }),
-        submitted?.runId,
+        submitted.runId,
         formatRunTarget(activeRun),
         {
-          status: submitted?.status,
-          queuePosition: submitted?.queuePosition,
-          targetKind: headless ? "headless" : "device",
+          status: submitted.status,
+          queuePosition: submitted.queuePosition,
+          targetKind: submitted.headless ? "headless" : "device",
         },
       );
       await Promise.all([refreshStatus(), onAfterRerun?.()]);
@@ -554,6 +489,7 @@ export function RunDetailDrawer({
   return (
     <Drawer
       open={Boolean(runId)}
+      aboveModal={aboveModal}
       title={t("history.drawerTitle", { label: activeRun?.label ?? runId ?? "" })}
       subtitle={
         activeRun && activeRunStatus ? (

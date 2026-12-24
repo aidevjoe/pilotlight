@@ -1085,6 +1085,7 @@ export function Drawer({
   onClose,
   children,
   elevated = false,
+  aboveModal = false,
   wide = false,
 }: {
   open: boolean;
@@ -1095,6 +1096,7 @@ export function Drawer({
   onClose: () => void;
   children: ReactNode;
   elevated?: boolean;
+  aboveModal?: boolean;
   wide?: boolean;
 }) {
   const { t } = useI18n();
@@ -1103,12 +1105,15 @@ export function Drawer({
   useSheetSwipeDismiss(dialogRef, onClose, open);
 
   if (!open) return null;
+  const backdropCls = [
+    "pl-drawer-backdrop",
+    elevated ? "pl-drawer-backdrop--elevated" : "",
+    aboveModal ? "pl-drawer-backdrop--above-modal" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return portalToBody(
-    <div
-      className={
-        elevated ? "pl-drawer-backdrop pl-drawer-backdrop--elevated" : "pl-drawer-backdrop"
-      }
-    >
+    <div className={backdropCls}>
       <button
         type="button"
         aria-label={t("ui.closeDrawerBackdrop")}

@@ -506,6 +506,10 @@
   z-index: var(--z-drawer);
 }
 
+.pl-drawer-backdrop--above-modal {
+  z-index: var(--z-modal);
+}
+
 .pl-drawer {
   width: min(540px, 100%);
   height: 100%;
