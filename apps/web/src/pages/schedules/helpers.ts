@@ -440,3 +440,233 @@ export function formatCompactNextFireRange(
   }
   return `${earliestLabel} – ${latestLabel}`;
 }
+
+/**
+ * 将巡检任务名称拆分为主标题与弱化套件副标（例如「点淘 · 元宝任务套件 · 打工赚元宝 · 巡检」→ 主标题「打工赚元宝 · 巡检」+ 副标「点淘 · 元宝任务套件」）。
+ */
+export function splitPatrolTaskTitle(
+  activityId: string,
+  targetOptionMap?: ReadonlyMap<string, ScriptTargetOption>,
+  targetLabelMap?: ReadonlyMap<string, string>,
+): { title: string; suite?: string } {
+  const opt = targetOptionMap?.get(activityId);
+  if (opt?.groupKey.startsWith("pkg:") && opt.shortLabel && opt.groupTitle) {
+    return { title: opt.shortLabel, suite: opt.groupTitle };
+  }
+  const label = opt?.label ?? targetLabelMap?.get(activityId) ?? activityId;
+  return { title: label };
+}
+
+/** 巡检条目紧迫度分级：异常/熔断(0) > 运行中/可领(1) > 已到期(2) > 冷却等待(3)。 */
+export function getPatrolUrgencyRank(
+  patrol: Pick<PatrolEntryState, "state" | "nextRunAt">,
+  nowMs = Date.now(),
+): number {
+  if (patrol.state === "blocked" || patrol.state === "suspended") return 0;
+  if (patrol.state === "running" || patrol.state === "claimable") return 1;
+  if (!patrol.nextRunAt || patrol.nextRunAt <= nowMs) return 2;
+  return 3;
+}
+
+export function sortPatrolsByUrgency(
+  patrols: readonly PatrolEntryState[],
+  nowMs = Date.now(),
+): PatrolEntryState[] {
+  return [...patrols].sort((a, b) => {
+    const rankDiff = getPatrolUrgencyRank(a, nowMs) - getPatrolUrgencyRank(b, nowMs);
+    if (rankDiff !== 0) return rankDiff;
+    const aNext = a.nextRunAt && a.nextRunAt > 0 ? a.nextRunAt : Number.MAX_SAFE_INTEGER;
+    const bNext = b.nextRunAt && b.nextRunAt > 0 ? b.nextRunAt : Number.MAX_SAFE_INTEGER;
+    if (aNext !== bNext) return aNext - bNext;
+    return a.activityId.localeCompare(b.activityId);
+  });
+}
+
+export interface PatrolTargetGroup {
+  key: string;
+  targetKind: TargetKind;
+  targetId: string;
+  targetName: string;
+  isHeadless: boolean;
+  items: PatrolEntryState[];
+  alertCount: number;
+  dueCount: number;
+  earliestNextRunAt?: number;
+}
+
+/**
+ * 按运行目标分组，组内按紧迫度（异常 → 到期 → 最快运行）升序排列，
+ * 组间按「是否有异常 → 是否有到期 → 设备优先于 Headless → 最早下次运行时间」排序。
+ */
+export function groupPatrolsByTarget(
+  patrols: readonly PatrolEntryState[],
+  opts: {
+    deviceNameMap: ReadonlyMap<string, string>;
+    headlessLabel: string;
+    nowMs?: number;
+  },
+): PatrolTargetGroup[] {
+  const nowMs = opts.nowMs ?? Date.now();
+  const buckets = new Map<string, PatrolEntryState[]>();
+
+  for (const p of patrols) {
+    const isHeadless = p.targetKind === "headless" || isHeadlessTargetId(p.targetId);
+    const key = isHeadless
+      ? `headless:${p.targetId || "headless:default"}`
+      : `device:${p.targetId}`;
+    const list = buckets.get(key);
+    if (list) list.push(p);
+    else buckets.set(key, [p]);
+  }
+
+  const groups: PatrolTargetGroup[] = [];
+  for (const [key, rawItems] of buckets.entries()) {
+    const items = sortPatrolsByUrgency(rawItems, nowMs);
+    const first = items[0];
+    if (!first) continue;
+    const isHeadless = first.targetKind === "headless" || isHeadlessTargetId(first.targetId);
+    let alertCount = 0;
+    let dueCount = 0;
+    let earliestNextRunAt: number | undefined;
+    for (const item of items) {
+      if (item.state === "blocked" || item.state === "suspended") {
+        alertCount += 1;
+      } else if (!item.nextRunAt || item.nextRunAt <= nowMs) {
+        dueCount += 1;
+      } else if (earliestNextRunAt === undefined || item.nextRunAt < earliestNextRunAt) {
+        earliestNextRunAt = item.nextRunAt;
+      }
+    }
+    groups.push({
+      key,
+      targetKind: isHeadless ? "headless" : "device",
+      targetId: first.targetId,
+      targetName: isHeadless
+        ? opts.headlessLabel
+        : (opts.deviceNameMap.get(first.targetId) ?? first.targetId),
+      isHeadless,
+      items,
+      alertCount,
+      dueCount,
+      earliestNextRunAt,
+    });
+  }
+
+  groups.sort((a, b) => {
+    if (a.alertCount > 0 !== b.alertCount > 0) return a.alertCount > 0 ? -1 : 1;
+    if (a.dueCount > 0 !== b.dueCount > 0) return a.dueCount > 0 ? -1 : 1;
+    if (a.isHeadless !== b.isHeadless) return a.isHeadless ? 1 : -1;
+    const aNext = a.earliestNextRunAt ?? Number.MAX_SAFE_INTEGER;
+    const bNext = b.earliestNextRunAt ?? Number.MAX_SAFE_INTEGER;
+    if (aNext !== bNext) return aNext - bNext;
+    return a.targetName.localeCompare(b.targetName);
+  });
+
+  return groups;
+}
+
+export function formatShortCountdown(
+  nextRunAt: number,
+  t: TranslateFn,
+  nowMs = Date.now(),
+): string {
+  const diffSec = Math.round((nextRunAt - nowMs) / 1000);
+  if (diffSec <= 0) return t("schedules.remaining.due");
+  if (diffSec < 60) return t("schedules.remaining.secShort", { sec: diffSec });
+  const totalMins = Math.round(diffSec / 60);
+  if (totalMins < 60) return t("schedules.remaining.minShort", { mins: totalMins });
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 24) {
+    if (remMins === 0) return t("schedules.remaining.hourShort", { hours: totalHours });
+    return t("schedules.remaining.hourMinShort", { hours: totalHours, mins: remMins });
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  if (remHours === 0) return t("schedules.remaining.dayShort", { days });
+  return t("schedules.remaining.dayHourShort", { days, hours: remHours });
+}
+
+function formatHHMMSS(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+export interface PatrolNextRunParts {
+  primary: string;
+  secondary?: string;
+  title?: string;
+  tone: "danger" | "warn" | "soon" | "muted";
+}
+
+/**
+ * 将巡检下次运行时间拆成两级排版：主文显示精简倒计时，次文显示 HH:mm:ss 时刻。
+ */
+export function formatPatrolNextRunParts(
+  nextRunAt: number | undefined,
+  autoStatus: PatrolAutoStatus,
+  formatTime: (value?: string | number | Date | null) => string,
+  t: TranslateFn,
+  nowMs = Date.now(),
+  patrol?: Pick<PatrolEntryState, "state" | "suspendedReason" | "failStreak">,
+): PatrolNextRunParts {
+  if (patrol?.state === "suspended") {
+    const legacy = formatPatrolNextRun(nextRunAt, autoStatus, formatTime, t, nowMs, patrol);
+    return { primary: legacy.text, title: legacy.title, tone: "danger" };
+  }
+
+  const hint =
+    autoStatus === "global-off"
+      ? t("schedules.patrolGlobalOffHint")
+      : autoStatus === "manual-only"
+        ? t("schedules.patrolManualOnlyHint")
+        : (patrol?.failStreak ?? 0) > 0 && nextRunAt && nextRunAt > nowMs
+          ? t("schedules.remaining.backoffHint", { count: patrol?.failStreak ?? 0 })
+          : undefined;
+
+  if (!nextRunAt || nextRunAt <= 0) {
+    if (autoStatus === "global-off") {
+      return {
+        primary: t("schedules.remaining.dueShort"),
+        secondary: t("schedules.remaining.dueGlobalOffSub"),
+        title: hint,
+        tone: "muted",
+      };
+    }
+    if (autoStatus === "manual-only") {
+      return {
+        primary: t("schedules.remaining.dueShort"),
+        secondary: t("schedules.remaining.dueManualOnlySub"),
+        title: hint,
+        tone: "muted",
+      };
+    }
+    return {
+      primary: t("schedules.remaining.ready"),
+      title: hint,
+      tone: "warn",
+    };
+  }
+
+  const diffSec = Math.round((nextRunAt - nowMs) / 1000);
+  if (diffSec <= 0) {
+    return {
+      primary: t("schedules.remaining.dueShort"),
+      secondary:
+        autoStatus === "global-off"
+          ? t("schedules.remaining.dueGlobalOffSub")
+          : autoStatus === "manual-only"
+            ? t("schedules.remaining.dueManualOnlySub")
+            : t("schedules.remaining.dueAutoSub"),
+      title: hint,
+      tone: autoStatus === "auto" ? "warn" : "muted",
+    };
+  }
+
+  return {
+    primary: formatShortCountdown(nextRunAt, t, nowMs),
+    secondary: formatHHMMSS(nextRunAt),
+    title: hint ?? formatTime(nextRunAt),
+    tone: autoStatus === "auto" && diffSec <= 30 * 60 ? "soon" : "muted",
+  };
+}

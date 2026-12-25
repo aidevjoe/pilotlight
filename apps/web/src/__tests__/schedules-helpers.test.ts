@@ -7,10 +7,14 @@ import {
   formatCompactNextFire,
   formatCompactNextFireRange,
   formatPatrolNextRun,
+  formatPatrolNextRunParts,
+  groupPatrolsByTarget,
   groupScheduleSteps,
   parseMinutesHHMM,
   resolvePatrolAutoStatus,
   type ScriptTargetOption,
+  sortPatrolsByUrgency,
+  splitPatrolTaskTitle,
   suggestNextTime,
   suggestNextWindow,
 } from "../pages/schedules/helpers.js";
@@ -275,5 +279,143 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
       "Today 23:58 – Tomorrow 00:02",
     );
     expect(formatCompactNextFireRange(in10m, in14m, t, now)).toBe("in 10m – in 14m");
+  });
+
+  it("splits suite patrol titles and sorts/groups patrols by target and urgency", () => {
+    const options: ScriptTargetOption[] = [
+      {
+        id: "script:suite:job-patrol",
+        label: "Sample App · Task Suite · Job Patrol",
+        shortLabel: "Job Patrol",
+        groupKey: "pkg:suite",
+        groupTitle: "Sample App · Task Suite",
+        appKey: "sample-app",
+        appLabel: "Sample App",
+      },
+      {
+        id: "script:solo",
+        label: "Health Check",
+        shortLabel: "Health Check",
+        groupKey: "app:other",
+        groupTitle: "General Scripts",
+        appKey: "other",
+        appLabel: "General Scripts",
+      },
+    ];
+    const optMap = new Map(options.map((o) => [o.id, o]));
+    expect(splitPatrolTaskTitle("script:suite:job-patrol", optMap)).toEqual({
+      title: "Job Patrol",
+      suite: "Sample App · Task Suite",
+    });
+    expect(splitPatrolTaskTitle("script:solo", optMap)).toEqual({
+      title: "Health Check",
+    });
+
+    const now = 1_700_000_000_000;
+    const base = { reason: "", failStreak: 0, dayKey: "2026-12-25" };
+    const patrols = [
+      {
+        ...base,
+        targetKind: "headless" as const,
+        targetId: "headless:default",
+        activityId: "script:solo",
+        state: "waiting" as const,
+        nextRunAt: now + 3_600_000,
+      },
+      {
+        ...base,
+        targetKind: "device" as const,
+        targetId: "dev-1",
+        activityId: "script:suite:daily-patrol",
+        state: "waiting" as const,
+        nextRunAt: now + 6 * 3_600_000,
+      },
+      {
+        ...base,
+        targetKind: "device" as const,
+        targetId: "dev-1",
+        activityId: "script:suite:job-patrol",
+        state: "waiting" as const,
+        nextRunAt: now + 13 * 60_000,
+      },
+      {
+        ...base,
+        targetKind: "device" as const,
+        targetId: "dev-2",
+        activityId: "script:suite:sync-patrol",
+        state: "suspended" as const,
+        nextRunAt: 0,
+      },
+    ];
+
+    const sorted = sortPatrolsByUrgency(patrols, now);
+    expect(sorted.map((p) => p.activityId)).toEqual([
+      "script:suite:sync-patrol",
+      "script:suite:job-patrol",
+      "script:solo",
+      "script:suite:daily-patrol",
+    ]);
+
+    const groups = groupPatrolsByTarget(patrols, {
+      deviceNameMap: new Map([
+        ["dev-1", "Phone A"],
+        ["dev-2", "Tablet B"],
+      ]),
+      headlessLabel: "Headless",
+      nowMs: now,
+    });
+    expect(groups.map((g) => g.targetName)).toEqual(["Tablet B", "Phone A", "Headless"]);
+    expect(groups[0]?.alertCount).toBe(1);
+    expect(groups[1]?.items.map((i) => i.activityId)).toEqual([
+      "script:suite:job-patrol",
+      "script:suite:daily-patrol",
+    ]);
+  });
+
+  it("formats patrol next run into two-tier parts with soon tone under 30 minutes", () => {
+    const t = ((key: string, params?: Record<string, string | number>) => {
+      if (key === "schedules.remaining.minShort") return `in ${params?.mins}m`;
+      if (key === "schedules.remaining.hourShort") return `in ${params?.hours}h`;
+      if (key === "schedules.remaining.hourMinShort")
+        return `in ${params?.hours}h ${params?.mins}m`;
+      if (key === "schedules.remaining.dayShort") return `in ${params?.days}d`;
+      if (key === "schedules.remaining.dayHourShort")
+        return `in ${params?.days}d ${params?.hours}h`;
+      if (key === "schedules.remaining.dueShort") return "Due";
+      if (key === "schedules.remaining.dueAutoSub") return "Queued";
+      if (key === "schedules.remaining.dueGlobalOffSub") return "Auto-patrol paused";
+      if (key === "schedules.remaining.dueManualOnlySub") return "Auto-patrol off";
+      if (key === "schedules.patrolManualOnlyHint") return "MANUAL_HINT";
+      return key;
+    }) as TranslateFn;
+    const now = new Date(2026, 11, 25, 13, 48, 0).getTime();
+    const soon = new Date(2026, 11, 25, 14, 1, 29).getTime();
+    const later = new Date(2026, 11, 25, 20, 0, 21).getTime();
+    const exactHour = new Date(2026, 11, 25, 15, 48, 0).getTime();
+
+    expect(formatPatrolNextRunParts(soon, "auto", () => "14:01:29", t, now)).toEqual({
+      primary: "in 13m",
+      secondary: "14:01:29",
+      title: "14:01:29",
+      tone: "soon",
+    });
+    expect(formatPatrolNextRunParts(later, "auto", () => "20:00:21", t, now)).toEqual({
+      primary: "in 6h 12m",
+      secondary: "20:00:21",
+      title: "20:00:21",
+      tone: "muted",
+    });
+    expect(formatPatrolNextRunParts(exactHour, "auto", () => "15:48:00", t, now)).toEqual({
+      primary: "in 2h",
+      secondary: "15:48:00",
+      title: "15:48:00",
+      tone: "muted",
+    });
+    expect(formatPatrolNextRunParts(now - 5_000, "manual-only", () => "13:47:55", t, now)).toEqual({
+      primary: "Due",
+      secondary: "Auto-patrol off",
+      title: "MANUAL_HINT",
+      tone: "muted",
+    });
   });
 });

@@ -679,6 +679,7 @@ export function SchedulesPage() {
         scripts={scripts}
         deviceMap={deviceMap}
         deviceNameMap={deviceNameMap}
+        targetOptionMap={targetOptionMap}
         targetLabelMap={targetLabelMap}
         busyActionKey={busyActionKey}
         isHeadlessMode={isHeadlessMode}

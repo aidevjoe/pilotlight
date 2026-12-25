@@ -40,7 +40,7 @@ export function formatPatrolState(state: string): { label: string; tone: BadgeTo
     case "running":
       return { label: translate("labels.patrolState.running"), tone: "amber" };
     case "waiting":
-      return { label: translate("labels.patrolState.waiting"), tone: "amber" };
+      return { label: translate("labels.patrolState.waiting"), tone: "neutral" };
     case "blocked":
       return { label: translate("labels.patrolState.blocked"), tone: "danger" };
     case "suspended":
