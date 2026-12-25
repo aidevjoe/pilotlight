@@ -394,6 +394,7 @@ export const devicesZhCN = {
   // ScreenToolsModal
   "devices.tools.copiedDefault": "已复制到剪贴板",
   "devices.tools.savedFullToast": "已保存原始截图",
+  "devices.tools.savedFullAndCopiedToast": "已保存原始截图并复制到剪贴板",
   "devices.tools.savedCropToast": "已下载图标模板 PNG",
   "devices.tools.dialogAria": "画面工具",
   "devices.tools.tabInspect": "元素拾取",

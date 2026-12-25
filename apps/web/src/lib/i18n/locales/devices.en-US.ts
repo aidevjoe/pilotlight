@@ -405,6 +405,7 @@ export const devicesEnUS = {
   // ScreenToolsModal
   "devices.tools.copiedDefault": "Copied to clipboard",
   "devices.tools.savedFullToast": "Saved raw screenshot",
+  "devices.tools.savedFullAndCopiedToast": "Saved raw screenshot & copied to clipboard",
   "devices.tools.savedCropToast": "Downloaded icon template PNG",
   "devices.tools.dialogAria": "Screen Tools",
   "devices.tools.tabInspect": "Inspector",

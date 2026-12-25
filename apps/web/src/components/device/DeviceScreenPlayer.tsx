@@ -127,6 +127,23 @@ export async function blobToPngBlob(blob: Blob): Promise<Blob> {
   }
 }
 
+export async function copyImageBlobToClipboard(blob: Blob): Promise<boolean> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.clipboard?.write ||
+    typeof ClipboardItem === "undefined"
+  ) {
+    return false;
+  }
+  try {
+    const pngBlob = await blobToPngBlob(blob);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface DeviceScreenPlayerHandle {
   pressBack: () => void;
   pressHome: () => void;

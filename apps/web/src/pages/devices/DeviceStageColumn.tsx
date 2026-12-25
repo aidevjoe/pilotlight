@@ -34,7 +34,10 @@ import {
   DeviceScreenConsole,
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
-import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
+import {
+  copyImageBlobToClipboard,
+  HAS_WEBCODECS,
+} from "../../components/device/DeviceScreenPlayer.js";
 import {
   Badge,
   Button,
@@ -366,7 +369,7 @@ export function DeviceStageColumn({
                       setCapturingScreenshot(true);
                       void api
                         .fetchScreenshotBlob(selectedDev.deviceId)
-                        .then(({ blob, mime }) => {
+                        .then(async ({ blob, mime }) => {
                           const ext = mime.includes("png") ? "png" : "jpg";
                           const safeId = selectedDev.deviceId.replace(/[^a-zA-Z0-9._-]/g, "_");
                           const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -376,10 +379,16 @@ export function DeviceStageColumn({
                           a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
                           a.click();
                           window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                          pushToast(t("devices.tools.savedFullToast"), {
-                            tone: "success",
-                            detail: a.download,
-                          });
+                          const copied = await copyImageBlobToClipboard(blob);
+                          pushToast(
+                            copied
+                              ? t("devices.tools.savedFullAndCopiedToast")
+                              : t("devices.tools.savedFullToast"),
+                            {
+                              tone: "success",
+                              detail: a.download,
+                            },
+                          );
                         })
                         .catch((err) =>
                           pushToast(t("devices.toolbox.screenshotFailed"), {

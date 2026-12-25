@@ -46,6 +46,7 @@ import {
   Tabs,
   ToggleSwitch,
 } from "../ui/index.js";
+import { copyImageBlobToClipboard } from "./DeviceScreenPlayer.js";
 
 export type ScreenToolsMode = "elements" | "coords" | "template";
 
@@ -770,7 +771,7 @@ export function ScreenToolsModal({
     [switchMode],
   );
 
-  const handleDownloadFullScreenshot = () => {
+  const handleDownloadFullScreenshot = async () => {
     if (!imgSrc) return;
     const ext = data?.screenshotMime?.includes("png") ? "png" : "jpg";
     const safeId = deviceId.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -779,7 +780,17 @@ export function ScreenToolsModal({
     a.href = imgSrc;
     a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
     a.click();
-    onNotify?.(t("devices.tools.savedFullToast"), { tone: "success", detail: a.download });
+    let copied = false;
+    try {
+      const res = await fetch(imgSrc);
+      copied = await copyImageBlobToClipboard(await res.blob());
+    } catch {
+      copied = false;
+    }
+    onNotify?.(
+      copied ? t("devices.tools.savedFullAndCopiedToast") : t("devices.tools.savedFullToast"),
+      { tone: "success", detail: a.download },
+    );
   };
 
   const handleDownloadCropPng = () => {
