@@ -604,7 +604,7 @@ export function FleetBatchPanel({
                           {active && (
                             <Button
                               size="sm"
-                              variant="primary"
+                              variant="default"
                               onClick={() => onOpenMonitor(active.runId)}
                             >
                               <Activity size={12} /> {t("fleetBatch.monitor")}
@@ -737,7 +737,7 @@ export function FleetBatchPanel({
                       {active && (
                         <Button
                           size="sm"
-                          variant="primary"
+                          variant="default"
                           onClick={() => onOpenMonitor(active.runId)}
                         >
                           <Activity size={12} /> {t("fleetBatch.monitor")}

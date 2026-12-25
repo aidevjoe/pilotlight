@@ -556,7 +556,7 @@ export function DashboardPage() {
                   </div>
                   <div className="pl-row">
                     <Button size="sm" variant="default" onClick={() => openMonitor(run.runId)}>
-                      <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
+                      <Activity size={12} /> {t("fleetBatch.monitor")}
                     </Button>
                     <Button
                       variant="danger"
