@@ -94,10 +94,12 @@ function mergeAppConfig(base: AppConfig, patch?: DeepPartialAppConfig): AppConfi
 }
 
 export class ConfigRepository {
+  private cachedConfig?: AppConfig;
+
   constructor(private readonly db: SqliteDatabase) {}
 
-  getConfig(): AppConfig {
-    const row = this.db.raw
+  private loadConfigFromDb(): AppConfig {
+    const row = this.db
       .prepare("SELECT value_json FROM app_config WHERE key = ?")
       .get(APP_CONFIG_KEY) as { value_json: string } | undefined;
     if (!row) {
@@ -107,24 +109,38 @@ export class ConfigRepository {
     return mergeAppConfig(DEFAULT_APP_CONFIG, stored);
   }
 
+  getConfig(): AppConfig {
+    // 事务内直读 SQLite，既可见事务内未提交修改，也避免外层回滚时污染内存缓存
+    if (this.db.isInTransaction()) {
+      return this.loadConfigFromDb();
+    }
+    if (!this.cachedConfig) {
+      this.cachedConfig = this.loadConfigFromDb();
+    }
+    return structuredClone(this.cachedConfig);
+  }
+
   saveConfig(patch: DeepPartialAppConfig): AppConfig {
     assertValidConfigPatch(patch);
     const current = this.getConfig();
     const next = mergeAppConfig(current, patch);
     assertOcrConfigConsistent(next);
     this.setRaw(APP_CONFIG_KEY, next, next.version);
+    if (!this.db.isInTransaction()) {
+      this.cachedConfig = structuredClone(next);
+    }
     return next;
   }
 
   getRaw<T>(key: string, fallback: T): T {
-    const row = this.db.raw.prepare("SELECT value_json FROM app_config WHERE key = ?").get(key) as
+    const row = this.db.prepare("SELECT value_json FROM app_config WHERE key = ?").get(key) as
       | { value_json: string }
       | undefined;
     return row ? parseJson<T>(row.value_json, fallback) : fallback;
   }
 
   setRaw<T>(key: string, value: T, version = 1): void {
-    this.db.raw
+    this.db
       .prepare(`
         INSERT INTO app_config (key, version, value_json, updated_at)
         VALUES (?, ?, ?, ?)
@@ -134,5 +150,8 @@ export class ConfigRepository {
           updated_at = excluded.updated_at
       `)
       .run(key, version, JSON.stringify(value), Date.now());
+    if (key === APP_CONFIG_KEY) {
+      this.cachedConfig = undefined;
+    }
   }
 }

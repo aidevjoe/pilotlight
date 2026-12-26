@@ -42,9 +42,9 @@ export class LeaseRepository implements LeaseManagerContract {
     const ownerPid = options.ownerPid ?? process.pid;
 
     return this.db.withTransaction(() => {
-      this.db.raw.prepare("DELETE FROM device_leases WHERE expires_at <= ?").run(now);
+      this.db.prepare("DELETE FROM device_leases WHERE expires_at <= ?").run(now);
 
-      const currentRow = this.db.raw
+      const currentRow = this.db
         .prepare("SELECT * FROM device_leases WHERE device_id = ?")
         .get(options.deviceId) as LeaseRow | undefined;
 
@@ -58,7 +58,7 @@ export class LeaseRepository implements LeaseManagerContract {
       const acquiredAt = currentRow ? Number(currentRow.acquired_at) : now;
       const expiresAt = now + ttlMs;
 
-      this.db.raw
+      this.db
         .prepare(`
           INSERT INTO device_leases (
             device_id, lease_token, owner_label, owner_pid, acquired_at, heartbeat_at, expires_at
@@ -121,7 +121,7 @@ export class LeaseRepository implements LeaseManagerContract {
   heartbeat(deviceId: string, leaseToken: string, ttlMs = DEFAULT_TTL_MS): boolean {
     const now = Date.now();
     const nextExpires = now + Math.max(1_000, ttlMs);
-    const result = this.db.raw
+    const result = this.db
       .prepare(`
         UPDATE device_leases
         SET heartbeat_at = ?, expires_at = ?
@@ -132,7 +132,7 @@ export class LeaseRepository implements LeaseManagerContract {
   }
 
   release(deviceId: string, leaseToken: string): boolean {
-    const result = this.db.raw
+    const result = this.db
       .prepare("DELETE FROM device_leases WHERE device_id = ? AND lease_token = ?")
       .run(deviceId, leaseToken);
     return Number(result.changes) > 0;
@@ -140,16 +140,14 @@ export class LeaseRepository implements LeaseManagerContract {
 
   getOwner(deviceId: string): DeviceLeaseRecord | undefined {
     const now = Date.now();
-    const row = this.db.raw
+    const row = this.db
       .prepare("SELECT * FROM device_leases WHERE device_id = ? AND expires_at > ?")
       .get(deviceId, now) as LeaseRow | undefined;
     return row ? mapLeaseRow(row) : undefined;
   }
 
   reapExpired(nowMs = Date.now()): number {
-    const result = this.db.raw
-      .prepare("DELETE FROM device_leases WHERE expires_at <= ?")
-      .run(nowMs);
+    const result = this.db.prepare("DELETE FROM device_leases WHERE expires_at <= ?").run(nowMs);
     return Number(result.changes);
   }
 

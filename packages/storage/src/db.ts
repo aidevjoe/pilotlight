@@ -1,6 +1,11 @@
 import { chmodSync, closeSync, constants, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue, type StatementResultingChanges } from "node:sqlite";
+import {
+  DatabaseSync,
+  type SQLInputValue,
+  type StatementResultingChanges,
+  type StatementSync,
+} from "node:sqlite";
 import { initSchema } from "./schema.js";
 
 export type TransactionMode = "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
@@ -34,9 +39,12 @@ function hardenDatabaseFilePermissions(resolvedPath: string): void {
   }
 }
 
+const MAX_PREPARED_STATEMENTS = 256;
+
 export class SqliteDatabase {
   readonly path: string;
   readonly raw: DatabaseSync;
+  private readonly stmtCache = new Map<string, StatementSync>();
   private transactionDepth = 0;
 
   constructor(dbPath: string) {
@@ -56,8 +64,8 @@ export class SqliteDatabase {
       this.raw.exec("PRAGMA journal_mode = WAL;");
       // WAL 模式下使用 NORMAL 同步级别，显著减少高频日志写入的 fsync 开销
       this.raw.exec("PRAGMA synchronous = NORMAL;");
-      // 16 MiB 页缓存，改善历史记录查询与日志检索性能
-      this.raw.exec("PRAGMA cache_size = -16000;");
+      // 8 MiB 页缓存，覆盖热表索引的同时避免历史截图 Blob 长期占用过多常驻内存
+      this.raw.exec("PRAGMA cache_size = -8000;");
     }
 
     initSchema(this.raw);
@@ -66,19 +74,43 @@ export class SqliteDatabase {
     }
   }
 
+  /** 获取或缓存预编译语句（LRU），避免高频固定 SQL 反复解析编译，同时防止冷门动态 SQL 长期占满槽位。 */
+  prepare(sql: string): StatementSync {
+    const cached = this.stmtCache.get(sql);
+    if (cached) {
+      this.stmtCache.delete(sql);
+      this.stmtCache.set(sql, cached);
+      return cached;
+    }
+    const stmt = this.raw.prepare(sql);
+    if (this.stmtCache.size >= MAX_PREPARED_STATEMENTS) {
+      const oldestKey = this.stmtCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.stmtCache.delete(oldestKey);
+      }
+    }
+    this.stmtCache.set(sql, stmt);
+    return stmt;
+  }
+
+  /** 当前连接是否正处于 `withTransaction` 事务内。 */
+  isInTransaction(): boolean {
+    return this.transactionDepth > 0;
+  }
+
   /** 执行返回多行的参数化只读查询，收口 node:sqlite 行类型断言。 */
   queryAll<T>(sql: string, ...params: SQLInputValue[]): T[] {
-    return this.raw.prepare(sql).all(...params) as unknown as T[];
+    return this.prepare(sql).all(...params) as unknown as T[];
   }
 
   /** 执行返回单行的参数化只读查询，收口 node:sqlite 行类型断言。 */
   queryGet<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
-    return this.raw.prepare(sql).get(...params) as unknown as T | undefined;
+    return this.prepare(sql).get(...params) as unknown as T | undefined;
   }
 
   /** 执行参数化写入语句并返回变更统计。 */
   execute(sql: string, ...params: SQLInputValue[]): StatementResultingChanges {
-    return this.raw.prepare(sql).run(...params);
+    return this.prepare(sql).run(...params);
   }
 
   /**
@@ -139,6 +171,7 @@ export class SqliteDatabase {
   }
 
   close(): void {
+    this.stmtCache.clear();
     this.raw.close();
   }
 }

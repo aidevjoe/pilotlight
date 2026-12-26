@@ -80,7 +80,13 @@ export interface UpsertDeviceInput {
 }
 
 export class DeviceRepository {
+  private changeVersion = 0;
+
   constructor(private readonly db: SqliteDatabase) {}
+
+  getChangeVersion(): number {
+    return this.changeVersion;
+  }
 
   upsert(input: UpsertDeviceInput): DeviceRecord {
     const now = Date.now();
@@ -102,7 +108,7 @@ export class DeviceRepository {
       updatedAt: now,
     };
 
-    this.db.raw
+    this.db
       .prepare(`
         INSERT INTO devices (
           device_id, platform, name, hardware_serial, transport_addr,
@@ -133,11 +139,12 @@ export class DeviceRepository {
         record.updatedAt,
       );
 
+    this.changeVersion += 1;
     return record;
   }
 
   getById(deviceId: string): DeviceRecord | undefined {
-    const row = this.db.raw.prepare("SELECT * FROM devices WHERE device_id = ?").get(deviceId) as
+    const row = this.db.prepare("SELECT * FROM devices WHERE device_id = ?").get(deviceId) as
       | DeviceRow
       | undefined;
     return row ? mapDeviceRow(row) : undefined;
@@ -224,10 +231,14 @@ export class DeviceRepository {
   }
 
   delete(deviceId: string): boolean {
-    return this.db.withTransaction(() => {
-      this.db.raw.prepare("DELETE FROM device_leases WHERE device_id = ?").run(deviceId);
-      const res = this.db.raw.prepare("DELETE FROM devices WHERE device_id = ?").run(deviceId);
+    const deleted = this.db.withTransaction(() => {
+      this.db.prepare("DELETE FROM device_leases WHERE device_id = ?").run(deviceId);
+      const res = this.db.prepare("DELETE FROM devices WHERE device_id = ?").run(deviceId);
       return Number(res.changes) > 0;
     }, "IMMEDIATE");
+    if (deleted) {
+      this.changeVersion += 1;
+    }
+    return deleted;
   }
 }

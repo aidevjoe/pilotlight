@@ -1065,7 +1065,87 @@ describe("@pilot/storage runs script attribution", () => {
     expect(journalMode?.journal_mode.toLowerCase()).toBe("wal");
     expect(synchronous?.synchronous).toBe(1);
     expect(tempStore?.temp_store).toBe(2);
-    expect(cacheSize?.cache_size).toBe(-16000);
+    expect(cacheSize?.cache_size).toBe(-8000);
+
+    db.close();
+  });
+
+  it("caches prepared statements, isolates cached ConfigRepository reads, and bumps repo change versions", () => {
+    const db = new SqliteDatabase(":memory:");
+    const sql = "SELECT value_json FROM app_config WHERE key = ?";
+    expect(db.prepare(sql)).toBe(db.prepare(sql));
+
+    const configs = new ConfigRepository(db);
+    const first = configs.getConfig();
+    first.patrol.enabled = !first.patrol.enabled;
+    // Mutating returned object must not pollute internal cache
+    expect(configs.getConfig().patrol.enabled).toBe(!first.patrol.enabled);
+
+    configs.saveConfig({ patrol: { enabled: false } });
+    expect(configs.getConfig().patrol.enabled).toBe(false);
+    configs.setRaw("app_config", { patrol: { enabled: true } }, 1);
+    expect(configs.getConfig().patrol.enabled).toBe(true);
+
+    // 事务回滚后 ConfigRepository 缓存不得残留未提交脏值
+    expect(() =>
+      db.withTransaction(() => {
+        configs.saveConfig({ patrol: { enabled: false } });
+        expect(configs.getConfig().patrol.enabled).toBe(false);
+        throw new Error("simulated rollback");
+      }),
+    ).toThrow("simulated rollback");
+    expect(configs.getConfig().patrol.enabled).toBe(true);
+
+    // stmtCache 采用 LRU 淘汰，超过 256 条后热点语句仍可入缓存
+    const coldSql = "SELECT 0 AS cold_probe";
+    const coldStmt = db.prepare(coldSql);
+    for (let i = 1; i <= 260; i += 1) {
+      db.prepare(`SELECT ${i} AS probe`);
+    }
+    expect(db.prepare(coldSql)).not.toBe(coldStmt);
+    const hotSql = "SELECT 999 AS hot_probe";
+    expect(db.prepare(hotSql)).toBe(db.prepare(hotSql));
+
+    const devices = new DeviceRepository(db);
+    const schedules = new ScheduleRepository(db);
+    const patrols = new PatrolRepository(db);
+    const devVer0 = devices.getChangeVersion();
+    devices.upsert({
+      deviceId: "dev-ver-1",
+      platform: "android",
+      name: "Test",
+      transportAddr: "127.0.0.1:5555",
+    });
+    expect(devices.getChangeVersion()).toBeGreaterThan(devVer0);
+
+    const schVer0 = schedules.getChangeVersion();
+    schedules.upsertSchedule({
+      id: "sch-ver-1",
+      label: "Daily",
+      enabled: true,
+      targetKind: "device",
+      targetIds: ["dev-ver-1"],
+      mode: "daily_times",
+      dailyTimes: ["09:00"],
+      jitterSeconds: 0,
+      catchup: false,
+      catchupWindowSeconds: 0,
+      overlap: "skip",
+      scriptIds: [],
+    });
+    expect(schedules.getChangeVersion()).toBeGreaterThan(schVer0);
+
+    const patVer0 = patrols.getChangeVersion();
+    patrols.saveEntry({
+      targetKind: "device",
+      targetId: "dev-ver-1",
+      activityId: "act-1",
+      state: "idle",
+      failStreak: 0,
+      nextRunAt: Date.now() + 60_000,
+      updatedAt: Date.now(),
+    });
+    expect(patrols.getChangeVersion()).toBeGreaterThan(patVer0);
 
     db.close();
   });

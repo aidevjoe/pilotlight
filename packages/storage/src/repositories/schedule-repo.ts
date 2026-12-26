@@ -2,10 +2,16 @@ import type { ScheduleDefinition, ScheduleState } from "@pilot/contracts";
 import { parseJson, type SqliteDatabase } from "../db.js";
 
 export class ScheduleRepository {
+  private changeVersion = 0;
+
   constructor(private readonly db: SqliteDatabase) {}
 
+  getChangeVersion(): number {
+    return this.changeVersion;
+  }
+
   upsertSchedule(schedule: ScheduleDefinition): ScheduleDefinition {
-    this.db.raw
+    this.db
       .prepare(`
         INSERT INTO schedules (schedule_id, label, enabled, config_json, updated_at)
         VALUES (?, ?, ?, ?, ?)
@@ -22,11 +28,12 @@ export class ScheduleRepository {
         JSON.stringify(schedule),
         Date.now(),
       );
+    this.changeVersion += 1;
     return schedule;
   }
 
   getSchedule(scheduleId: string): ScheduleDefinition | undefined {
-    const row = this.db.raw
+    const row = this.db
       .prepare("SELECT config_json FROM schedules WHERE schedule_id = ?")
       .get(scheduleId) as { config_json: string } | undefined;
     return row ? parseJson<ScheduleDefinition | undefined>(row.config_json, undefined) : undefined;
@@ -36,31 +43,33 @@ export class ScheduleRepository {
     const sql = options?.enabledOnly
       ? "SELECT config_json FROM schedules WHERE enabled = 1 ORDER BY schedule_id ASC"
       : "SELECT config_json FROM schedules ORDER BY schedule_id ASC";
-    const rows = this.db.raw.prepare(sql).all() as Array<{ config_json: string }>;
+    const rows = this.db.prepare(sql).all() as Array<{ config_json: string }>;
     return rows
       .map((row) => parseJson<ScheduleDefinition | undefined>(row.config_json, undefined))
       .filter((item): item is ScheduleDefinition => item !== undefined);
   }
 
   deleteSchedule(scheduleId: string): boolean {
-    return this.db.withTransaction(() => {
-      this.db.raw.prepare("DELETE FROM schedule_states WHERE schedule_id = ?").run(scheduleId);
-      const res = this.db.raw
-        .prepare("DELETE FROM schedules WHERE schedule_id = ?")
-        .run(scheduleId);
+    const deleted = this.db.withTransaction(() => {
+      this.db.prepare("DELETE FROM schedule_states WHERE schedule_id = ?").run(scheduleId);
+      const res = this.db.prepare("DELETE FROM schedules WHERE schedule_id = ?").run(scheduleId);
       return Number(res.changes) > 0;
     }, "IMMEDIATE");
+    if (deleted) {
+      this.changeVersion += 1;
+    }
+    return deleted;
   }
 
   getState(scheduleId: string, targetId: string): ScheduleState | undefined {
-    const row = this.db.raw
+    const row = this.db
       .prepare("SELECT state_json FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
       .get(scheduleId, targetId) as { state_json: string } | undefined;
     return row ? parseJson<ScheduleState | undefined>(row.state_json, undefined) : undefined;
   }
 
   saveState(state: ScheduleState): void {
-    this.db.raw
+    this.db
       .prepare(`
         INSERT INTO schedule_states (schedule_id, target_kind, target_id, state_json, next_fire_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -78,6 +87,7 @@ export class ScheduleRepository {
         state.nextFireAt ?? null,
         Date.now(),
       );
+    this.changeVersion += 1;
   }
 
   /**
@@ -90,7 +100,7 @@ export class ScheduleRepository {
     excludeTargetIds?: readonly string[],
   ): void {
     this.db.withTransaction(() => {
-      const rows = this.db.raw
+      const rows = this.db
         .prepare("SELECT target_id, state_json FROM schedule_states WHERE schedule_id = ?")
         .all(scheduleId) as Array<{ target_id: string; state_json: string }>;
       const boundSet = boundTargetIds && boundTargetIds.length > 0 ? new Set(boundTargetIds) : null;
@@ -99,14 +109,14 @@ export class ScheduleRepository {
       const now = Date.now();
       for (const row of rows) {
         if ((boundSet && !boundSet.has(row.target_id)) || excludeSet?.has(row.target_id)) {
-          this.db.raw
+          this.db
             .prepare("DELETE FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
             .run(scheduleId, row.target_id);
           continue;
         }
         const parsed = parseJson<ScheduleState | undefined>(row.state_json, undefined);
         if (!parsed) {
-          this.db.raw
+          this.db
             .prepare("DELETE FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
             .run(scheduleId, row.target_id);
           continue;
@@ -115,25 +125,28 @@ export class ScheduleRepository {
           ...parsed,
           nextFireAt: undefined,
         };
-        this.db.raw
+        this.db
           .prepare(
             "UPDATE schedule_states SET state_json = ?, next_fire_at = NULL, updated_at = ? WHERE schedule_id = ? AND target_id = ?",
           )
           .run(JSON.stringify(nextState), now, scheduleId, row.target_id);
       }
     }, "IMMEDIATE");
+    this.changeVersion += 1;
   }
 
   /** 目标（如物理设备）被删除时清理关联的调度状态。 */
   deleteStatesForTarget(targetId: string): number {
-    const res = this.db.raw
-      .prepare("DELETE FROM schedule_states WHERE target_id = ?")
-      .run(targetId);
-    return Number(res.changes);
+    const res = this.db.prepare("DELETE FROM schedule_states WHERE target_id = ?").run(targetId);
+    const changes = Number(res.changes);
+    if (changes > 0) {
+      this.changeVersion += 1;
+    }
+    return changes;
   }
 
   listDueStates(nowMs = Date.now()): ScheduleState[] {
-    const rows = this.db.raw
+    const rows = this.db
       .prepare(
         "SELECT state_json FROM schedule_states WHERE next_fire_at IS NOT NULL AND next_fire_at <= ? ORDER BY next_fire_at ASC",
       )

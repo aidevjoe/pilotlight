@@ -2,17 +2,23 @@ import type { PatrolEntryState, TargetKind } from "@pilot/contracts";
 import { parseJson, type SqliteDatabase } from "../db.js";
 
 export class PatrolRepository {
+  private changeVersion = 0;
+
   constructor(private readonly db: SqliteDatabase) {}
 
+  getChangeVersion(): number {
+    return this.changeVersion;
+  }
+
   getEntry(targetId: string, activityId: string): PatrolEntryState | undefined {
-    const row = this.db.raw
+    const row = this.db
       .prepare("SELECT state_json FROM patrol_states WHERE target_id = ? AND activity_id = ?")
       .get(targetId, activityId) as { state_json: string } | undefined;
     return row ? parseJson<PatrolEntryState | undefined>(row.state_json, undefined) : undefined;
   }
 
   saveEntry(entry: PatrolEntryState): void {
-    this.db.raw
+    this.db
       .prepare(`
         INSERT INTO patrol_states (target_kind, target_id, activity_id, state_json, next_run_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -30,10 +36,11 @@ export class PatrolRepository {
         entry.nextRunAt ?? null,
         Date.now(),
       );
+    this.changeVersion += 1;
   }
 
   listByTarget(targetId: string): PatrolEntryState[] {
-    const rows = this.db.raw
+    const rows = this.db
       .prepare("SELECT state_json FROM patrol_states WHERE target_id = ? ORDER BY activity_id ASC")
       .all(targetId) as Array<{ state_json: string }>;
     return rows.map((row) => JSON.parse(row.state_json) as PatrolEntryState);
@@ -41,12 +48,12 @@ export class PatrolRepository {
 
   listAll(targetKind?: TargetKind): PatrolEntryState[] {
     const rows = targetKind
-      ? (this.db.raw
+      ? (this.db
           .prepare(
             "SELECT state_json FROM patrol_states WHERE target_kind = ? ORDER BY target_id ASC, activity_id ASC",
           )
           .all(targetKind) as Array<{ state_json: string }>)
-      : (this.db.raw
+      : (this.db
           .prepare(
             "SELECT state_json FROM patrol_states ORDER BY target_kind ASC, target_id ASC, activity_id ASC",
           )
@@ -137,8 +144,12 @@ export class PatrolRepository {
    * 删除指定目标的全部巡检状态（用于设备移除时的级联清理）。
    */
   deleteByTarget(targetId: string): number {
-    const res = this.db.raw.prepare("DELETE FROM patrol_states WHERE target_id = ?").run(targetId);
-    return Number(res.changes ?? 0);
+    const res = this.db.prepare("DELETE FROM patrol_states WHERE target_id = ?").run(targetId);
+    const changes = Number(res.changes ?? 0);
+    if (changes > 0) {
+      this.changeVersion += 1;
+    }
+    return changes;
   }
 
   /**
@@ -149,10 +160,14 @@ export class PatrolRepository {
     if (!clean) {
       return 0;
     }
-    const res = this.db.raw
+    const res = this.db
       .prepare("DELETE FROM patrol_states WHERE activity_id = ? OR activity_id LIKE ?")
       .run(clean, `${clean}:%`);
-    return Number(res.changes ?? 0);
+    const changes = Number(res.changes ?? 0);
+    if (changes > 0) {
+      this.changeVersion += 1;
+    }
+    return changes;
   }
 
   /**
@@ -163,8 +178,12 @@ export class PatrolRepository {
     if (!clean) {
       return 0;
     }
-    const res = this.db.raw.prepare("DELETE FROM patrol_states WHERE activity_id = ?").run(clean);
-    return Number(res.changes ?? 0);
+    const res = this.db.prepare("DELETE FROM patrol_states WHERE activity_id = ?").run(clean);
+    const changes = Number(res.changes ?? 0);
+    if (changes > 0) {
+      this.changeVersion += 1;
+    }
+    return changes;
   }
 
   /**
@@ -178,7 +197,7 @@ export class PatrolRepository {
     if (keepActivityIds.size === 0) {
       return this.deleteByActivityPrefix(clean);
     }
-    const rows = this.db.raw
+    const rows = this.db
       .prepare(
         "SELECT DISTINCT activity_id FROM patrol_states WHERE activity_id = ? OR activity_id LIKE ?",
       )
