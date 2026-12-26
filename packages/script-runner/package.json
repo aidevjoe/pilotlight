@@ -1,6 +1,6 @@
 {
   "name": "@pilot/script-runner",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -20,8 +20,8 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.16.1",
-    "@pilot/script-sdk": "0.16.1",
+    "@pilot/contracts": "0.16.2",
+    "@pilot/script-sdk": "0.16.2",
     "esbuild": "^0.28.2",
     "impit": "^0.14.10",
     "ssh2": "^1.17.0"

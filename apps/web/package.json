@@ -1,6 +1,6 @@
 {
   "name": "@pilot/web",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,8 +22,8 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
-    "@pilot/contracts": "0.16.1",
-    "@pilot/script-sdk": "0.16.1",
+    "@pilot/contracts": "0.16.2",
+    "@pilot/script-sdk": "0.16.2",
     "lucide-react": "^0.577.0",
     "mp4-muxer": "^5.2.2",
     "prettier": "^3.10.3",
