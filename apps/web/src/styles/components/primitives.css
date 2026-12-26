@@ -241,6 +241,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pl-kpi-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pl-kpi-val-sub {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pl-kpi-foot {
   display: flex;
   flex-wrap: nowrap;

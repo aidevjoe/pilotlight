@@ -1,4 +1,9 @@
-import { type ApprovalPublicView, DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
+import {
+  type ApprovalPublicView,
+  DEFAULT_HEADLESS_POOL_ID,
+  isHeadlessTargetId,
+  type PatrolEntryState,
+} from "@pilot/contracts";
 import {
   Activity,
   CalendarClock,
@@ -26,7 +31,7 @@ import {
   PageHeader,
   Skeleton,
 } from "../components/ui/index.js";
-import { api } from "../lib/api/client.js";
+import { api, type ScriptListItem } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import {
@@ -36,6 +41,7 @@ import {
   isHeadlessTarget,
 } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
+import { resolvePatrolAutoStatus } from "./schedules/helpers.js";
 
 const RunDetailDrawer = lazy(() =>
   import("../components/history/RunDetailDrawer.js").then((m) => ({
@@ -69,6 +75,9 @@ export function DashboardPage() {
   const [nextSchedule, setNextSchedule] = useState<{ label: string; nextFireAt: number } | null>(
     null,
   );
+  const [patrols, setPatrols] = useState<PatrolEntryState[]>([]);
+  const [patrolEnabled, setPatrolEnabled] = useState<boolean>(true);
+  const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [healthRefreshKey, setHealthRefreshKey] = useState(0);
@@ -95,15 +104,20 @@ export function DashboardPage() {
 
   const load = useCallback(async () => {
     try {
-      const [runRes, schedRes, previewRes] = await Promise.all([
+      const [runRes, schedRes, previewRes, patrolRes, scriptRes] = await Promise.all([
         api.listRuns(40),
         api.listSchedules().catch(() => ({ items: [] })),
         api.previewSchedules().catch(() => ({ items: [] })),
+        api.listPatrols().catch(() => ({ items: [], patrolEnabled: true })),
+        api.listScripts().catch(() => ({ items: [] })),
       ]);
       setRuns(runRes.items);
       setLoadError(null);
       const enabledSchedules = schedRes.items.filter((w) => w.enabled);
       setScheduleCount(enabledSchedules.length);
+      setPatrols(patrolRes.items ?? []);
+      setPatrolEnabled(patrolRes.patrolEnabled ?? true);
+      setScripts(scriptRes.items ?? []);
       const nowMs = Date.now();
       let earliest: { label: string; nextFireAt: number } | null = null;
       for (const item of previewRes.items ?? []) {
@@ -249,6 +263,100 @@ export function DashboardPage() {
     return ids;
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
+  const patrolCount = patrols.length;
+
+  const nextPatrol = useMemo(() => {
+    if (patrols.length === 0) return null;
+    const scriptMap = new Map(scripts.map((s) => [s.scriptId, s]));
+    const deviceMap = new Map(devices.map((d) => [d.deviceId, d]));
+    const useStrictStatus = scriptMap.size > 0 && (!devicesLoading || isHeadlessMode);
+    const nowMs = Date.now();
+
+    const resolvePatrolLabel = (activityId: string): string => {
+      if (!activityId.startsWith("script:")) return activityId;
+      const rest = activityId.slice("script:".length);
+      const sepIdx = rest.indexOf(":");
+      const scriptId = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+      const entryId = sepIdx >= 0 ? rest.slice(sepIdx + 1) : undefined;
+      const script = scriptMap.get(scriptId);
+      if (!script) return activityId;
+      if (entryId) {
+        const entry = script.entries?.find((e) => e.id === entryId);
+        return entry?.name || script.name || activityId;
+      }
+      return script.name || activityId;
+    };
+
+    let earliest: {
+      label: string;
+      nextRunAt?: number;
+      due: boolean;
+      effectiveAt: number;
+    } | null = null;
+
+    for (const patrol of patrols) {
+      if (patrol.state === "suspended" || patrol.state === "blocked") continue;
+      if (useStrictStatus) {
+        const autoStatus = resolvePatrolAutoStatus(patrol, {
+          patrolEnabled,
+          isHeadlessMode,
+          scriptMap,
+          deviceMap,
+        });
+        if (autoStatus !== "auto") continue;
+      } else {
+        if (!patrolEnabled) continue;
+        const isHeadlessPatrol =
+          patrol.targetKind === "headless" || isHeadlessTargetId(patrol.targetId);
+        if (isHeadlessMode && !isHeadlessPatrol) continue;
+      }
+      const due = !patrol.nextRunAt || patrol.nextRunAt <= nowMs;
+      const effectiveAt = due ? nowMs : (patrol.nextRunAt as number);
+      if (
+        !earliest ||
+        (due && !earliest.due) ||
+        (due === earliest.due && effectiveAt < earliest.effectiveAt)
+      ) {
+        earliest = {
+          label: resolvePatrolLabel(patrol.activityId),
+          nextRunAt: patrol.nextRunAt,
+          due,
+          effectiveAt,
+        };
+      }
+    }
+    return earliest;
+  }, [patrols, patrolEnabled, scripts, devices, devicesLoading, isHeadlessMode]);
+
+  const scheduleFooter = useMemo(() => {
+    const schedLine = nextSchedule
+      ? t("dashboard.kpiNextSchedule", {
+          time: formatTimeShort(nextSchedule.nextFireAt),
+          label: nextSchedule.label,
+        })
+      : null;
+    const patrolLine = nextPatrol
+      ? nextPatrol.due || !nextPatrol.nextRunAt
+        ? t("dashboard.kpiNextPatrolDue", { label: nextPatrol.label })
+        : t("dashboard.kpiNextPatrol", {
+            time: formatTimeShort(nextPatrol.nextRunAt),
+            label: nextPatrol.label,
+          })
+      : null;
+    if (!schedLine && !patrolLine) return null;
+    const primary =
+      schedLine && patrolLine
+        ? nextPatrol &&
+          nextSchedule &&
+          (nextPatrol.due || nextPatrol.effectiveAt < nextSchedule.nextFireAt)
+          ? patrolLine
+          : schedLine
+        : (schedLine ?? patrolLine);
+    return {
+      text: primary as string,
+      title: [schedLine, patrolLine].filter(Boolean).join("\n"),
+    };
+  }, [nextSchedule, nextPatrol, t]);
 
   const recentRuns = useMemo(() => runs.slice(0, 8), [runs]);
 
@@ -502,20 +610,21 @@ export function DashboardPage() {
               <CalendarClock size={14} />
             </span>
           </span>
-          <span className="pl-kpi-val">{scheduleCount}</span>
+          <span className="pl-kpi-val-row">
+            <span className="pl-kpi-val">{scheduleCount}</span>
+            {patrolCount > 0 && (
+              <span className="pl-kpi-val-sub tabular">
+                {t("dashboard.kpiPatrolCount", { count: patrolCount })}
+              </span>
+            )}
+          </span>
           <span className="pl-kpi-foot">
-            {nextSchedule ? (
+            {scheduleFooter ? (
               <span
                 className="muted truncate tabular pl-kpi-foot-main pl-text-xs"
-                title={t("dashboard.kpiNextSchedule", {
-                  time: formatTimeShort(nextSchedule.nextFireAt),
-                  label: nextSchedule.label,
-                })}
+                title={scheduleFooter.title}
               >
-                {t("dashboard.kpiNextSchedule", {
-                  time: formatTimeShort(nextSchedule.nextFireAt),
-                  label: nextSchedule.label,
-                })}
+                {scheduleFooter.text}
               </span>
             ) : (
               <span className="pl-kpi-link">{t("dashboard.kpiViewSchedules")}</span>
