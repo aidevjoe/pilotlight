@@ -42,7 +42,7 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Verify build, types, lint, sync, and tests
         run: |
@@ -54,31 +54,17 @@ jobs:
           npm run test --workspace=@pilot/web
 
   docker-build:
-    name: Build GHCR Image (${{ matrix.variant }} / ${{ matrix.arch }})
+    name: Build GHCR Images (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     needs: verify
     strategy:
       fail-fast: false
       matrix:
         include:
-          - variant: full
-            fetch_assets: true
-            platform: linux/amd64
+          - platform: linux/amd64
             arch: amd64
             runner: ubuntu-latest
-          - variant: full
-            fetch_assets: true
-            platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-          - variant: headless
-            fetch_assets: false
-            platform: linux/amd64
-            arch: amd64
-            runner: ubuntu-latest
-          - variant: headless
-            fetch_assets: false
-            platform: linux/arm64
+          - platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
     steps:
@@ -86,13 +72,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Node.js 24
-        if: matrix.fetch_assets
         uses: actions/setup-node@v4
         with:
           node-version: "24"
 
+      - name: Cache verified runtime device assets
+        uses: actions/cache@v4
+        with:
+          path: |
+            assets/*
+            !assets/manifest.json
+          key: pilotlight-assets-${{ hashFiles('assets/manifest.json') }}
+
       - name: Fetch verified runtime device assets
-        if: matrix.fetch_assets
         run: node scripts/fetch-assets.mjs
 
       - name: Set up Docker Buildx
@@ -111,30 +103,53 @@ jobs:
         with:
           images: ghcr.io/aidevjoe/pilotlight
 
-      - name: Build and push image by digest
-        id: build
+      - name: Build and push full image by digest
+        id: build_full
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: ${{ matrix.platform }}
           build-args: |
-            PILOT_VARIANT=${{ matrix.variant }}
+            PILOT_VARIANT=full
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/aidevjoe/pilotlight,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
 
-      - name: Export digest
+      # 紧接着在同一 Buildx 实例上构建 headless，100% 复用本地 base-builder 编译层，无需重复 npm ci / vite build，也避免二次上传覆盖 GHA 缓存
+      - name: Build and push headless image by digest
+        id: build_headless
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            PILOT_VARIANT=headless
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/aidevjoe/pilotlight,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+
+      - name: Export digests
         run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          mkdir -p /tmp/digests-full /tmp/digests-headless
+          full_digest="${{ steps.build_full.outputs.digest }}"
+          headless_digest="${{ steps.build_headless.outputs.digest }}"
+          touch "/tmp/digests-full/${full_digest#sha256:}"
+          touch "/tmp/digests-headless/${headless_digest#sha256:}"
 
-      - name: Upload digest artifact
+      - name: Upload full digest artifact
         uses: actions/upload-artifact@v4
         with:
-          name: digests-${{ matrix.variant }}-${{ matrix.arch }}
-          path: /tmp/digests/*
+          name: digests-full-${{ matrix.arch }}
+          path: /tmp/digests-full/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload headless digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-headless-${{ matrix.arch }}
+          path: /tmp/digests-headless/*
           if-no-files-found: error
           retention-days: 1
 

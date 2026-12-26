@@ -6,6 +6,7 @@
 .vscode
 .idea
 docs
+services
 node_modules
 **/node_modules
 **/dist
