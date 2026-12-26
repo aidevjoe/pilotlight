@@ -434,6 +434,14 @@ function resolveEffectiveTheme(pref: ThemePreference): "dark" | "light" {
   return "light";
 }
 
+/** 检测页面上是否已有除实时监控弹窗之外的其他打开态弹窗/抽屉，避免后台任务自动弹窗打断当前操作。 */
+function hasOtherOpenDialog(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    Boolean(document.querySelector("dialog[open]:not(.pl-monitor-modal)"))
+  );
+}
+
 function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
   const effective = resolveEffectiveTheme(pref);
   if (typeof document !== "undefined") {
@@ -466,8 +474,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [pendingRunKeys, setPendingRunKeys] = useState<Set<string>>(() => new Set());
   const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
+  const devicesRef = useRef<FleetDeviceItem[]>(devices);
+  devicesRef.current = devices;
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [activeDeviceId, setActiveDeviceIdState] = useState<string>(resolveInitialActiveDevice);
+  const activeDeviceIdRef = useRef<string>(activeDeviceId);
+  activeDeviceIdRef.current = activeDeviceId;
   const [syncTargetIds, setSyncTargetIdsState] = useState<string[]>([]);
   const [scheduleDraftSteps, setScheduleDraftSteps] = useState<ScheduleDraftHandoff | null>(null);
   const [activeInterventions, setActiveInterventions] = useState<HumanInterventionEvent[]>([]);
@@ -477,6 +489,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const monitorOpenRef = useRef(false);
   monitorOpenRef.current = monitorOpen;
   const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
+  const monitorRunIdRef = useRef<string | null>(null);
+  monitorRunIdRef.current = monitorRunId;
   const [autoOpenMonitor, setAutoOpenMonitorState] = useState<boolean>(() =>
     resolveBoolPreference(AUTO_OPEN_MONITOR_KEY, false),
   );
@@ -966,12 +980,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const openMonitor = useCallback((runId?: string) => {
     monitorOpenRef.current = true;
+    monitorRunIdRef.current = runId ?? null;
     setMonitorRunId(runId ?? null);
     setMonitorOpen(true);
   }, []);
 
   const closeMonitor = useCallback(() => {
     monitorOpenRef.current = false;
+    monitorRunIdRef.current = null;
     setMonitorOpen(false);
     setMonitorRunId(null);
   }, []);
@@ -1139,8 +1155,44 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (seen.size > 500) {
           seenActiveRunIdsRef.current = new Set(next.activeRuns.map((r) => r.runId));
         }
-        if (autoOpenMonitorRef.current && newlyActiveRuns.length > 0 && !monitorOpenRef.current) {
-          const targetRun = newlyActiveRuns.reduce((latest, cur) =>
+        const resolveViewedDeviceId = (): string => {
+          const currentSubTab = routeRef.current.subTab;
+          const candidateSubTab = currentSubTab && currentSubTab !== "wall" ? currentSubTab : "";
+          const deviceList = devicesRef.current;
+          if (deviceList.length > 0) {
+            if (candidateSubTab && deviceList.some((d) => d.deviceId === candidateSubTab)) {
+              return candidateSubTab;
+            }
+            if (
+              activeDeviceIdRef.current &&
+              deviceList.some((d) => d.deviceId === activeDeviceIdRef.current)
+            ) {
+              return activeDeviceIdRef.current;
+            }
+            return deviceList[0]?.deviceId ?? "";
+          }
+          return candidateSubTab || activeDeviceIdRef.current || "";
+        };
+        const isWatchedOnDevicesPage = (run: ActiveRunItem): boolean => {
+          if (routeRef.current.tab !== "devices" || run.targetKind !== "device") return false;
+          if (routeRef.current.subTab === "wall") return true;
+          const viewedDeviceId = resolveViewedDeviceId();
+          return Boolean(viewedDeviceId && run.targetId === viewedDeviceId);
+        };
+        const autoOpenCandidates = newlyActiveRuns.filter((r) => !isWatchedOnDevicesPage(r));
+        const newlyActiveIds = new Set(newlyActiveRuns.map((r) => r.runId));
+        const isMonitorViewingActiveRun =
+          monitorOpenRef.current &&
+          (monitorRunIdRef.current
+            ? next.activeRuns.some((r) => r.runId === monitorRunIdRef.current)
+            : next.activeRuns.some((r) => !newlyActiveIds.has(r.runId)));
+        if (
+          autoOpenMonitorRef.current &&
+          autoOpenCandidates.length > 0 &&
+          !isMonitorViewingActiveRun &&
+          !hasOtherOpenDialog()
+        ) {
+          const targetRun = autoOpenCandidates.reduce((latest, cur) =>
             cur.startedAt > latest.startedAt ? cur : latest,
           );
           openMonitor(targetRun.runId);
