@@ -114,7 +114,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/aidevjoe/pilotlight,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=min,scope=docker-${{ matrix.arch }}
 
       # 紧接着在同一 Buildx 实例上构建 headless，100% 复用本地 base-builder 编译层，无需重复 npm ci / vite build，也避免二次上传覆盖 GHA 缓存
       - name: Build and push headless image by digest
