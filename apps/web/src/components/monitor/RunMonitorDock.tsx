@@ -830,10 +830,7 @@ export function RunMonitorDock() {
                     className="pl-monitor-header-mobile-action"
                     title={t("monitor.viewFullHistory")}
                     aria-label={t("monitor.viewFullHistory")}
-                    onClick={() => {
-                      closeMonitor();
-                      navigate("history");
-                    }}
+                    onClick={() => setDetailDrawerTab("overview")}
                   >
                     <History size={15} />
                   </Button>
@@ -1048,10 +1045,7 @@ export function RunMonitorDock() {
                     <Button
                       size="sm"
                       className="pl-monitor-runbar-action"
-                      onClick={() => {
-                        closeMonitor();
-                        navigate("history");
-                      }}
+                      onClick={() => setDetailDrawerTab("overview")}
                     >
                       <History size={12} /> {t("monitor.viewFullHistory")}
                     </Button>

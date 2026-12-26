@@ -474,10 +474,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [approvalVersion, setApprovalVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [monitorOpen, setMonitorOpen] = useState(false);
+  const monitorOpenRef = useRef(false);
+  monitorOpenRef.current = monitorOpen;
   const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
   const [autoOpenMonitor, setAutoOpenMonitorState] = useState<boolean>(() =>
     resolveBoolPreference(AUTO_OPEN_MONITOR_KEY, false),
   );
+  const autoOpenMonitorRef = useRef(autoOpenMonitor);
+  autoOpenMonitorRef.current = autoOpenMonitor;
+  const hasSeededActiveRunsRef = useRef(false);
+  const seenActiveRunIdsRef = useRef<Set<string>>(new Set());
   const [showScriptOverlay, setShowScriptOverlayState] = useState<boolean>(() =>
     resolveBoolPreference(SHOW_SCRIPT_OVERLAY_KEY, true),
   );
@@ -959,11 +965,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openMonitor = useCallback((runId?: string) => {
+    monitorOpenRef.current = true;
     setMonitorRunId(runId ?? null);
     setMonitorOpen(true);
   }, []);
 
   const closeMonitor = useCallback(() => {
+    monitorOpenRef.current = false;
     setMonitorOpen(false);
     setMonitorRunId(null);
   }, []);
@@ -994,6 +1002,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (autoOpenMonitor) {
+        if (runId) {
+          seenActiveRunIdsRef.current.add(runId);
+        }
         openMonitor(runId);
         return;
       }
@@ -1024,6 +1035,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!canFetchProtected) {
       initialDevicesSyncedRef.current = false;
+      hasSeededActiveRunsRef.current = false;
+      seenActiveRunIdsRef.current.clear();
       return;
     }
     let cancelled = false;
@@ -1114,6 +1127,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       setActiveInterventions(next.activeInterventions ?? []);
       setStatusError(null);
+      if (!hasSeededActiveRunsRef.current) {
+        hasSeededActiveRunsRef.current = true;
+        seenActiveRunIdsRef.current = new Set(next.activeRuns.map((r) => r.runId));
+      } else {
+        const seen = seenActiveRunIdsRef.current;
+        const newlyActiveRuns = next.activeRuns.filter((r) => !seen.has(r.runId));
+        for (const run of next.activeRuns) {
+          seen.add(run.runId);
+        }
+        if (seen.size > 500) {
+          seenActiveRunIdsRef.current = new Set(next.activeRuns.map((r) => r.runId));
+        }
+        if (autoOpenMonitorRef.current && newlyActiveRuns.length > 0 && !monitorOpenRef.current) {
+          const targetRun = newlyActiveRuns.reduce((latest, cur) =>
+            cur.startedAt > latest.startedAt ? cur : latest,
+          );
+          openMonitor(targetRun.runId);
+        }
+      }
       const nextSignature = [
         ...next.activeRuns.map((r) => `a:${r.targetKind}:${r.targetId}:${r.runId}`),
         ...(next.queuedRuns ?? []).map(
@@ -1163,7 +1195,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setDevicesLoading(false);
       }
     }
-  }, [refreshDevices]);
+  }, [openMonitor, refreshDevices]);
 
   const isRunPending = useCallback(
     (scope: RunScope) => scope.targetIds.some((id) => pendingRunKeys.has(pendingKey(scope, id))),

@@ -535,14 +535,12 @@ export function DashboardPage() {
         <Card title={t("dashboard.activeRunsTitle", { count: status.activeRuns.length })}>
           <div className="pl-flex-col pl-gap-2">
             {status.activeRuns.map((run) => {
-              const headless = isHeadlessTarget(run);
               const isWaitingApproval = waitingApprovalRunIds.has(run.runId);
               return (
                 <div key={run.runId} className="pl-active-run-row">
                   <div>
                     <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                       <span className="pl-font-semibold">{run.label}</span>
-                      {headless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
                       {isWaitingApproval && (
                         <Badge tone="warn" dot pulse>
                           {t("dashboard.waitingApprovalBadge")}
