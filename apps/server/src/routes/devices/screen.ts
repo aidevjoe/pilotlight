@@ -129,7 +129,9 @@ async function handleScreenshot({ req, res, ctx, url, params }: RouteContext): P
       ok: true,
       deviceId,
       mime,
-      base64: Buffer.from(rawBytes).toString("base64"),
+      base64: Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).toString(
+        "base64",
+      ),
     });
     return;
   }
@@ -181,7 +183,7 @@ async function handleScreenshot({ req, res, ctx, url, params }: RouteContext): P
   res.setHeader("Content-Type", outMime);
   res.setHeader("ETag", etag);
   res.setHeader("Cache-Control", "no-cache");
-  res.end(Buffer.from(outBytes));
+  res.end(outBytes);
 }
 
 export const devicesScreenRouter = new Router()

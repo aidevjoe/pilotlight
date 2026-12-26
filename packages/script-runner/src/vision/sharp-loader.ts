@@ -44,10 +44,12 @@ export interface SharpInstanceLike {
   }>;
 }
 
-export type SharpFn = (
+export type SharpFn = ((
   input: Uint8Array | Buffer,
   options?: SharpRawInputOptions,
-) => SharpInstanceLike;
+) => SharpInstanceLike) & {
+  cache?: (options?: boolean) => unknown;
+};
 
 const SHARP_MODULE = "sharp";
 
@@ -63,7 +65,13 @@ let sharpLoaderPromise: Promise<SharpFn> | undefined;
 export async function loadSharp(): Promise<SharpFn> {
   if (!sharpLoaderPromise) {
     sharpLoaderPromise = import(SHARP_MODULE)
-      .then((mod: Record<string, unknown>) => (mod.default ?? mod) as SharpFn)
+      .then((mod: Record<string, unknown>) => {
+        const sharp = (mod.default ?? mod) as SharpFn;
+        // 截图与模板找图均为一次性瞬时图像，关闭 libvips 默认 50 MiB 操作缓存以降低常驻内存；
+        // 并发线程数保持 sharp 自身的平台自适应策略。
+        sharp.cache?.(false);
+        return sharp;
+      })
       .catch((err) => {
         sharpLoaderPromise = undefined;
         throw new Error(

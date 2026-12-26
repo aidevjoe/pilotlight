@@ -31,6 +31,7 @@ import type { SessionFactory } from "./execution/run-manager.js";
 import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.js";
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
 import { checkRequestAuth } from "./routes/auth.js";
+import { clearScreenshotCache } from "./routes/devices/screenshot-cache.js";
 import { routeHttpRequest } from "./routes.js";
 
 export * from "./context.js";
@@ -342,6 +343,7 @@ export async function startControlPlane(
       await context.runManager.stopAll();
       context.approvalManager.dispose();
       await context.deviceModule?.close();
+      clearScreenshotCache();
       context.sseHub.closeAll();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

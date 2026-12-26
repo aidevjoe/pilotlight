@@ -26,7 +26,7 @@ function parsePositiveSeq(raw: string | string[] | null | undefined): number | u
 export class SseEventHub {
   private readonly clients = new Set<SseClient>();
   private readonly unsubscribers: Array<() => void> = [];
-  private readonly heartbeatTimer: NodeJS.Timeout;
+  private heartbeatTimer?: NodeJS.Timeout;
 
   constructor(
     eventBus: TypedEventBus,
@@ -62,7 +62,12 @@ export class SseEventHub {
         this.broadcast("script:updated", payload);
       }),
     );
+  }
 
+  private ensureHeartbeatTimer(): void {
+    if (this.heartbeatTimer) {
+      return;
+    }
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.clients) {
         if (client.res.writableEnded || client.res.destroyed) {
@@ -75,8 +80,16 @@ export class SseEventHub {
           this.clients.delete(client);
         }
       }
+      this.stopHeartbeatTimerIfIdle();
     }, HEARTBEAT_INTERVAL_MS);
     this.heartbeatTimer.unref?.();
+  }
+
+  private stopHeartbeatTimerIfIdle(): void {
+    if (this.clients.size === 0 && this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
   }
 
   get subscriberCount(): number {
@@ -139,9 +152,11 @@ export class SseEventHub {
 
     const client: SseClient = { res, targetKind, targetId, runId };
     this.clients.add(client);
+    this.ensureHeartbeatTimer();
 
     const cleanup = () => {
       this.clients.delete(client);
+      this.stopHeartbeatTimerIfIdle();
     };
     req.on("close", cleanup);
     res.on("close", cleanup);
@@ -181,10 +196,14 @@ export class SseEventHub {
         this.clients.delete(client);
       }
     }
+    this.stopHeartbeatTimerIfIdle();
   }
 
   closeAll(): void {
-    clearInterval(this.heartbeatTimer);
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
     for (const unsub of this.unsubscribers) {
       unsub();
     }

@@ -888,37 +888,69 @@ export class DeviceModule {
     let controller = this.policies.get(deviceId);
     if (!controller) {
       const cfg = this.opts.configRepo.getConfig();
+      let cachedDeviceVer = -1;
+      let cachedSupported = false;
       const isPolicySupported = () => {
+        const ver = this.opts.deviceRepo.getChangeVersion?.();
+        if (ver !== undefined && ver === cachedDeviceVer) {
+          return cachedSupported;
+        }
         const rec = this.opts.deviceRepo.getById(deviceId);
-        return Boolean(rec?.enabled && rec.platform === "android");
+        const supported = Boolean(rec?.enabled && rec.platform === "android");
+        if (ver !== undefined) {
+          cachedDeviceVer = ver;
+          cachedSupported = supported;
+        }
+        return supported;
       };
+
+      let cachedScheduleVer = -1;
+      let cachedPatrolVer = -1;
+      let cachedTimes: PolicyTaskTime[] = [];
+      const getScheduledTimes = (): PolicyTaskTime[] => {
+        const scheduleVer = this.opts.scheduleRepo.getChangeVersion?.();
+        const patrolVer = this.opts.patrolRepo.getChangeVersion?.();
+        if (
+          scheduleVer !== undefined &&
+          patrolVer !== undefined &&
+          scheduleVer === cachedScheduleVer &&
+          patrolVer === cachedPatrolVer
+        ) {
+          return cachedTimes;
+        }
+        const times: PolicyTaskTime[] = [];
+        for (const schedule of this.opts.scheduleRepo.listSchedules({ enabledOnly: true })) {
+          if (schedule.targetKind !== "device") continue;
+          const st = this.opts.scheduleRepo.getState(schedule.id, deviceId);
+          if (st?.nextFireAt) {
+            times.push({
+              source: "queue",
+              id: schedule.id,
+              atMs: st.nextFireAt,
+              label: schedule.label,
+            });
+          }
+        }
+        for (const patrol of this.opts.patrolRepo.listByTarget(deviceId)) {
+          if (patrol.nextRunAt) {
+            times.push({ source: "patrol", id: patrol.activityId, atMs: patrol.nextRunAt });
+          }
+        }
+        if (scheduleVer !== undefined && patrolVer !== undefined) {
+          cachedScheduleVer = scheduleVer;
+          cachedPatrolVer = patrolVer;
+          cachedTimes = times;
+        }
+        return times;
+      };
+
       controller = new ScrcpyPolicyController({
         deviceId,
         config: cfg.scrcpy,
         supported: isPolicySupported,
         hasActiveLease: () => Boolean(this.opts.leaseRepo.getOwner(deviceId)),
         getViewerCount: () => this.scrcpyHub.getViewerCount(deviceId),
-        getScheduledTimes: () => {
-          const times: PolicyTaskTime[] = [];
-          for (const schedule of this.opts.scheduleRepo.listSchedules({ enabledOnly: true })) {
-            if (schedule.targetKind !== "device") continue;
-            const st = this.opts.scheduleRepo.getState(schedule.id, deviceId);
-            if (st?.nextFireAt) {
-              times.push({
-                source: "queue",
-                id: schedule.id,
-                atMs: st.nextFireAt,
-                label: schedule.label,
-              });
-            }
-          }
-          for (const patrol of this.opts.patrolRepo.listByTarget(deviceId)) {
-            if (patrol.nextRunAt) {
-              times.push({ source: "patrol", id: patrol.activityId, atMs: patrol.nextRunAt });
-            }
-          }
-          return times;
-        },
+        getScheduledTimes,
         onConnect: () => {
           const conn = this.getDeviceConnectionState(deviceId);
           if (

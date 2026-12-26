@@ -421,13 +421,17 @@ export class QueueScheduler {
     return schedule.targetIds.length === 0 || schedule.targetIds.includes(this.target.id);
   }
 
-  async poll(nowMs = this.nowFn()): Promise<ScheduleTrigger[]> {
+  async poll(
+    nowMs = this.nowFn(),
+    prefetchedEnabledSchedules?: readonly ScheduleDefinition[],
+  ): Promise<ScheduleTrigger[]> {
     if (this.polling) {
       return [];
     }
     this.polling = true;
     try {
-      const schedules = this.scheduleRepo.listSchedules({ enabledOnly: true });
+      const schedules =
+        prefetchedEnabledSchedules ?? this.scheduleRepo.listSchedules({ enabledOnly: true });
       const triggered: ScheduleTrigger[] = [];
 
       for (const schedule of schedules) {

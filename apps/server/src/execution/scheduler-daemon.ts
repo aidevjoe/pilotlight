@@ -277,7 +277,7 @@ export class SchedulerDaemon {
         for (const target of targets) {
           try {
             const planner = this.getPlanner(target, allTargetIds);
-            const res = await planner.poll(nowMs);
+            const res = await planner.poll(nowMs, schedules);
             triggered += res.length;
           } catch (error) {
             console.error(

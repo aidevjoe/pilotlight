@@ -1763,7 +1763,7 @@ export class ScrcpyStreamHub {
     maxPayload: MAX_WS_PAYLOAD_BYTES,
   });
   private readonly channels = new Map<string, DeviceStreamChannel>();
-  private readonly pingTimer: NodeJS.Timeout;
+  private pingTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly clientFactory: ScrcpyClientFactory,
@@ -1777,12 +1777,22 @@ export class ScrcpyStreamHub {
     this.wss.on("error", (err) => {
       console.error(`[scrcpy] WebSocket server error: ${err.message}`);
     });
+  }
+
+  private ensurePingTimer(): void {
+    if (this.pingTimer) {
+      return;
+    }
     this.pingTimer = setInterval(() => {
       for (const [id, ch] of this.channels.entries()) {
         ch.heartbeat();
         if (ch.isIdle) {
           this.channels.delete(id);
         }
+      }
+      if (this.channels.size === 0 && this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = undefined;
       }
     }, PING_INTERVAL_MS);
     this.pingTimer.unref();
@@ -1984,7 +1994,10 @@ export class ScrcpyStreamHub {
   }
 
   async close(): Promise<void> {
-    clearInterval(this.pingTimer);
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = undefined;
+    }
     for (const ch of this.channels.values()) {
       ch.closeAllSubscribers();
       await ch.stop();
@@ -2006,6 +2019,7 @@ export class ScrcpyStreamHub {
         this.guardOptions,
       );
       this.channels.set(deviceId, ch);
+      this.ensurePingTimer();
     }
     return ch;
   }

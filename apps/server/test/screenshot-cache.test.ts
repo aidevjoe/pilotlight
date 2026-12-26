@@ -5,6 +5,8 @@ import {
   clearScreenshotCache,
   computeRawEtag,
   detectRawMime,
+  getScreenshotCacheStats,
+  sweepExpiredScreenshotCache,
 } from "../src/routes/devices/screenshot-cache.js";
 
 describe("screenshot-cache", () => {
@@ -53,5 +55,46 @@ describe("screenshot-cache", () => {
     expect(thumb.bytes).toBe(invalid);
     expect(thumb.mime).toBe("image/png");
     expect(thumb.etag).toBe(`W/"${raw.rawEtag}"`);
+  });
+
+  it("enforces raw cache byte limit and evicts expired entries on sweep", async () => {
+    const chunk = new Uint8Array(5 * 1024 * 1024);
+    for (let i = 0; i < 4; i += 1) {
+      chunk[0] = i;
+      const copy = new Uint8Array(chunk);
+      await captureScreenshotCached(`dev-${i}`, async () => copy, 300);
+    }
+
+    // 4 x 5 MiB exceeds 16 MiB cap, so oldest entry must have been evicted
+    const beforeSweep = getScreenshotCacheStats();
+    expect(beforeSweep.rawEntries).toBe(3);
+    expect(beforeSweep.rawBytes).toBe(15 * 1024 * 1024);
+
+    // Sweeping far enough into the future clears idle raw entries completely
+    sweepExpiredScreenshotCache(Date.now() + 60_000);
+    const afterSweep = getScreenshotCacheStats();
+    expect(afterSweep.rawEntries).toBe(0);
+    expect(afterSweep.rawBytes).toBe(0);
+  });
+
+  it("does not repopulate cache when clearScreenshotCache runs while a capture is in flight", async () => {
+    let resolveFetch!: (buf: Uint8Array) => void;
+    const pending = captureScreenshotCached(
+      "dev-race",
+      () =>
+        new Promise<Uint8Array>((resolve) => {
+          resolveFetch = resolve;
+        }),
+      300,
+    );
+
+    clearScreenshotCache();
+    resolveFetch(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7]));
+    const entry = await pending;
+    expect(entry.bytes.byteLength).toBe(7);
+
+    const stats = getScreenshotCacheStats();
+    expect(stats.rawEntries).toBe(0);
+    expect(stats.rawBytes).toBe(0);
   });
 });
