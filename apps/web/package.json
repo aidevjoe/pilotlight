@@ -20,7 +20,7 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@pilot/contracts": "0.16.2",
     "@pilot/script-sdk": "0.16.2",
@@ -31,12 +31,12 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
-    "@types/react": "^19.1.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "jsdom": "^31.0.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "jsdom": "^31.3.0",
     "sharp": "^0.35.6",
-    "vite": "^8.4.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "license": "Apache-2.0",

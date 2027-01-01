@@ -23,7 +23,7 @@
     "@pilot/contracts": "0.16.2",
     "@pilot/script-sdk": "0.16.2",
     "esbuild": "^0.28.2",
-    "impit": "^0.14.10",
+    "impit": "^0.14.12",
     "ssh2": "^1.17.0"
   },
   "optionalDependencies": {
